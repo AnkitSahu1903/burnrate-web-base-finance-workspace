@@ -9,14 +9,6 @@ const historical = [
 export async function createDemo() {
   const now = new Date();
   const expiry = new Date(+now + 7 * 86_400_000);
-  const company = await Company.create({
-    name: 'Acme Studio', cashCents: 28450000, cashAsOf: now, threshold: 6, demo: true, expiresAt: expiry,
-  });
-  const user = await User.create({
-    company: company._id, name: 'Alex Morgan', email: `demo-${token().slice(0, 24)}@example.test`,
-    role: 'admin', verified: true, expiresAt: expiry,
-  });
-
   const ledger = historical.flatMap(([spend, revenue], index) => {
     const current = index === historical.length - 1;
     const lastDay = current ? now.getUTCDate() : Math.min(26, now.getUTCDate());
@@ -36,9 +28,20 @@ export async function createDemo() {
       ['Client revenue', 'Sales', revenue, 3, 'income'],
     ];
     return monthlyRows.map(([description, category, amount, offset, type = 'expense']) => ({
-      company: company._id, type, description, category, date: date(offset), cents: amount * 100, expiresAt: expiry,
+      type, description, category, date: date(offset), cents: amount * 100, expiresAt: expiry,
     }));
   });
-  await Entry.insertMany(ledger);
+  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const todayChange = ledger.filter(({ date }) => +date === +today)
+    .reduce((sum, { type, cents }) => sum + (type === 'income' ? cents : -cents), 0);
+  const company = await Company.create({
+    name: 'Acme Studio', cashCents: 28450000 - todayChange, cashAsOf: new Date(+today - 86_400_000),
+    threshold: 6, demo: true, expiresAt: expiry,
+  });
+  const user = await User.create({
+    company: company._id, name: 'Alex Morgan', email: `demo-${token().slice(0, 24)}@example.test`,
+    role: 'admin', verified: true, expiresAt: expiry,
+  });
+  await Entry.insertMany(ledger.map((entry) => ({ ...entry, company: company._id })));
   return { company, user };
 }

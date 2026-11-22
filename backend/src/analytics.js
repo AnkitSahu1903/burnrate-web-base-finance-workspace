@@ -5,6 +5,7 @@ const DAY = 86_400_000;
 export const monthStart = (date, offset = 0) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1));
 const key = (date) => date.toISOString().slice(0, 7);
 const blank = () => ({ expense: 0, income: 0 });
+const nextUtcDay = (date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1));
 
 function baseline(months) {
   if (!months.length) return null;
@@ -17,21 +18,34 @@ function baseline(months) {
 export function project(cash, estimate, now) {
   if (!estimate) return { months: null, depletion: null, expense: null, income: null, net: null, status: 'insufficient' };
   const net = estimate.expense - estimate.income;
-  const months = cash === 0 ? 0 : net > 0 ? cash / net : null;
+  const months = net > 0 ? Math.max(cash, 0) / net : null;
   const days = months === null ? null : Math.round(months * 30.4375);
   const depletion = days !== null && days <= 36525 ? new Date(+now + days * DAY).toISOString().slice(0, 10) : null;
   return {
     ...estimate, net, months, depletion,
-    status: months === null ? 'cash-positive' : months === 0 ? 'depleted' : 'projected',
+    status: net < 0 ? 'cash-positive' : net === 0 ? 'balanced' : months === 0 ? 'depleted' : 'projected',
   };
 }
 
-function alertsFor(company, forecast, current, history) {
+async function cashPosition(company, cutoff) {
+  const reconciledAsOf = company.cashAsOf?.toISOString().slice(0, 10) ?? null;
+  const date = { $lt: cutoff };
+  if (company.cashAsOf) date.$gte = nextUtcDay(company.cashAsOf);
+  const totals = await Entry.aggregate([
+    { $match: { company: company._id, date } },
+    { $group: { _id: '$type', cents: { $sum: '$cents' } } },
+  ]);
+  const { expense, income } = Object.assign(blank(), Object.fromEntries(totals.map(({ _id, cents }) => [_id, cents])));
+  const netChange = income - expense;
+  return { balance: company.cashCents + netChange, reconciled: company.cashCents, reconciledAsOf, income, expense, netChange };
+}
+
+function alertsFor(target, forecast, current, history) {
   const alerts = [];
-  if (forecast.months !== null && forecast.months < company.threshold) {
+  if (target.gap !== null && target.gap < 0) {
     alerts.push({
       id: 'runway', level: 'critical', title: 'Runway below your threshold',
-      message: `Projected runway is ${forecast.months.toFixed(1)} months. Your threshold is ${company.threshold} months.`,
+      message: `Projected runway is ${forecast.months.toFixed(1)} months, ${(-target.gap).toFixed(1)} below your ${target.months}-month threshold.`,
     });
   }
   if (history.length >= 3) {
@@ -49,11 +63,11 @@ function alertsFor(company, forecast, current, history) {
 export async function summarize(company, months = 6, now = new Date()) {
   const currentStart = monthStart(now);
   const earliest = monthStart(now, -(Math.max(months, 4) - 1));
-  const nextDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  const nextDay = nextUtcDay(now);
   const previousStart = monthStart(now, -1);
   const priorCutoff = new Date(Math.min(+currentStart, +previousStart + now.getUTCDate() * DAY));
 
-  const [stats] = await Entry.aggregate([
+  const [[stats], cash, hadEarlierActivity] = await Promise.all([Entry.aggregate([
     { $match: { company: company._id, date: { $gte: earliest, $lt: nextDay } } },
     { $facet: {
       monthly: [
@@ -71,7 +85,7 @@ export async function summarize(company, months = 6, now = new Date()) {
         { $group: { _id: '$type', cents: { $sum: '$cents' } } },
       ],
     } },
-  ]);
+  ]), cashPosition(company, nextDay), Entry.exists({ company: company._id, date: { $lt: monthStart(now, -3) } })]);
 
   const byMonth = new Map();
   for (const row of stats.monthly) {
@@ -91,23 +105,24 @@ export async function summarize(company, months = 6, now = new Date()) {
 
   const completed = [-3, -2, -1].map(monthAt);
   const first = completed.findIndex((period) => period.count > 0);
-  const hadEarlierActivity = await Entry.exists({ company: company._id, date: { $lt: monthStart(now, -3) } });
   const history = hadEarlierActivity ? completed : first >= 0 ? completed.slice(first) : [];
   const estimate = baseline(history);
-  const forecast = project(company.cashCents, estimate, now);
+  const forecast = project(cash.balance, estimate, now);
+  const target = { months: company.threshold, gap: forecast.months === null ? null : forecast.months - company.threshold };
   return {
     asOf: now.toISOString().slice(0, 10),
+    cash,
     current,
     previous,
     trend: Array.from({ length: months }, (_, index) => monthAt(index - months + 1)),
     categories: categories.map((category) => ({
       ...category, cents: stats.categories.find((row) => row._id === category.name)?.cents ?? 0,
     })).filter((category) => category.cents > 0).sort((a, b) => b.cents - a.cents),
-    forecast: { ...forecast, historyMonths: history.length },
+    forecast: { ...forecast, historyMonths: history.length, target },
     scenarios: [15, 0, -15].map((change) => ({
       change,
-      ...project(company.cashCents, estimate && { income: estimate.income, expense: Math.round(estimate.expense * (1 + change / 100)) }, now),
+      ...project(cash.balance, estimate && { income: estimate.income, expense: Math.round(estimate.expense * (1 + change / 100)) }, now),
     })),
-    alerts: alertsFor(company, forecast, current, history),
+    alerts: alertsFor(target, forecast, current, history),
   };
 }

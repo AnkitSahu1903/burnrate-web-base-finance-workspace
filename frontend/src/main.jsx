@@ -101,7 +101,7 @@ function Workspace({ route, session, replace, logout }) {
   let content;
   if (route === 'transactions') content = <Transactions company={company} version={version} canEdit={canEdit} open={setModal} />;
   else if (route === 'reports') content = <Reports />;
-  else if (route === 'settings') content = <Settings session={session} replace={replace} refreshed={changed} notice={setToast} />;
+  else if (route === 'settings') content = <Settings session={session} cash={stats.data?.cash} replace={replace} refreshed={changed} notice={setToast} />;
   else if (stats.error) content = <div className="panel panel-padding"><ErrorBox>{stats.error}</ErrorBox><button className="button secondary" onClick={changed}>Retry</button></div>;
   else if (!stats.data) content = <div className="panel"><Empty title="Loading workspace…" /></div>;
   else {

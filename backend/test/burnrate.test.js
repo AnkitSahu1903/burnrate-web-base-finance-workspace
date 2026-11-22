@@ -74,6 +74,7 @@ test('isolated demo returns historical runway and a seeded ledger', async () => 
   await demo.request('/auth/demo', 201, 'POST', {});
   const summary = await demo.request('/analytics', 200);
   assert.equal(summary.current.expense, 4825000);
+  assert.equal(summary.cash.balance, 28450000);
   assert.equal(summary.forecast.historyMonths, 3);
   assert.ok(summary.forecast.months >= 9 && summary.forecast.months <= 10);
   assert.equal((await demo.request('/transactions?size=3', 200)).records.length, 3);
@@ -110,6 +111,7 @@ test('verification, tenant boundaries, roles, ledger, CSV, runway, alerts and ex
   const summary = await admin.request('/analytics?months=3', 200);
   assert.equal(summary.current.net, 22465);
   assert.equal(summary.forecast.months, 6);
+  assert.deepEqual(summary.forecast.target, { months: 6, gap: 0 });
   assert.equal(summary.forecast.historyMonths, 1);
   assert.ok(summary.scenarios[0].months < summary.forecast.months);
   assert.ok(summary.scenarios[2].months > summary.forecast.months);
@@ -144,8 +146,50 @@ test('verification, tenant boundaries, roles, ledger, CSV, runway, alerts and ex
   await admin.request('/auth/me', 401);
 });
 
-test('forecast distinguishes cash-positive, depleted, and insufficient history', () => {
+test('cash reflects ledger changes after a closing date and totals span filtered pages', async () => {
+  const admin = await register('Reconciliation');
+  const closingDate = new Date(+now - 86_400_000).toISOString().slice(0, 10);
+  const income = { description: 'Client payment', category: 'Sales', amount: '120', date, type: 'income' };
+  const expense = { description: 'Hosting', category: 'Infrastructure', amount: '35', date, type: 'expense' };
+  const savedIncome = await admin.request('/transactions', 201, 'POST', income);
+  const savedExpense = await admin.request('/transactions', 201, 'POST', expense);
+  const initial = await admin.request('/analytics', 200);
+  assert.equal(initial.cash.reconciledAsOf, null);
+  assert.equal(initial.cash.balance, 8500);
+
+  const ledger = await admin.request('/transactions?size=1', 200);
+  assert.equal(ledger.records.length, 1);
+  assert.equal(ledger.total, 2);
+  assert.deepEqual(ledger.totals, { income: 12000, expense: 3500, netChange: 8500 });
+  assert.deepEqual((await admin.request('/transactions?type=expense&size=1', 200)).totals, {
+    expense: 3500, income: 0, netChange: -3500,
+  });
+
+  await admin.request('/company', 200, 'PATCH', { cash: '1000', cashAsOf: closingDate });
+  await admin.request('/transactions', 201, 'POST', { ...expense, description: 'Already reconciled', amount: '200', date: closingDate });
+  assert.equal((await admin.request('/analytics', 200)).cash.balance, 108500);
+
+  const csv = `description,category,date,amount\nService fee,Operations,${date},25`;
+  await admin.request('/transactions/import', 200, 'POST', { csv });
+  await admin.request('/transactions/import', 200, 'POST', { csv });
+  assert.equal((await admin.request('/analytics', 200)).cash.balance, 106000);
+
+  const edit = { ...expense, amount: '120' };
+  await admin.request(`/transactions/${savedIncome.id}`, 200, 'PATCH', edit);
+  assert.equal((await admin.request('/analytics', 200)).cash.balance, 82000);
+  await admin.request(`/transactions/${savedIncome.id}`, 200, 'PATCH', { ...edit, date: closingDate });
+  assert.equal((await admin.request('/analytics', 200)).cash.balance, 94000);
+  await admin.request(`/transactions/${savedExpense.id}`, 204, 'DELETE');
+  assert.equal((await admin.request('/analytics', 200)).cash.balance, 97500);
+
+  await admin.request('/company', 200, 'PATCH', { cash: '-50', cashAsOf: date });
+  assert.equal((await admin.request('/analytics', 200)).cash.balance, -5000);
+});
+
+test('forecast distinguishes break-even, cash-positive, depleted, and insufficient history', () => {
   assert.equal(project(10000, null, now).status, 'insufficient');
-  assert.equal(project(10000, { expense: 1000, income: 1000 }, now).status, 'cash-positive');
+  assert.equal(project(10000, { expense: 1000, income: 1000 }, now).status, 'balanced');
+  assert.equal(project(0, { expense: 1000, income: 1500 }, now).status, 'cash-positive');
   assert.equal(project(0, { expense: 1000, income: 500 }, now).months, 0);
+  assert.equal(project(-500, { expense: 1000, income: 500 }, now).status, 'depleted');
 });

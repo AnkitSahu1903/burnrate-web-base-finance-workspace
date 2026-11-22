@@ -9,7 +9,7 @@ const company = new Schema({
   name: { type: String, required: true },
   currency: { type: String, default: 'USD' },
   cashCents: { type: Number, default: 0 },
-  cashAsOf: { type: Date, default: Date.now },
+  cashAsOf: { type: Date, default: null },
   threshold: { type: Number, default: 6 },
   demo: { type: Boolean, default: false },
   expiresAt,

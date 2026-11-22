@@ -1,4 +1,4 @@
-import { ArrowRight, Check, Flame } from 'lucide-react';
+import { ArrowRight, Check, Eye, EyeOff, Hourglass, ReceiptText, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { currencies } from '../../shared/constants.js';
 import { api } from './api.js';
@@ -10,6 +10,7 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
   const [delivery, setDelivery] = useState(null);
   const [verified, setVerified] = useState(false);
   const [unverified, setUnverified] = useState(null);
+  const [showPassword, setShowPassword] = useState(false);
   const login = route === 'login';
   const register = route === 'register';
   const invitation = route === 'invite';
@@ -31,21 +32,34 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
     }
   }
 
-  const title = delivery ? 'Verify your email' : verified ? 'Email verified' : register ? 'Create a workspace' : invitation ? 'Join your team' : verification ? 'Verify your email' : 'Welcome to BurnRate';
+  const title = delivery || verification ? (verified ? 'Email verified' : 'Verify your email') : register ? 'Create a workspace' : invitation ? 'Join your team' : 'Sign in';
+  const description = verified ? 'Your email is verified. Sign in to open your workspace.' :
+    delivery?.delivered ? 'Check your inbox for a verification link.' :
+    delivery ? 'Use the local verification link to activate your account.' :
+    register ? 'Enter your details to set up your company’s workspace.' :
+    invitation ? 'Set a password to accept your team’s invitation.' :
+    verification ? 'Confirm your email address to activate your account.' : 'Open your company’s finance workspace.';
   return <div className="auth-layout">
-    <aside className="auth-art"><a href="#login"><Brand /></a>
-      <div className="auth-art-text"><span className="auth-art-icon"><Flame size={29} /></span><h1>See where your<br />cash goes.</h1><p>Track company spending and see how long your cash will last.</p></div>
-      <div className="auth-decoration" aria-hidden="true"><i /><i /><i /></div>
-    </aside>
+    <section className="auth-intro" aria-labelledby="product-heading">
+      <a href="#login" aria-label="BurnRate sign in"><Brand /></a>
+      <div className="auth-intro-copy">
+        <h1 id="product-heading">Know where your cash goes.</h1>
+        <p>BurnRate is a finance workspace for small teams. Track income and expenses, keep your cash balance current, and plan how long it will last.</p>
+        <ul className="auth-features">
+          <li><ReceiptText size={20} /><div><strong>Organize transactions</strong><span>Log income and expenses or import a CSV.</span></div></li>
+          <li><Wallet size={20} /><div><strong>Track your cash balance</strong><span>Start from a reconciled balance and see what changed.</span></div></li>
+          <li><Hourglass size={20} /><div><strong>Plan your runway</strong><span>Compare spending scenarios and set a cash runway alert.</span></div></li>
+        </ul>
+      </div>
+    </section>
     <main className="auth-main"><div className="auth-card">
-      <a className="small-brand" href="#login"><Brand /></a>
       <h2>{title}</h2>
-      <p>{delivery ? 'Open the verification link to activate your account.' : verified ? 'Your workspace is ready. Sign in to get started.' : login ? 'Sign in to your finance workspace.' : register ? 'Set up your company’s finance workspace.' : invitation ? 'Set up your account to accept the invitation.' : 'Confirm your email address to activate your account.'}</p>
+      <p>{description}</p>
       <ErrorBox>{error}</ErrorBox>
       {verified ? <a className="button primary auth-submit" href="#login"><Check size={17} /> Continue to sign in</a> :
         delivery ? <div className="form-stack">{delivery.link && <a className="button primary auth-submit" href={delivery.link}>Open local verification link <ArrowRight size={16} /></a>}<a className="text-link" href="#login">Back to sign in <ArrowRight size={15} /></a></div> :
         verification ? <button className="button primary auth-submit" disabled={busy} onClick={() => perform('verify', { token })}>{busy ? 'Verifying…' : 'Verify email'}</button> :
-        <form className="form-stack" onSubmit={(event) => {
+        <form className="form-stack" aria-busy={busy} onSubmit={(event) => {
           event.preventDefault();
           const body = Object.fromEntries(new FormData(event.currentTarget));
           if (invitation) body.token = token;
@@ -54,8 +68,15 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
         }}>
           {(register || invitation) && <label>Full name<input name="name" maxLength={80} autoComplete="name" required /></label>}
           {register && <div className="form-row"><label>Company name<input name="company" autoComplete="organization" maxLength={80} required /></label><label>Base currency<select name="currency" defaultValue="USD">{currencies.map((item) => <option key={item}>{item}</option>)}</select></label></div>}
-          {!invitation && <label>Email address<input name="email" type="email" maxLength={254} autoComplete="email" required /></label>}
-          <label>Password<input name="password" type="password" minLength={10} maxLength={128} autoComplete={login ? 'current-password' : 'new-password'} required />{!login && <small>At least 10 characters.</small>}</label>
+          {!invitation && <label>Email address<input name="email" type="email" maxLength={254} autoComplete={login ? 'username' : 'email'} autoCapitalize="none" spellCheck={false} required /></label>}
+          <div className="auth-password">
+            <label htmlFor="auth-password">Password</label>
+            <div className="password-field">
+              <input id="auth-password" name="password" type={showPassword ? 'text' : 'password'} minLength={login ? undefined : 10} maxLength={128} autoComplete={login ? 'current-password' : 'new-password'} aria-describedby={login ? undefined : 'password-hint'} required />
+              <button type="button" className="icon-button" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button>
+            </div>
+            {!login && <small id="password-hint">Use at least 10 characters.</small>}
+          </div>
           <button className="button primary auth-submit" disabled={busy}>{busy ? 'Please wait…' : register ? 'Create workspace' : invitation ? 'Accept invite' : 'Sign in'} <ArrowRight size={17} /></button>
         </form>}
       {unverified && !delivery && <button className="text-link resend" disabled={busy} onClick={() => perform('resend', unverified)}>Resend verification link <ArrowRight size={15} /></button>}

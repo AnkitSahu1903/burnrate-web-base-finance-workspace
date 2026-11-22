@@ -28,13 +28,15 @@ export function passwordValue(value) {
   return value;
 }
 
-export function cents(value, allowZero = false) {
+export function cents(value, { allowZero = false, allowNegative = false } = {}) {
   const input = typeof value === 'number' || typeof value === 'string' ? String(value).trim() : '';
-  if (!/^\d{1,12}(\.\d{1,2})?$/.test(input)) invalid('Enter an amount with up to two decimal places.');
-  const [whole, fraction = ''] = input.split('.');
+  const negative = input.startsWith('-');
+  const unsigned = allowNegative && negative ? input.slice(1) : input;
+  if (!/^\d{1,12}(\.\d{1,2})?$/.test(unsigned)) invalid('Enter an amount with up to two decimal places.');
+  const [whole, fraction = ''] = unsigned.split('.');
   const result = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
   if (!allowZero && result === 0) invalid('Amount must be greater than zero.');
-  return result;
+  return negative && result !== 0 ? -result : result;
 }
 
 export function dateValue(input) {

@@ -1,7 +1,7 @@
 import { AlertTriangle, ArrowDownToLine, ArrowRight, Bell, CalendarDays, CheckCircle2, FileSpreadsheet, FileText, Hourglass, ShieldCheck, SlidersHorizontal, Trash2, UserPlus, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { roles } from '../../shared/constants.js';
-import { api, dateLabel, money, today, useData } from './api.js';
+import { api, cashFlowLabel, dateLabel, money, runwayLabel, today, useData } from './api.js';
 import { Categories, Trends } from './dashboard.jsx';
 import { Empty, ErrorBox, Forward, Modal, PageTitle } from './ui.jsx';
 
@@ -16,37 +16,57 @@ export function Analytics({ stats, company, months, setMonths }) {
       <Trends stats={stats} currency={company.currency} months={months} setMonths={setMonths} quarterly={quarterly} />
       <div className="analytics-category"><div className="section-controls"><div className="segmented" aria-label="Category chart style"><button className={!bar ? 'selected' : ''} aria-pressed={!bar} onClick={() => setBar(false)}>Donut</button><button className={bar ? 'selected' : ''} aria-pressed={bar} onClick={() => setBar(true)}>Bar</button></div></div><Categories stats={stats} currency={company.currency} bar={bar} /></div>
     </div>
-    <section className="panel recent-panel"><div className="panel-heading"><div><h2>Monthly cash flow</h2><p>Gross burn, income, and net burn by month</p></div></div>
-      <div className="table-scroll"><table><thead><tr><th>Month</th><th className="numeric">Gross burn</th><th className="numeric">Income</th><th className="numeric">Net burn</th></tr></thead>
-        <tbody>{[...stats.trend].reverse().map((row) => <tr key={row.month}><td>{dateLabel(row.month, { month: 'long', year: 'numeric' })}{row.month === stats.current.month && <small className="table-note">Month to date</small>}</td>{['expense', 'income', 'net'].map((name) => <td key={name} className="numeric amount">{money(row[name], company.currency, 2)}</td>)}</tr>)}</tbody>
+    <section className="panel recent-panel"><div className="panel-heading"><div><h2>Monthly cash flow</h2><p>Recorded income minus expenses for each month</p></div></div>
+      <div className="table-scroll"><table><thead><tr><th>Month</th><th className="numeric">Expenses</th><th className="numeric">Income</th><th className="numeric">Net cash flow</th></tr></thead>
+        <tbody>{[...stats.trend].reverse().map((row) => <tr key={row.month}><td>{dateLabel(row.month, { month: 'long', year: 'numeric' })}{row.month === stats.current.month && <small className="table-note">Month to date</small>}</td><td className="numeric amount">{money(row.expense, company.currency, 2)}</td><td className="numeric amount">{money(row.income, company.currency, 2)}</td><td className="numeric amount" data-flow={Math.sign(-row.net)}>{money(-row.net, company.currency, 2)}</td></tr>)}</tbody>
       </table></div>
     </section>
   </>;
 }
 
-function estimateText(result) {
-  if (result.months !== null) return `${result.months.toFixed(1)} months`;
-  return result.status === 'cash-positive' ? 'Cash-positive' : 'Insufficient history';
-}
-
 export function Runway({ stats, company }) {
-  const { forecast } = stats;
+  const { cash, forecast, current, categories } = stats;
+  const { currency } = company;
+  const { months: target, gap } = forecast.target;
+  const projected = forecast.net === null ? null : -forecast.net;
+  const thresholdText = gap === null ? 'No runway estimate to compare with this threshold.' : gap === 0 ?
+    'Projected runway is at the alert threshold.' : `${Math.abs(gap).toFixed(1)} months ${gap < 0 ? 'below' : 'above'} the alert threshold.`;
   return <>
-    <PageTitle title="Runway forecast" description="Estimate how long your cash will last across spending scenarios.">
+    <PageTitle title="Runway forecast" description="Estimate how long your cash will last and what changes when expenses rise or fall.">
       <a className="button secondary" href="#settings"><SlidersHorizontal size={16} /> Workspace settings</a>
     </PageTitle>
     <section className="panel forecast-summary">
       <span className="feature-icon orange"><Hourglass size={22} /></span>
-      <div><h2>{estimateText(forecast)}</h2><p>{forecast.depletion ? `Estimated cash depletion on ${dateLabel(forecast.depletion)}` : forecast.status === 'cash-positive' ? 'Projected income covers spending.' : forecast.months !== null ? 'Projected depletion is over 100 years away.' : 'Record transactions in a completed month to start forecasting.'}</p></div>
-      <div className="forecast-cash"><span>Cash balance</span><strong>{money(company.cashCents, company.currency)}</strong><small>As of {dateLabel(company.cashAsOf.slice(0, 10))}</small></div>
+      <div><h2>{runwayLabel(forecast)}</h2><p>{forecast.depletion ? `Estimated cash depletion on ${dateLabel(forecast.depletion)}.` : forecast.status === 'cash-positive' ? 'Projected income exceeds expenses.' : forecast.status === 'balanced' ? 'Projected income covers expenses exactly.' : forecast.months !== null ? 'Projected depletion is over 100 years away.' : 'Record transactions in a completed month to start forecasting.'}</p></div>
+      <div className="forecast-cash"><span>Estimated cash balance</span><strong>{money(cash.balance, currency)}</strong><small>As of {dateLabel(stats.asOf)}</small></div>
     </section>
+    <div className="forecast-details">
+      <section className="panel explanatory">
+        <h2>Projected monthly cash flow</h2>
+        {projected === null ? <p>Waiting for completed-month history.</p> : <dl>
+          <div><dt>Income</dt><dd>{money(forecast.income, currency)}</dd></div>
+          <div><dt>Expenses</dt><dd>{money(forecast.expense, currency)}</dd></div>
+          <div><dt>{cashFlowLabel(projected)}</dt><dd data-flow={Math.sign(projected)}>{money(projected, currency)}</dd></div>
+        </dl>}
+      </section>
+      <section className="panel explanatory">
+        <h2>{target}-month alert threshold</h2>
+        <p>{thresholdText}</p>
+        <Forward href="#settings">View threshold settings</Forward>
+      </section>
+    </div>
     <div className="scenario-grid">{stats.scenarios.map((scenario) => <section className={`panel scenario ${scenario.change === 0 ? 'scenario-base' : ''}`} key={scenario.change}>
       <h2>{scenario.change === 0 ? 'Current plan' : scenario.change > 0 ? 'Higher costs' : 'Reduced costs'}</h2>
       <p>{scenario.change > 0 ? '+15% expenses' : scenario.change < 0 ? '−15% expenses' : 'Recent spending and income'}</p>
-      <strong>{estimateText(scenario)}</strong>
-      <dl><div><dt>Estimated monthly net burn</dt><dd>{scenario.net === null ? '—' : money(scenario.net, company.currency)}</dd></div><div><dt>Estimated depletion</dt><dd>{scenario.depletion ? dateLabel(scenario.depletion) : '—'}</dd></div></dl>
+      <strong>{runwayLabel(scenario)}</strong>
+      <dl><div><dt>Monthly cash flow</dt><dd data-flow={Math.sign(-scenario.net)}>{scenario.net === null ? '—' : money(-scenario.net, currency)}</dd></div><div><dt>Estimated depletion</dt><dd>{scenario.depletion ? dateLabel(scenario.depletion) : '—'}</dd></div></dl>
     </section>)}</div>
-    <section className="panel explanatory"><h2>How the forecast works</h2><p>The forecast divides the recorded cash balance by projected monthly net burn. It weights recent completed months more heavily and uses up to three months of history. Scenario estimates hold income constant and adjust expenses. Keep the cash balance current for a meaningful estimate.</p><p>Completed months in the calculation <strong>{forecast.historyMonths}</strong></p></section>
+    {current.net > 0 && <section className="panel explanatory burn-breakdown">
+      <h2>What drove this month’s cash burn</h2>
+      <p>{money(current.expense, currency)} in expenses and {money(current.income, currency)} in income resulted in {money(current.net, currency)} of net cash burn.</p>
+      <dl>{categories.map(({ name, cents }) => <div key={name}><dt>{name}</dt><dd>{money(cents, currency)}</dd></div>)}</dl>
+    </section>}
+    <section className="panel explanatory"><h2>How the forecast works</h2><p>Runway divides estimated cash by projected net cash burn. The forecast uses up to three completed months, with more weight on recent months. Spending scenarios hold income constant.</p><p>Completed months used <strong>{forecast.historyMonths}</strong></p></section>
   </>;
 }
 
@@ -101,7 +121,7 @@ export function Reports() {
   </>;
 }
 
-export function Settings({ session, replace, refreshed, notice }) {
+export function Settings({ session, cash, replace, refreshed, notice }) {
   const { user, company } = session;
   const isAdmin = user.role === 'admin';
   const [version, setVersion] = useState(0);
@@ -114,7 +134,7 @@ export function Settings({ session, replace, refreshed, notice }) {
   const [link, setLink] = useState('');
   const sync = () => setVersion((value) => value + 1);
 
-  async function save(e) {
+  async function save(e, success) {
     e.preventDefault();
     setBusy(true);
     setError('');
@@ -122,7 +142,7 @@ export function Settings({ session, replace, refreshed, notice }) {
       const data = Object.fromEntries(new FormData(e.currentTarget));
       replace(await api('/company', { method: 'PATCH', body: data }));
       refreshed();
-      notice('Workspace settings saved.');
+      notice(success);
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -164,18 +184,33 @@ export function Settings({ session, replace, refreshed, notice }) {
 
   return <>
     <PageTitle title="Settings" description="Manage your workspace, cash balance, and team access." />
+    <ErrorBox>{error}</ErrorBox>
     <div className="settings-grid">
       <section className="panel settings-card">
-        <div className="settings-heading"><span className="feature-icon orange"><Wallet size={21} /></span><div><h2>Workspace preferences</h2><p>Cash and alert settings for {company.name}</p></div></div>
-        <form className="form-stack" onSubmit={save}>
+        <div className="settings-heading"><span className="feature-icon orange"><Wallet size={21} /></span><div><h2>Cash balance</h2><p>Reconcile cash against an account statement.</p></div></div>
+        {cash && <div className="cash-balance-detail">
+          <span>Estimated cash balance</span><strong>{money(cash.balance, company.currency)}</strong>
+          <dl>
+            <div><dt>{cash.reconciledAsOf ? `Closing balance on ${dateLabel(cash.reconciledAsOf)}` : 'Opening balance'}</dt><dd>{money(cash.reconciled, company.currency)}</dd></div>
+            <div><dt>{cash.reconciledAsOf ? 'Net cash flow after closing date' : 'Net cash flow from recorded transactions'}</dt><dd data-flow={Math.sign(cash.netChange)}>{money(cash.netChange, company.currency)}</dd></div>
+          </dl>
+        </div>}
+        {isAdmin && <form className="form-stack" onSubmit={(event) => save(event, 'Closing cash balance saved.')}>
+          <div className="form-row">
+            <label>Closing cash balance ({company.currency})<input type="number" name="cash" defaultValue={company.cashAsOf ? (company.cashCents / 100).toFixed(2) : undefined} min="-999999999999.99" max="999999999999.99" step="0.01" placeholder="0.00" required /></label>
+            <label>Closing date<input type="date" name="cashAsOf" defaultValue={company.cashAsOf?.slice(0, 10) ?? today()} min="1900-01-01" max={today()} required /></label>
+          </div>
+          <p>Enter the balance at the end of that date. Income and expenses dated after it update your estimate automatically.</p>
+          <div><button className="button primary" disabled={busy}>Save closing balance</button></div>
+        </form>}
+      </section>
+      <section className="panel settings-card">
+        <div className="settings-heading"><span className="feature-icon purple"><SlidersHorizontal size={21} /></span><div><h2>Workspace preferences</h2><p>Company details and runway alerts</p></div></div>
+        <form className="form-stack" onSubmit={(event) => save(event, 'Workspace settings saved.')}>
           <label>Company name<input name="name" defaultValue={company.name} maxLength={80} required disabled={!isAdmin} /></label>
           <label>Base currency<input value={company.currency} readOnly /></label>
-          <div className="form-row">
-            <label>Cash balance<input type="number" name="cash" defaultValue={(company.cashCents / 100).toFixed(2)} min="0" max="999999999999.99" step="0.01" required disabled={!isAdmin} /></label>
-            <label>As of date<input type="date" name="cashAsOf" defaultValue={company.cashAsOf.slice(0, 10)} min="1900-01-01" max={today()} required disabled={!isAdmin} /></label>
-          </div>
           <label>Runway alert threshold (months)<input name="threshold" type="number" min="1" max="36" step="0.1" defaultValue={company.threshold} required disabled={!isAdmin} /></label>
-          <ErrorBox>{error}</ErrorBox>
+          <p>Get an alert when projected runway falls below this number of months.</p>
           {isAdmin && <div><button className="button primary" disabled={busy}>{busy ? 'Saving…' : 'Save settings'}</button></div>}
         </form>
       </section>

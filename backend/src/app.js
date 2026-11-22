@@ -193,11 +193,16 @@ export function createApp() {
     if (!Number.isInteger(page) || page < 1 || page > 10_000 || !Number.isInteger(size) || size < 1 || size > 100) {
       deny(400, 'Invalid pagination.');
     }
-    const [records, total] = await Promise.all([
+    const [records, groups] = await Promise.all([
       Entry.find(conditions).sort({ date: -1, createdAt: -1, _id: -1 }).skip((page - 1) * size).limit(size).lean(),
-      Entry.countDocuments(conditions),
+      Entry.aggregate([
+        { $match: conditions },
+        { $group: { _id: '$type', cents: { $sum: '$cents' }, count: { $sum: 1 } } },
+      ]),
     ]);
-    res.json({ records: records.map(row), total, page, size });
+    const { income = 0, expense = 0 } = Object.fromEntries(groups.map(({ _id, cents }) => [_id, cents]));
+    const total = groups.reduce((count, group) => count + group.count, 0);
+    res.json({ records: records.map(row), total, page, size, totals: { income, expense, netChange: income - expense } });
   }));
 
   api.post('/transactions', auth, editor, wrap(async (req, res) => {
@@ -258,7 +263,7 @@ export function createApp() {
     const { name, cash, cashAsOf, threshold, currency } = req.body;
     const patch = {};
     if (name !== undefined) patch.name = string(name, 'Company name', 80);
-    if (cash !== undefined) patch.cashCents = cents(cash, true);
+    if (cash !== undefined) patch.cashCents = cents(cash, { allowZero: true, allowNegative: true });
     if (cash !== undefined || cashAsOf !== undefined) {
       patch.cashAsOf = cashAsOf === undefined ? new Date() : dateValue(cashAsOf);
       if (+patch.cashAsOf > Date.now()) deny(400, 'Cash balance date must be today or earlier.');

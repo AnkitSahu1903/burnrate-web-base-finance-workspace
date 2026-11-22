@@ -46,6 +46,13 @@ export function shortMoney(value, currency) {
   }).format(value / 100);
 }
 
+export const cashFlowLabel = (value) => value > 0 ? 'Cash profit' : value < 0 ? 'Cash loss' : 'Break-even';
+
+export function runwayLabel(forecast) {
+  if (forecast.months !== null) return `${forecast.months.toFixed(1)} months`;
+  return { 'cash-positive': 'Cash-positive', balanced: 'Break-even', insufficient: 'Insufficient history' }[forecast.status];
+}
+
 export function dateLabel(date, options = { month: 'short', day: 'numeric', year: 'numeric' }) {
   const value = date.length === 7 ? `${date}-01` : date;
   return new Intl.DateTimeFormat('en', { ...options, timeZone: 'UTC' }).format(new Date(value));

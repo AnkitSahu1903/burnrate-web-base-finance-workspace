@@ -1,7 +1,7 @@
 import { ArrowDownToLine, ChevronLeft, ChevronRight, Edit3, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { categories, incomeCategories } from '../../shared/constants.js';
-import { api, dateLabel, money, today, useData } from './api.js';
+import { api, cashFlowLabel, dateLabel, money, today, useData } from './api.js';
 import { CategoryIcon, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
 
 export function Ledger({ records, currency, canEdit, open }) {
@@ -29,6 +29,7 @@ export function Transactions({ company, version, canEdit, open }) {
   if (category) query.set('category', category);
   Object.entries(range).forEach(([key, value]) => { if (value) query.set(key, value); });
   const { data, loading, error } = useData(`/transactions?${query}`, version);
+  const totals = data?.totals;
   const pages = Math.max(1, Math.ceil((data?.total || 0) / 15));
   useEffect(() => {
     if (!loading && data?.page === page && page > pages) setPage(pages);
@@ -51,6 +52,11 @@ export function Transactions({ company, version, canEdit, open }) {
         <label className="date-filter">From<input aria-label="From date" type="date" value={range.from} onChange={(e) => { setRange({ ...range, from: e.target.value }); setPage(1); }} /></label>
         <label className="date-filter">To<input aria-label="To date" type="date" value={range.to} onChange={(e) => { setRange({ ...range, to: e.target.value }); setPage(1); }} /></label>
       </div>
+      {totals && <div className="transaction-totals" aria-label="Totals across matching transactions" aria-busy={loading}>
+        <div><span>Income</span><strong>{money(totals.income, company.currency)}</strong></div>
+        <div><span>Expenses</span><strong>{money(totals.expense, company.currency)}</strong></div>
+        <div><span>{data.total ? cashFlowLabel(totals.netChange) : 'Net cash flow'}</span><strong data-flow={Math.sign(totals.netChange)}>{money(totals.netChange, company.currency)}</strong></div>
+      </div>}
       {error ? <div className="panel-padding"><ErrorBox>{error}</ErrorBox></div> : loading && !data ? <Empty title="Loading transactions…" /> : (
         <Ledger records={data?.records} currency={company.currency} canEdit={canEdit} open={(record) => open({ kind: 'entry', record })} />
       )}
@@ -62,10 +68,15 @@ export function Transactions({ company, version, canEdit, open }) {
 export function EntryModal({ record, company, close, complete }) {
   const [type, setType] = useState(record?.type || 'expense');
   const [category, setCategory] = useState(record?.category || '');
+  const [date, setDate] = useState(record?.date ?? today());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState(false);
   const options = type === 'expense' ? categories.map(({ name }) => name) : incomeCategories;
+  const closingDate = company.cashAsOf?.slice(0, 10);
+  const cashImpact = closingDate && date <= closingDate ?
+    `This date is covered by the closing balance on ${dateLabel(closingDate)}. The transaction still counts in reports.` :
+    type === 'income' ? 'Income increases the estimated cash balance.' : 'Expenses reduce the estimated cash balance.';
 
   async function mutate(method, body) {
     setBusy(true);
@@ -87,11 +98,12 @@ export function EntryModal({ record, company, close, complete }) {
           <label>Type<select name="type" value={type} onChange={(e) => { setType(e.target.value); setCategory(''); }}><option value="expense">Expense</option><option value="income">Income</option></select></label>
           <label>Category<select name="category" value={category} onChange={(e) => setCategory(e.target.value)} required><option value="">Choose category</option>{options.map((name) => <option key={name}>{name}</option>)}</select></label>
         </div>
-        <label>Description<input name="description" maxLength={120} required placeholder="e.g. Cloud hosting" defaultValue={record?.description} /></label>
+        <label>Description<input name="description" maxLength={120} required placeholder={type === 'income' ? 'e.g. Client payment' : 'e.g. Cloud hosting'} defaultValue={record?.description} /></label>
         <div className="form-row">
           <label>Amount ({company.currency})<input type="number" name="amount" min="0.01" max="999999999999.99" step="0.01" required placeholder="0.00" defaultValue={record ? (record.cents / 100).toFixed(2) : ''} /></label>
-          <label>Date<input type="date" name="date" min="1900-01-01" max={today()} defaultValue={record?.date ?? today()} required /></label>
+          <label>Date<input type="date" name="date" min="1900-01-01" max={today()} value={date} onChange={(event) => setDate(event.target.value)} required /></label>
         </div>
+        {date && <p>{cashImpact}</p>}
         <label>Notes (optional)<textarea name="notes" rows="3" maxLength={500} defaultValue={record?.notes} /></label>
         <ErrorBox>{error}</ErrorBox>
         <div className="modal-actions">{record && <button className="button text-danger" type="button" onClick={() => setConfirm(true)}><Trash2 size={16} /> Delete</button>}

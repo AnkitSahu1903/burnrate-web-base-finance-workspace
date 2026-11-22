@@ -1,13 +1,8 @@
 import { ArrowDownToLine, ArrowRight, CalendarDays, CircleDollarSign, Flame, Hourglass, Plus, TrendingDown, Wallet } from 'lucide-react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { dateLabel, money, shortMoney } from './api.js';
+import { cashFlowLabel, dateLabel, money, runwayLabel, shortMoney } from './api.js';
 import { Delta, Empty, Forward, PageTitle } from './ui.jsx';
 import { Ledger } from './transactions.jsx';
-
-const runwayLabel = (forecast) => {
-  if (forecast.months !== null) return `${Number(forecast.months.toFixed(1))}`;
-  return forecast.status === 'cash-positive' ? 'Cash-positive' : '—';
-};
 
 const scenarioLabels = { 15: 'Higher costs', 0: 'Current plan', '-15': 'Reduced costs' };
 
@@ -27,17 +22,19 @@ function ScenarioPreview({ scenarios }) {
 
 function ForecastBanner({ stats, company }) {
   const { forecast } = stats;
-  const atRisk = forecast.months !== null && forecast.months < company.threshold;
-  const message = forecast.depletion ? `Cash is projected to last until ${dateLabel(forecast.depletion, { month: 'long', year: 'numeric' })}.` : (
-    forecast.status === 'cash-positive' ? 'Recent income covers projected spending.' : forecast.months !== null ? 'Projected depletion is over 100 years away.' : 'Record a completed month to estimate your runway.'
-  );
+  const { gap, months: target } = forecast.target;
+  const cashFlow = forecast.net === null ? null : -forecast.net;
+  const thresholdLabel = gap < 0 ? 'Below threshold' : gap === 0 ? 'At threshold' : 'Above threshold';
+  const message = forecast.status === 'insufficient' ? 'Record transactions in a completed month for a forecast.' :
+    cashFlow === 0 ? 'Projected monthly income and expenses are equal.' :
+    `${money(Math.abs(cashFlow), company.currency)} projected monthly ${cashFlow < 0 ? 'net cash burn' : 'cash profit'}.`;
   return <section className="runway-banner">
     <div className="runway-content">
       <div className="runway-label"><span className="runway-icon"><Hourglass size={15} /></span><h2>Cash runway</h2>
-        {forecast.months !== null && <span className={`health ${atRisk ? 'risk' : ''}`}><i aria-hidden="true" />{atRisk ? 'Below threshold' : 'On track'}</span>}
+        {gap !== null && <span className={`health ${gap < 0 ? 'risk' : gap === 0 ? 'at-target' : ''}`}><i aria-hidden="true" />{thresholdLabel}</span>}
       </div>
-      <div className="runway-value">{runwayLabel(forecast)} {forecast.months !== null && <span>months</span>}</div>
-      <p>{message}</p>
+      <div className="runway-value">{forecast.months === null ? runwayLabel(forecast) : <>{forecast.months.toFixed(1)} <span>months</span></>}</div>
+      <p>{message}{gap !== null && ` Alert threshold ${target} months.`}</p>
       <a className="button runway-button" href="#runway">View forecast <ArrowRight size={16} /></a>
     </div>
     {forecast.historyMonths > 0 && <ScenarioPreview scenarios={stats.scenarios} />}
@@ -45,7 +42,7 @@ function ForecastBanner({ stats, company }) {
 }
 
 function Metric({ icon: Icon, color, title, value, children }) {
-  return <div className={`metric panel metric-${color}`}>
+  return <div className="metric panel">
     <div className="metric-top"><span>{title}</span><span className={`metric-icon ${color}`}><Icon size={18} /></span></div>
     <strong>{value}</strong>
     <div className="metric-foot">{children}</div>
@@ -123,18 +120,19 @@ export function Categories({ stats, currency, bar = false }) {
 
 export function Dashboard({ stats, company, months, setMonths, recent, canEdit, open, edit }) {
   const { currency } = company;
+  const currentFlow = -stats.current.net;
   return <>
     <PageTitle title="Financial overview" description="Track spending, monitor cash, and plan your runway.">
       <a className="button secondary" href="#reports"><ArrowDownToLine size={16} /> Reports</a>
-      {canEdit && <button className="button primary" onClick={() => open({ kind: 'entry' })}><Plus size={18} /> Add expense</button>}
+      {canEdit && <button className="button primary" onClick={() => open({ kind: 'entry' })}><Plus size={18} /> Add transaction</button>}
     </PageTitle>
     <ForecastBanner stats={stats} company={company} />
     <section className="snapshot">
       <div className="snapshot-heading"><h2>Monthly snapshot</h2><span><CalendarDays size={14} />{dateLabel(stats.current.month, { month: 'long', year: 'numeric' })}</span></div>
       <div className="metrics-grid">
-        <Metric icon={Wallet} color="purple" title="Cash balance" value={money(company.cashCents, currency)}><span className="metric-detail">As of {dateLabel(company.cashAsOf.slice(0, 10), { month: 'short', day: 'numeric' })}</span></Metric>
-        <Metric icon={Flame} color="orange" title="Gross burn" value={money(stats.current.expense, currency)}><Delta current={stats.current.expense} previous={stats.previous.expense} /></Metric>
-        <Metric icon={TrendingDown} color="blue" title="Net burn" value={money(stats.current.net, currency)}><Delta current={stats.current.net} previous={stats.previous.net} /></Metric>
+        <Metric icon={Wallet} color="purple" title="Estimated cash balance" value={money(stats.cash.balance, currency)}><a className="metric-detail metric-link" href="#settings">{stats.cash.reconciledAsOf ? `Reconciled ${dateLabel(stats.cash.reconciledAsOf, { month: 'short', day: 'numeric' })}` : 'Set a closing balance'}</a></Metric>
+        <Metric icon={Flame} color="orange" title="Expenses" value={money(stats.current.expense, currency)}><Delta current={stats.current.expense} previous={stats.previous.expense} /></Metric>
+        <Metric icon={TrendingDown} color="blue" title="Net cash flow" value={<span data-flow={Math.sign(currentFlow)}>{money(currentFlow, currency)}</span>}><span className="metric-detail">{stats.current.count ? cashFlowLabel(currentFlow) : 'No activity this month'}</span></Metric>
         <Metric icon={CircleDollarSign} color="green" title="Income" value={money(stats.current.income, currency)}><Delta current={stats.current.income} previous={stats.previous.income} goodWhenUp /></Metric>
       </div>
     </section>
