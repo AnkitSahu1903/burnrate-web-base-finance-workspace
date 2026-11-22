@@ -12,12 +12,3 @@
     }
   ]
 }
-{
-  "redirects": [
-    {
-      "source": "/:path*",
-      "destination": "https://burnrate-web-base-finance-workspace.onrender.com/:path*",
-      "permanent": false
-    }
-  ]
-}
