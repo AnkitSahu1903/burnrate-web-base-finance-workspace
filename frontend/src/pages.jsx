@@ -92,7 +92,7 @@ export function Alerts({ stats, company }) {
 }
 
 export function Reports() {
-  const [months, setMonths] = useState(6);
+  const [months, setMonths] = useState('3');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
@@ -108,7 +108,7 @@ export function Reports() {
       const url = URL.createObjectURL(await res.blob());
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = res.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] || `burnrate-summary.${format}`;
+      anchor.download = res.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] || `burnrate-financial-report.${format}`;
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (failure) {
@@ -118,13 +118,13 @@ export function Reports() {
     }
   }
   return <>
-    <PageTitle title="Reports" description="Download a summary of cash balance, burn, runway, and spending.">
-      <label className="range-select"><CalendarDays size={15} /><select aria-label="Report period" value={months} onChange={(e) => setMonths(Number(e.target.value))}><option value={3}>Last 3 months</option><option value={6}>Last 6 months</option><option value={12}>Last 12 months</option></select></label>
+    <PageTitle title="Reports" description="Export a financial report and its transactions. Monthly ranges include the current month to date.">
+      <label className="range-select"><CalendarDays size={15} /><select aria-label="Report period" value={months} onChange={(e) => setMonths(e.target.value)} disabled={Boolean(busy)}><option value="1">1 month</option><option value="2">2 months</option><option value="3">3 months</option><option value="all">All records</option></select></label>
     </PageTitle>
     <ErrorBox>{error}</ErrorBox>
     <div className="report-grid">{[
-      { Icon: FileText, title: 'PDF summary', format: 'pdf', color: 'orange', content: 'A formatted snapshot for finance reviews and sharing with stakeholders.' },
-      { Icon: FileSpreadsheet, title: 'Excel workbook', format: 'xlsx', color: 'green', content: 'Editable summary, monthly trend, and category breakdown worksheets.' },
+      { Icon: FileText, title: 'PDF financial report', format: 'pdf', color: 'purple', content: 'BurnRate letterhead, period totals, an expense breakdown, and the transaction ledger.' },
+      { Icon: FileSpreadsheet, title: 'Excel workbook', format: 'xlsx', color: 'green', content: 'Editable worksheets for the summary, monthly trend, expense categories, and transactions.' },
     ].map(({ Icon, title, format, color, content }) => <section className="panel report-card" key={format}><span className={`feature-icon ${color}`}><Icon size={23} /></span><h2>{title}</h2><p>{content}</p><button className="button secondary" disabled={Boolean(busy)} onClick={() => download(format)}><ArrowDownToLine size={16} />{busy === format ? 'Preparing…' : `Download ${format === 'pdf' ? 'PDF' : 'Excel'}`}</button></section>)}</div>
   </>;
 }

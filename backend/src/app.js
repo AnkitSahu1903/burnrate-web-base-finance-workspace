@@ -9,7 +9,8 @@ import { Company, Entry, Session, User } from './models.js';
 import { authenticate, beginSession, deliverLink, digest, endSession, hashPassword, identity, mailState, matchPassword, permit, token, tokenExpiry } from './auth.js';
 import { summarize } from './analytics.js';
 import { createDemo } from './demo.js';
-import { sendExcel, sendPdf } from './reports.js';
+import { buildReport, sendExcel } from './reports.js';
+import { sendPdf } from './report-pdf.js';
 
 const wrap = (handler) => (req, res, next) => Promise.resolve().then(() => handler(req, res, next)).catch(next);
 const deny = (status, message, code) => { throw new HttpError(status, message, code); };
@@ -44,9 +45,9 @@ const id = (value) => {
   if (!mongoose.isObjectIdOrHexString(value)) deny(404, 'Record not found.');
   return value;
 };
-const monthCount = (value) => {
+const monthCount = (value, minimum = 3) => {
   const count = Number(value ?? 6);
-  if (!Number.isInteger(count) || count < 3 || count > 12) deny(400, 'Choose a range from 3 to 12 months.');
+  if (!Number.isInteger(count) || count < minimum || count > 12) deny(400, `Choose a range from ${minimum} to 12 months.`);
   return count;
 };
 
@@ -323,9 +324,10 @@ export function createApp() {
 
   api.get('/reports/:format', auth, wrap(async (req, res) => {
     const format = choice(req.params.format, ['pdf', 'xlsx'], 'report format');
-    const stats = await summarize(req.company, monthCount(req.query.months));
-    if (format === 'pdf') sendPdf(res, req.company, stats);
-    else await sendExcel(res, req.company, stats, req.user);
+    const months = req.query.months === 'all' ? 'all' : monthCount(req.query.months, 1);
+    const report = await buildReport(req.company, months);
+    if (format === 'pdf') sendPdf(res, req.company, report);
+    else await sendExcel(res, req.company, report, req.user);
   }));
 
   api.use((_req, _res, next) => next(new HttpError(404, 'API endpoint not found.')));

@@ -32,7 +32,7 @@ The project root holds the npm manifest and lockfile, local environment configur
 - Open **Transactions** to add, edit, delete, and search expenses and income. Totals reflect all matching transactions across pages. Select **Import CSV** to download a template and upload up to 1,000 records. Use `description,category,date,amount` with optional `type,notes`. Use ISO dates and positive amounts. The type defaults to `expense`. Each file is fully validated before writes, and identical imported rows are skipped on subsequent uploads.
 - Open **Settings** to enter a closing cash balance against an account statement, adjust the runway alert threshold, and invite team members. Use the closing date shown on the statement. The cash estimate adds income and subtracts expenses dated after that closing date. The selected currency applies to all entries in that workspace.
 - An **Admin** manages settings, access, and transactions. The **Finance team** manages transactions and can view analytics and reports. A **Viewer** can read transactions, analytics and reports. Each email address belongs to one workspace.
-- Open **Analytics** for monthly and quarterly cash flow and a category breakdown. **Runway forecast** compares the current plan with 15% higher and lower expenses at the same projected income. **Alerts** flags a short runway and unusually high month-to-date spending. **Reports** exports a PDF or an Excel workbook.
+- Open **Analytics** for monthly and quarterly cash flow and a category breakdown. **Runway forecast** compares the current plan with 15% higher and lower expenses at the same projected income. **Alerts** flags a short runway and unusually high month-to-date spending. In **Reports**, select 1 month, 2 months, 3 months, or all records and download a PDF or an Excel workbook. Monthly ranges start at the first day of the earliest selected UTC month and run through today. Both formats include period totals, expenses by category, and the matching ledger. Cash balance and runway show the workspace snapshot on the report date.
 - Registration with no email settings exposes a local verification link in development. To send real verification emails, set `RESEND_API_KEY` and `MAIL_FROM` to an authorized sender on a Resend-verified domain. An admin can create a shareable team invite or choose email delivery when configured.
 
 ## How the numbers are calculated
@@ -56,7 +56,7 @@ The frontend calls same-origin JSON REST endpoints with an HttpOnly session cook
 | PATCH, DELETE | `/api/transactions/:id` | Update and delete a transaction |
 | POST | `/api/transactions/import` | Import a CSV as `{ "csv": "..." }` |
 | GET | `/api/analytics?months=6`, `/api/alerts` | Metrics, historical trends, forecasts, and active alerts |
-| GET | `/api/reports/pdf`, `/api/reports/xlsx` | Binary report downloads, with optional `months` |
+| GET | `/api/reports/pdf`, `/api/reports/xlsx` | Binary report downloads with optional `months=1` through `12` or `months=all` |
 | PATCH | `/api/company` | Company name, cash balance, and alert threshold |
 | GET, POST | `/api/team`, `/api/team/invite` | Team list and invitations |
 | PATCH, DELETE | `/api/team/:id` | Change permissions or revoke access |

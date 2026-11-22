@@ -134,7 +134,7 @@ test('verification, tenant boundaries, roles, ledger, CSV, runway, alerts and ex
   const file = await viewer.request('/reports/xlsx', 200);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(Buffer.from(await file.arrayBuffer()));
-  assert.deepEqual(workbook.worksheets.map(({ name }) => name), ['Summary', 'Monthly trend', 'Category breakdown']);
+  assert.deepEqual(workbook.worksheets.map(({ name }) => name), ['Summary', 'Monthly trend', 'Category breakdown', 'Transactions']);
   assert.equal(workbook.getWorksheet('Summary').getCell('B7').value, 3000);
 
   await admin.request(`/team/${joined.user.id}`, 200, 'PATCH', { role: 'finance' });
@@ -192,4 +192,46 @@ test('forecast distinguishes break-even, cash-positive, depleted, and insufficie
   assert.equal(project(0, { expense: 1000, income: 1500 }, now).status, 'cash-positive');
   assert.equal(project(0, { expense: 1000, income: 500 }, now).months, 0);
   assert.equal(project(-500, { expense: 1000, income: 500 }, now).status, 'depleted');
+});
+
+test('PDF and Excel exports support each period and Excel includes the complete scoped ledger', async () => {
+  const workspace = await register('ReportScope');
+  const other = await Company.create({ name: 'Separate report workspace' });
+  const currentMonth = monthStart(now).toISOString().slice(0, 10);
+  const priorMonth = monthStart(now, -1).toISOString().slice(0, 10);
+  const twoMonthsAgo = monthStart(now, -2).toISOString().slice(0, 10);
+  const oldest = monthStart(now, -16).toISOString().slice(0, 10);
+  const rows = [
+    { date: oldest, description: 'Historical insurance', type: 'expense', category: 'Operations', amount: '10' },
+    { date: twoMonthsAgo, description: 'Earlier consultation', type: 'income', category: 'Services', amount: '30' },
+    { date: priorMonth, description: 'Prior hosting', type: 'expense', category: 'Infrastructure', amount: '50' },
+    { date, description: 'Current payment', type: 'income', category: 'Sales', amount: '200', notes: 'Paid in full' },
+  ];
+  for (const row of rows) await workspace.request('/transactions', 201, 'POST', row);
+  await Entry.create({ company: other._id, date: new Date(oldest), description: 'Other workspace entry', type: 'expense', category: 'Operations', cents: 1000 });
+
+  for (const [range, start, count, net] of [
+    ['1', currentMonth, 1, 200], ['2', priorMonth, 2, 150], ['3', twoMonthsAgo, 3, 180], ['all', oldest, 4, 170],
+  ]) {
+    const suffix = range === 'all' ? 'all' : `${range}m`;
+    const pdf = await workspace.request(`/reports/pdf?months=${range}`, 200);
+    assert.match(pdf.headers.get('content-disposition'), new RegExp(`-${suffix}-${date}\\.pdf`));
+    assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+
+    const excel = await workspace.request(`/reports/xlsx?months=${range}`, 200);
+    assert.match(excel.headers.get('content-disposition'), new RegExp(`-${suffix}-${date}\\.xlsx`));
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(Buffer.from(await excel.arrayBuffer()));
+    const summary = workbook.getWorksheet('Summary');
+    assert.equal(summary.getCell('B10').value, start);
+    assert.equal(summary.getCell('B11').value, date);
+    assert.equal(summary.getCell('B14').value, net);
+    const ledger = workbook.getWorksheet('Transactions');
+    assert.equal(ledger.rowCount, count + 1);
+    assert.deepEqual(ledger.getColumn(2).values.slice(2), rows.slice(-count).map((row) => row.description));
+    assert.equal(ledger.getCell(`F${count + 1}`).value, 'Paid in full');
+    assert.equal(workbook.getWorksheet('Monthly trend').rowCount, count + 1);
+  }
+  await workspace.request('/reports/pdf?months=0', 400);
+  await workspace.request('/reports/xlsx?months=everything', 400);
 });

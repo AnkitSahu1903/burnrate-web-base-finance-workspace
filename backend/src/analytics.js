@@ -5,7 +5,7 @@ const DAY = 86_400_000;
 export const monthStart = (date, offset = 0) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1));
 const key = (date) => date.toISOString().slice(0, 7);
 const blank = () => ({ expense: 0, income: 0 });
-const nextUtcDay = (date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1));
+export const nextUtcDay = (date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1));
 
 function baseline(months) {
   if (!months.length) return null;
