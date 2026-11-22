@@ -1,10 +1,21 @@
 import { ArrowDownToLine, ArrowRight, CalendarDays, CircleDollarSign, Flame, Hourglass, Plus, TrendingDown, Wallet } from 'lucide-react';
+import { useSyncExternalStore } from 'react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { cashFlowLabel, dateLabel, money, runwayLabel, shortMoney } from './api.js';
 import { Delta, Empty, Forward, PageTitle } from './ui.jsx';
 import { Ledger } from './transactions.jsx';
 
 const scenarioLabels = { 15: 'Higher costs', 0: 'Current plan', '-15': 'Reduced costs' };
+const motionPreference = window.matchMedia('(prefers-reduced-motion: no-preference)');
+
+function subscribeToMotion(callback) {
+  motionPreference.addEventListener('change', callback);
+  return () => motionPreference.removeEventListener('change', callback);
+}
+
+function useChartMotion() {
+  return useSyncExternalStore(subscribeToMotion, () => motionPreference.matches);
+}
 
 function ScenarioPreview({ scenarios }) {
   const scale = Math.max(1, ...scenarios.map(({ months }) => months ?? 0));
@@ -55,6 +66,7 @@ function ChartTooltip({ active, payload, label, currency }) {
 }
 
 export function Trends({ stats, currency, months, setMonths, quarterly = false }) {
+  const animate = useChartMotion();
   let rows = stats.trend.map((row) => ({ ...row, label: dateLabel(row.month, { month: 'short' }) }));
   if (quarterly) {
     const quarters = new Map();
@@ -86,8 +98,8 @@ export function Trends({ stats, currency, months, setMonths, quarterly = false }
           <XAxis dataKey="label" axisLine={false} tickLine={false} tick={axis} tickMargin={11} />
           <YAxis tickFormatter={(value) => shortMoney(value, currency)} axisLine={false} tickLine={false} tick={axis} width={61} />
           <Tooltip content={<ChartTooltip currency={currency} />} />
-          <Area type="monotone" dataKey="expense" name="Expenses" stroke="var(--chart-expense)" strokeWidth={3} fill="url(#spend-fill)" isAnimationActive={false} />
-          <Area type="monotone" dataKey="income" name="Income" stroke="var(--chart-income)" strokeWidth={2.5} fill="url(#income-fill)" isAnimationActive={false} />
+          <Area type="monotone" dataKey="expense" name="Expenses" stroke="var(--chart-expense)" strokeWidth={3} fill="url(#spend-fill)" isAnimationActive={animate} animationBegin={0} animationDuration={600} />
+          <Area type="monotone" dataKey="income" name="Income" stroke="var(--chart-income)" strokeWidth={2.5} fill="url(#income-fill)" isAnimationActive={animate} animationBegin={80} animationDuration={600} />
         </AreaChart>
       </ResponsiveContainer>
     </div>
@@ -95,6 +107,7 @@ export function Trends({ stats, currency, months, setMonths, quarterly = false }
 }
 
 export function Categories({ stats, currency, bar = false }) {
+  const animate = useChartMotion();
   const values = stats.categories;
   const total = stats.current.expense;
   return <section className="panel category-panel">
@@ -105,10 +118,10 @@ export function Categories({ stats, currency, bar = false }) {
         <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#65647b', fontSize: 10 }} />
         <YAxis tickFormatter={(value) => shortMoney(value, currency)} axisLine={false} tickLine={false} tick={{ fill: '#65647b', fontSize: 11 }} width={60} />
         <Tooltip content={<ChartTooltip currency={currency} />} />
-        <Bar dataKey="cents" name="Expenses" radius={[5, 5, 0, 0]} isAnimationActive={false}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Bar>
+        <Bar dataKey="cents" name="Expenses" radius={[5, 5, 0, 0]} isAnimationActive={animate} animationBegin={0} animationDuration={550}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Bar>
       </BarChart></ResponsiveContainer></div> : <div className="donut" role="img" aria-label={`Total expenses ${money(total, currency)}`}>
         <ResponsiveContainer width="100%" height="100%"><PieChart>
-          <Pie data={values} dataKey="cents" nameKey="name" innerRadius={54} outerRadius={75} paddingAngle={3} cornerRadius={4} stroke="none" startAngle={90} endAngle={-270} isAnimationActive={false}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Pie>
+          <Pie data={values} dataKey="cents" nameKey="name" innerRadius={54} outerRadius={75} paddingAngle={3} cornerRadius={4} stroke="none" startAngle={90} endAngle={-270} isAnimationActive={animate} animationBegin={0} animationDuration={650}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Pie>
           <Tooltip formatter={(value) => money(value, currency)} />
         </PieChart></ResponsiveContainer>
         <div className="donut-text"><span>Total spend</span><strong>{shortMoney(total, currency)}</strong></div>

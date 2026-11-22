@@ -10,6 +10,7 @@ import { Alerts, Analytics, Reports, Runway, Settings } from './pages.jsx';
 import { EntryModal, ImportModal, Transactions } from './transactions.jsx';
 import { Brand, Empty, ErrorBox } from './ui.jsx';
 import './styles.css';
+import './motion.css';
 
 const routes = {
   overview: { label: 'Overview', Icon: LayoutGrid },
@@ -116,7 +117,7 @@ function Workspace({ route, session, replace, logout }) {
     <Sidebar {...{ company, route, count, mobile, setMobile }} />
     <div className="workspace-main">
       <Header {...{ route, user, company, count, logout, setMobile }} />
-      <main className="content" id="main-content">{content}</main>
+      <main className="content route-content" id="main-content" key={route}>{content}</main>
     </div>
     {modal?.kind === 'entry' && <EntryModal record={modal.record} company={company} close={() => setModal(null)} complete={complete} />}
     {modal?.kind === 'import' && <ImportModal close={() => setModal(null)} complete={complete} />}

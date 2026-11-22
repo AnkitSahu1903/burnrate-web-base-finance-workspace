@@ -1,8 +1,39 @@
-import { ArrowRight, Check, Eye, EyeOff, Hourglass, ReceiptText, Wallet } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, Eye, EyeOff, Hourglass, ReceiptText, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { currencies } from '../../shared/constants.js';
 import { api } from './api.js';
 import { Brand, ErrorBox } from './ui.jsx';
+
+const sampleCashFlow = [
+  { month: 'Apr', income: 32, expenses: 47 },
+  { month: 'May', income: 43, expenses: 45 },
+  { month: 'Jun', income: 38, expenses: 52 },
+  { month: 'Jul', income: 54, expenses: 49 },
+  { month: 'Aug', income: 57, expenses: 43 },
+  { month: 'Sep', income: 72, expenses: 41 },
+];
+const sampleScale = 80;
+
+function CashFlowPreview() {
+  const latest = sampleCashFlow.at(-1);
+  return <figure className="auth-preview" aria-labelledby="preview-title">
+    <figcaption className="auth-preview-heading">
+      <div><span>Sample data</span><strong id="preview-title">Cash flow</strong></div>
+      <span className="auth-preview-result" aria-label={`September net cash flow, plus ${latest.income - latest.expenses} thousand US dollars`}><ArrowUpRight size={14} aria-hidden="true" />+${latest.income - latest.expenses}k</span>
+    </figcaption>
+    <div className="auth-preview-plot" aria-hidden="true">
+      {sampleCashFlow.map(({ month, income, expenses }, index) => <div className="auth-preview-month" key={month} style={{ '--point': index }}>
+        <div className="auth-preview-bars">
+          <i className="preview-expense" style={{ height: `${expenses / sampleScale * 100}%` }} />
+          <i className="preview-income" style={{ height: `${income / sampleScale * 100}%` }} />
+        </div>
+        <span>{month}</span>
+      </div>)}
+    </div>
+    <p className="sr-only">Illustrative income and expenses from April through September. In September, income is {latest.income} thousand US dollars and expenses are {latest.expenses} thousand US dollars.</p>
+    <ul className="auth-preview-legend" aria-hidden="true"><li><i className="preview-expense" />Expenses</li><li><i className="preview-income" />Income</li></ul>
+  </figure>;
+}
 
 export function AuthScreen({ route, token, options, onSession, initialError }) {
   const [error, setError] = useState(initialError || '');
@@ -45,6 +76,7 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
       <div className="auth-intro-copy">
         <h1 id="product-heading">Know where your cash goes.</h1>
         <p>BurnRate is a finance workspace for small teams. Track income and expenses, keep your cash balance current, and plan how long it will last.</p>
+        <CashFlowPreview />
         <ul className="auth-features">
           <li><ReceiptText size={20} /><div><strong>Organize transactions</strong><span>Log income and expenses or import a CSV.</span></div></li>
           <li><Wallet size={20} /><div><strong>Track your cash balance</strong><span>Start from a reconciled balance and see what changed.</span></div></li>
@@ -77,7 +109,7 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
             </div>
             {!login && <small id="password-hint">Use at least 10 characters.</small>}
           </div>
-          <button className="button primary auth-submit" disabled={busy}>{busy ? 'Please wait…' : register ? 'Create workspace' : invitation ? 'Accept invite' : 'Sign in'} <ArrowRight size={17} /></button>
+          <button className="button primary auth-submit" disabled={busy}>{busy ? 'Please wait…' : register ? 'Create workspace' : invitation ? 'Accept invite' : 'Sign in'} <ArrowRight className="forward-icon" size={17} /></button>
         </form>}
       {unverified && !delivery && <button className="text-link resend" disabled={busy} onClick={() => perform('resend', unverified)}>Resend verification link <ArrowRight size={15} /></button>}
       {login && !delivery && <>

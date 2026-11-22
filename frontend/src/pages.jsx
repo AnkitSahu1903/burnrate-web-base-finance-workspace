@@ -29,6 +29,7 @@ export function Runway({ stats, company }) {
   const { currency } = company;
   const { months: target, gap } = forecast.target;
   const projected = forecast.net === null ? null : -forecast.net;
+  const thresholdScale = Math.max(target, forecast.months ?? 0) * 1.15;
   const thresholdText = gap === null ? 'No runway estimate to compare with this threshold.' : gap === 0 ?
     'Projected runway is at the alert threshold.' : `${Math.abs(gap).toFixed(1)} months ${gap < 0 ? 'below' : 'above'} the alert threshold.`;
   return <>
@@ -52,6 +53,13 @@ export function Runway({ stats, company }) {
       <section className="panel explanatory">
         <h2>{target}-month alert threshold</h2>
         <p>{thresholdText}</p>
+        {gap !== null && <div className="threshold-graphic" data-risk={gap < 0} aria-hidden="true">
+          <div className="threshold-rail">
+            <span className="threshold-fill" style={{ width: `${forecast.months / thresholdScale * 100}%` }} />
+            <span className="threshold-marker" style={{ left: `${target / thresholdScale * 100}%` }} />
+          </div>
+          <div className="threshold-legend"><span><i />Projected runway</span><span><i />Alert threshold</span></div>
+        </div>}
         <Forward href="#settings">View threshold settings</Forward>
       </section>
     </div>
