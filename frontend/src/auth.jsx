@@ -99,7 +99,10 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
     <section className="auth-intro" aria-labelledby="product-heading">
       <a href="#login" aria-label="BurnRate sign in"><Brand /></a>
       <div className="auth-intro-copy">
-        <h1 id="product-heading">{register ? 'Know your cash position.' : 'Know where your cash goes.'}</h1>
+        <h1 id="product-heading">
+          {register ? 'Know your ' : 'Know where your '}
+          <span>{register ? 'cash position.' : 'cash goes.'}</span>
+        </h1>
         <p>{register ?
           'Set up a finance workspace for your team. Record income and expenses, reconcile your cash balance, and see how long your funds could last.' :
           'Bring income, expenses, and cash runway into one workspace. See what changed and what it means for the months ahead.'}</p>

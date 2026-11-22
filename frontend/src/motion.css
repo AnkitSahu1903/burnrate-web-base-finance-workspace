@@ -5,6 +5,7 @@
 
   .auth-layout { --auth-motion-cycle: 6s; }
   .auth-intro::before { animation: reveal-light 8s ease-in-out infinite alternate; }
+  .auth-intro::after { animation: drift-grid 15s ease-in-out infinite alternate; }
   .auth-intro > a { animation: enter 420ms var(--ease-out) backwards; }
   .auth-intro-copy > h1 { animation: enter 500ms 45ms var(--ease-out) backwards; }
   .auth-intro-copy > p { animation: enter 500ms 100ms var(--ease-out) backwards; }
@@ -92,6 +93,11 @@
   @keyframes reveal-light {
     from { opacity: .57; }
     to { opacity: 1; }
+  }
+
+  @keyframes drift-grid {
+    from { transform: translate3d(-9px, -9px, 0); }
+    to { transform: translate3d(9px, 9px, 0); }
   }
 
   @keyframes orbit { to { transform: rotate(1turn); } }
