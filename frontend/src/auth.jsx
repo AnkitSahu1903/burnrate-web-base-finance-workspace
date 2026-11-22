@@ -1,4 +1,4 @@
-import { ArrowRight, ArrowUpRight, Check, Eye, EyeOff, Hourglass, Pause, Play, ReceiptText, Wallet } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, Eye, EyeOff, Hourglass, ReceiptText, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { currencies } from '../../shared/constants.js';
 import { api } from './api.js';
@@ -13,12 +13,20 @@ const sampleCashFlow = [
   { month: 'Sep', income: 72, expenses: 41 },
 ];
 const sampleScale = 80;
+const authFeatures = [
+  { title: 'Transactions', description: 'Log income and expenses or import a CSV.', Icon: ReceiptText },
+  { title: 'Cash balance', description: 'Reconcile your balance and see what changed.', Icon: Wallet },
+  { title: 'Runway forecasts', description: 'Compare spending plans and set an alert.', Icon: Hourglass },
+];
 
 function CashFlowPreview() {
   const latest = sampleCashFlow.at(-1);
   return <figure className="auth-preview" aria-labelledby="preview-title">
     <figcaption className="auth-preview-heading">
-      <div><span>Sample data</span><strong id="preview-title">Cash flow</strong></div>
+      <div className="auth-preview-label">
+        <span className="auth-equalizer" aria-hidden="true"><i /><i /><i /><i /></span>
+        <strong id="preview-title">Cash flow preview</strong>
+      </div>
       <span className="auth-preview-result" aria-label={`September net cash flow, plus ${latest.income - latest.expenses} thousand US dollars`}><ArrowUpRight size={14} aria-hidden="true" />+${latest.income - latest.expenses}k</span>
     </figcaption>
     <div className="auth-preview-plot" aria-hidden="true">
@@ -52,7 +60,7 @@ function AuthAmbientGraphics() {
   </div>;
 }
 
-export function AuthScreen({ route, token, options, onSession, initialError, motionPaused, toggleMotion }) {
+export function AuthScreen({ route, token, options, onSession, initialError }) {
   const [error, setError] = useState(initialError || '');
   const [busy, setBusy] = useState(false);
   const [delivery, setDelivery] = useState(null);
@@ -63,7 +71,6 @@ export function AuthScreen({ route, token, options, onSession, initialError, mot
   const register = route === 'register';
   const invitation = route === 'invite';
   const verification = route === 'verify';
-  const MotionIcon = motionPaused ? Play : Pause;
 
   async function perform(action, body) {
     setError('');
@@ -85,24 +92,28 @@ export function AuthScreen({ route, token, options, onSession, initialError, mot
   const description = verified ? 'Your email is verified. Sign in to open your workspace.' :
     delivery?.delivered ? 'Check your inbox for a verification link.' :
     delivery ? 'Use the local verification link to activate your account.' :
-    register ? 'Enter your details to set up your company’s workspace.' :
+    register ? 'Choose a company name and the currency you use to track transactions.' :
     invitation ? 'Set a password to accept your team’s invitation.' :
     verification ? 'Confirm your email address to activate your account.' : 'Open your company’s finance workspace.';
-  return <div className="auth-layout" data-motion-paused={motionPaused}>
+  return <div className="auth-layout">
     <section className="auth-intro" aria-labelledby="product-heading">
       <a href="#login" aria-label="BurnRate sign in"><Brand /></a>
       <div className="auth-intro-copy">
-        <h1 id="product-heading">Know where your cash goes.</h1>
-        <p>BurnRate is a finance workspace for small teams. Track income and expenses, keep your cash balance current, and plan how long it will last.</p>
+        <h1 id="product-heading">{register ? 'Know your cash position.' : 'Know where your cash goes.'}</h1>
+        <p>{register ?
+          'Set up a finance workspace for your team. Record income and expenses, reconcile your cash balance, and see how long your funds could last.' :
+          'Bring income, expenses, and cash runway into one workspace. See what changed and what it means for the months ahead.'}</p>
         <CashFlowPreview />
         <ul className="auth-features">
-          <li><ReceiptText size={20} /><div><strong>Organize transactions</strong><span>Log income and expenses or import a CSV.</span></div></li>
-          <li><Wallet size={20} /><div><strong>Track your cash balance</strong><span>Start from a reconciled balance and see what changed.</span></div></li>
-          <li><Hourglass size={20} /><div><strong>Plan your runway</strong><span>Compare spending scenarios and set a cash runway alert.</span></div></li>
+          {authFeatures.map(({ title, description, Icon }) => <li key={title}>
+            <span className="auth-feature-icon"><Icon size={17} aria-hidden="true" /></span>
+            <strong>{title}</strong>
+            <span className="auth-feature-description">{description}</span>
+          </li>)}
         </ul>
       </div>
     </section>
-    <main className="auth-main">
+    <main className={`auth-main${register ? ' auth-main-register' : ''}`}>
       <AuthAmbientGraphics />
       <div className="auth-card">
       <h2>{title}</h2>
@@ -138,9 +149,6 @@ export function AuthScreen({ route, token, options, onSession, initialError, mot
       </>}
       {register && !delivery && <p className="auth-switch">Already have an account? <a href="#login">Sign in</a></p>}
       </div>
-      <button type="button" className="auth-motion-control" onClick={toggleMotion}>
-        <MotionIcon size={14} aria-hidden="true" /> {motionPaused ? 'Resume' : 'Pause'} background motion
-      </button>
     </main>
   </div>;
 }

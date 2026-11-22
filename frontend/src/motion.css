@@ -3,30 +3,35 @@
     --ease-out: cubic-bezier(.22, 1, .36, 1);
   }
 
+  .auth-layout { --auth-motion-cycle: 6s; }
   .auth-intro::before { animation: reveal-light 8s ease-in-out infinite alternate; }
   .auth-intro > a { animation: enter 420ms var(--ease-out) backwards; }
   .auth-intro-copy > h1 { animation: enter 500ms 45ms var(--ease-out) backwards; }
   .auth-intro-copy > p { animation: enter 500ms 100ms var(--ease-out) backwards; }
   .auth-preview { animation: enter 560ms 140ms var(--ease-out) backwards; }
   .auth-preview-result { animation: enter 420ms 560ms var(--ease-out) backwards; }
+  .auth-equalizer i { animation: equalizer-beat 900ms var(--beat, 0ms) ease-in-out infinite alternate; }
+  .auth-equalizer i:nth-child(2) { --beat: -440ms; }
+  .auth-equalizer i:nth-child(3) { --beat: -700ms; }
+  .auth-equalizer i:nth-child(4) { --beat: -220ms; }
   .auth-preview-bars i {
     transform-origin: bottom;
     animation: grow-up 760ms calc(190ms + 65ms * var(--point)) var(--ease-out) backwards;
   }
-  .auth-preview-bars .preview-income { animation-delay: calc(250ms + 65ms * var(--point)); }
+  .auth-preview-bars i::after { animation: sweep-bar 4.2s calc(720ms + 170ms * var(--point) + var(--series-delay, 0ms)) ease-in-out infinite; }
+  .auth-preview-bars .preview-income { --series-delay: 110ms; animation-delay: calc(250ms + 65ms * var(--point)); }
   .auth-features li { animation: enter 380ms calc(240ms + var(--stagger, 0ms)) var(--ease-out) backwards; }
-  .auth-features li:nth-child(2) { --stagger: 55ms; }
-  .auth-features li:nth-child(3) { --stagger: 110ms; }
+  .auth-features li:nth-child(2) { --stagger: 55ms; --feature-phase: -4s; }
+  .auth-features li:nth-child(3) { --stagger: 110ms; --feature-phase: -2s; }
+  .auth-features li::after { animation: feature-glow var(--auth-motion-cycle) var(--feature-phase, 0s) ease-in-out infinite; }
+  .auth-feature-icon svg { animation: float-feature var(--auth-motion-cycle) var(--feature-phase, 0s) ease-in-out infinite; }
   .auth-card { animation: appear 400ms var(--ease-out); }
-  .auth-motion-control { display: inline-flex; }
   .auth-orbit { animation: orbit 24s linear infinite; }
   .auth-orbit-mint { animation: orbit 31s -11s linear infinite reverse; }
-  .auth-ambient-widget { animation: float-widget 6s ease-in-out infinite; }
+  .auth-ambient-widget { animation: float-widget var(--auth-motion-cycle) ease-in-out infinite; }
   .auth-ambient-allocation { animation-delay: -2.6s; }
   .auth-allocation-ring { animation: orbit 18s linear infinite; }
   .auth-trend-bars i { transform-origin: bottom; animation: breathe-bar 2.2s calc(-220ms * var(--bar-order)) ease-in-out infinite alternate; }
-  .auth-layout[data-motion-paused='true'] .auth-intro::before,
-  .auth-layout[data-motion-paused='true'] .auth-ambient * { animation-play-state: paused; }
 
   .route-content { animation: appear 260ms var(--ease-out); }
   .page-title { animation: enter 340ms var(--ease-out); }
@@ -96,6 +101,27 @@
   @keyframes breathe-bar {
     from { transform: scaleY(.72); }
     to { transform: scaleY(1); }
+  }
+
+  @keyframes equalizer-beat {
+    from { transform: scaleY(.36); }
+    to { transform: scaleY(1); }
+  }
+
+  @keyframes sweep-bar {
+    0% { opacity: 0; transform: translateY(60%); }
+    14% { opacity: .8; }
+    34%, 100% { opacity: 0; transform: translateY(-65%); }
+  }
+
+  @keyframes feature-glow {
+    0%, 52%, 100% { opacity: .25; }
+    26% { opacity: 1; }
+  }
+
+  @keyframes float-feature {
+    0%, 52%, 100% { transform: translateY(0); }
+    26% { transform: translateY(-2px); }
   }
 
   @keyframes alert-pulse {

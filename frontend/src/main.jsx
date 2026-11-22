@@ -131,7 +131,6 @@ function App() {
   const [options, setOptions] = useState({});
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
-  const [motionPaused, setMotionPaused] = useState(false);
 
   useEffect(() => {
     const change = () => setLocation(readHash());
@@ -178,7 +177,7 @@ function App() {
   const { route, token } = location;
   if (!session || authRoutes.includes(route)) {
     const authRoute = authRoutes.includes(route) ? route : 'login';
-    return <AuthScreen key={`${authRoute}:${token || ''}`} route={authRoute} token={token} options={options} onSession={onSession} initialError={error} motionPaused={motionPaused} toggleMotion={() => setMotionPaused((paused) => !paused)} />;
+    return <AuthScreen key={`${authRoute}:${token || ''}`} route={authRoute} token={token} options={options} onSession={onSession} initialError={error} />;
   }
   return <>
     {error && <ErrorBox>{error}</ErrorBox>}
