@@ -1,4 +1,4 @@
-import { ArrowRight, ArrowUpRight, Check, Eye, EyeOff, Hourglass, ReceiptText, Wallet } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, Eye, EyeOff, Hourglass, Pause, Play, ReceiptText, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { currencies } from '../../shared/constants.js';
 import { api } from './api.js';
@@ -35,7 +35,24 @@ function CashFlowPreview() {
   </figure>;
 }
 
-export function AuthScreen({ route, token, options, onSession, initialError }) {
+function AuthAmbientGraphics() {
+  return <div className="auth-ambient" aria-hidden="true">
+    <div className="auth-orbit auth-orbit-violet"><i /><i /></div>
+    <div className="auth-orbit auth-orbit-mint"><i /><i /></div>
+    <div className="auth-ambient-widget auth-ambient-allocation">
+      <div className="auth-allocation-ring" />
+      <div className="auth-allocation-legend"><i /><i /><i /></div>
+    </div>
+    <div className="auth-ambient-widget auth-ambient-trend">
+      <div className="auth-trend-bars">
+        {[32, 49, 43, 68, 86].map((height, order) => <i key={height} style={{ height: `${height}%`, '--bar-order': order }} />)}
+      </div>
+      <ArrowUpRight size={19} />
+    </div>
+  </div>;
+}
+
+export function AuthScreen({ route, token, options, onSession, initialError, motionPaused, toggleMotion }) {
   const [error, setError] = useState(initialError || '');
   const [busy, setBusy] = useState(false);
   const [delivery, setDelivery] = useState(null);
@@ -46,6 +63,7 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
   const register = route === 'register';
   const invitation = route === 'invite';
   const verification = route === 'verify';
+  const MotionIcon = motionPaused ? Play : Pause;
 
   async function perform(action, body) {
     setError('');
@@ -70,7 +88,7 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
     register ? 'Enter your details to set up your company’s workspace.' :
     invitation ? 'Set a password to accept your team’s invitation.' :
     verification ? 'Confirm your email address to activate your account.' : 'Open your company’s finance workspace.';
-  return <div className="auth-layout">
+  return <div className="auth-layout" data-motion-paused={motionPaused}>
     <section className="auth-intro" aria-labelledby="product-heading">
       <a href="#login" aria-label="BurnRate sign in"><Brand /></a>
       <div className="auth-intro-copy">
@@ -84,7 +102,9 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
         </ul>
       </div>
     </section>
-    <main className="auth-main"><div className="auth-card">
+    <main className="auth-main">
+      <AuthAmbientGraphics />
+      <div className="auth-card">
       <h2>{title}</h2>
       <p>{description}</p>
       <ErrorBox>{error}</ErrorBox>
@@ -117,6 +137,10 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
         {options?.demoEnabled && <button className="button secondary auth-submit" disabled={busy} onClick={() => perform('demo', {})}>Explore sample workspace <ArrowRight size={16} /></button>}
       </>}
       {register && !delivery && <p className="auth-switch">Already have an account? <a href="#login">Sign in</a></p>}
-    </div></main>
+      </div>
+      <button type="button" className="auth-motion-control" onClick={toggleMotion}>
+        <MotionIcon size={14} aria-hidden="true" /> {motionPaused ? 'Resume' : 'Pause'} background motion
+      </button>
+    </main>
   </div>;
 }

@@ -365,7 +365,51 @@ dialog::backdrop { background: #26253f66; }
 .auth-features li div { display: grid; gap: 2px; }
 .auth-features strong { font-size: 13px; }
 .auth-features span { color: #ece8f7; font-size: 12px; line-height: 1.4; }
-.auth-main { display: grid; align-items: center; justify-items: center; padding: 36px 24px; background: radial-gradient(ellipse at 98% 3%, #eee9fb, transparent 57%), #faf9fc; }
+.auth-main {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  min-width: 0;
+  padding: 36px 24px 60px;
+  background: radial-gradient(ellipse at 96% 1%, #e8ddfb, transparent 60%), radial-gradient(ellipse at 2% 99%, #dcf5ed, transparent 47%), #faf8fd;
+}
+.auth-ambient { position: absolute; z-index: -1; inset: 0; overflow: hidden; pointer-events: none; }
+.auth-orbit { position: absolute; aspect-ratio: 1; border: 1px solid var(--orbit-line); border-radius: 50%; }
+.auth-orbit::before, .auth-orbit::after { content: ''; position: absolute; border: 1px solid var(--orbit-line); border-radius: inherit; }
+.auth-orbit::before { inset: 12%; }
+.auth-orbit::after { inset: -12%; }
+.auth-orbit-violet {
+  --orbit-line: #9974d84a;
+  --orbit-dot: #9572d9;
+  width: clamp(315px, 41vw, 630px);
+  top: -22%;
+  right: -22%;
+}
+.auth-orbit-mint {
+  --orbit-line: #49ab9352;
+  --orbit-dot: #46a48f;
+  width: clamp(280px, 35vw, 540px);
+  bottom: -25%;
+  left: -19%;
+}
+.auth-orbit i { position: absolute; top: 0; left: 50%; width: 9px; height: 9px; border-radius: 50%; background: var(--orbit-dot); box-shadow: 0 0 0 4px var(--orbit-line); transform: translate(-50%, -50%); }
+.auth-orbit i + i { top: 50%; left: 0; width: 5px; height: 5px; box-shadow: none; }
+.auth-ambient-widget { position: absolute; display: flex; align-items: center; gap: 11px; padding: 11px; border: 1px solid #c5b6e7; border-radius: 13px; background: #ffffffbd; box-shadow: 0 7px 18px #34205910; }
+.auth-ambient-allocation { top: clamp(20px, 7vh, 70px); right: clamp(17px, 5vw, 72px); }
+.auth-allocation-ring { position: relative; flex: 0 0 48px; aspect-ratio: 1; border-radius: 50%; background: conic-gradient(#7957c7 0 48%, #f9f6ff 48% 50%, #67c5ad 50% 77%, #f9f6ff 77% 79%, #c3a9ee 79% 98%, #f9f6ff 98%); }
+.auth-allocation-ring::after { content: ''; position: absolute; inset: 10px; border-radius: 50%; background: #faf7ff; }
+.auth-allocation-legend { display: grid; gap: 5px; width: 31px; }
+.auth-allocation-legend i { height: 3px; border-radius: 6px; background: #b3a0db; }
+.auth-allocation-legend i:nth-child(2) { width: 70%; background: #72beac; }
+.auth-allocation-legend i:nth-child(3) { width: 84%; background: #c5b5df; }
+.auth-ambient-trend { bottom: clamp(25px, 7vh, 65px); left: clamp(18px, 5vw, 72px); border-color: #a4d8cb; color: #247c69; }
+.auth-trend-bars { display: flex; align-items: end; gap: 4px; height: 32px; }
+.auth-trend-bars i { width: 7px; border-radius: 3px 3px 1px 1px; background: #84cdbc; }
+.auth-trend-bars i:nth-child(even) { background: #a88add; }
+.auth-motion-control { display: none; position: absolute; left: 20px; top: 16px; align-items: center; gap: 6px; padding: 6px 9px; color: #514270; border: 1px solid #bcaed5; border-radius: 8px; background: #fdfbff; font-size: 11px; font-weight: 680; }
+.auth-motion-control:hover { color: var(--accent-dark); background: #eee6fa; }
 .auth-card { width: min(100%, 470px); padding: clamp(23px, 3.5vw, 40px); background: #fff; border: 1px solid #e0d9ee; border-radius: 17px; box-shadow: 0 14px 45px #3420590d; }
 .auth-card h2 { font: 820 clamp(25px, 3.4vw, 37px)/1.15 var(--heading); letter-spacing: -.05em; }
 .auth-card > p { color: var(--muted); font-size: 14px; line-height: 1.55; margin: 8px 0 19px; }
@@ -439,6 +483,10 @@ dialog::backdrop { background: #26253f66; }
   .auth-preview-bars { height: 50px; }
   .auth-preview-bars i { width: clamp(9px, 2.6vw, 18px); }
   .auth-features { display: none; }
-  .auth-main { align-items: start; padding: 20px 15px 28px; }
+  .auth-main { align-items: start; padding: 52px 15px 61px; }
+  .auth-ambient-allocation { top: 5px; right: 20px; }
+  .auth-ambient-trend { bottom: 10px; left: 20px; padding: 7px; }
+  .auth-trend-bars { height: 22px; }
+  .auth-motion-control { left: 15px; top: 9px; min-height: 34px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: .01ms !important; } }
