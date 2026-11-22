@@ -1,0 +1,54 @@
+import { useEffect, useState } from 'react';
+
+export async function api(path, { method = 'GET', body, signal } = {}) {
+  const response = await fetch(`/api${path}`, {
+    method, signal, credentials: 'same-origin',
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (response.status === 204) return;
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('The finance API is unavailable. Check that the server and MongoDB are running.');
+  }
+  const data = await response.json();
+  if (response.ok) return data;
+  const error = new Error(data.message);
+  error.status = response.status;
+  error.code = data.code;
+  throw error;
+}
+
+export function useData(path, version = 0) {
+  const [state, setState] = useState({ loading: Boolean(path), data: null, error: '' });
+  useEffect(() => {
+    if (!path) return;
+    const controller = new AbortController();
+    setState((previous) => ({ ...previous, loading: true, error: '' }));
+    api(path, { signal: controller.signal })
+      .then((data) => setState({ loading: false, data, error: '' }))
+      .catch((error) => {
+        if (!controller.signal.aborted) setState({ loading: false, data: null, error: error.message });
+      });
+    return () => controller.abort();
+  }, [path, version]);
+  return state;
+}
+
+export function money(value, currency = 'USD', digits = value % 100 === 0 ? 0 : 2) {
+  return new Intl.NumberFormat('en', {
+    style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits,
+  }).format(value / 100);
+}
+
+export function shortMoney(value, currency) {
+  return new Intl.NumberFormat('en', {
+    style: 'currency', currency, notation: 'compact', maximumFractionDigits: 1,
+  }).format(value / 100);
+}
+
+export function dateLabel(date, options = { month: 'short', day: 'numeric', year: 'numeric' }) {
+  const value = date.length === 7 ? `${date}-01` : date;
+  return new Intl.DateTimeFormat('en', { ...options, timeZone: 'UTC' }).format(new Date(value));
+}
+
+export const today = () => new Date().toISOString().slice(0, 10);

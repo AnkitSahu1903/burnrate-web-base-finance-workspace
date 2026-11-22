@@ -1,0 +1,70 @@
+import { categories, incomeCategories } from '../../shared/constants.js';
+
+export class HttpError extends Error {
+  constructor(status, message, code) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+const invalid = (message) => { throw new HttpError(400, message); };
+
+export function string(value, label, max, min = 1) {
+  const result = typeof value === 'string' ? value.trim() : '';
+  if (result.length < min || result.length > max) invalid(`${label} must contain ${min}–${max} characters.`);
+  return result;
+}
+
+export function emailAddress(value) {
+  const email = string(value, 'Email', 254).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) invalid('Enter a valid email address.');
+  return email;
+}
+
+export function passwordValue(value) {
+  if (typeof value !== 'string' || value.length < 10 || value.length > 128) {
+    invalid('Password must contain 10–128 characters.');
+  }
+  return value;
+}
+
+export function cents(value, allowZero = false) {
+  const input = typeof value === 'number' || typeof value === 'string' ? String(value).trim() : '';
+  if (!/^\d{1,12}(\.\d{1,2})?$/.test(input)) invalid('Enter an amount with up to two decimal places.');
+  const [whole, fraction = ''] = input.split('.');
+  const result = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  if (!allowZero && result === 0) invalid('Amount must be greater than zero.');
+  return result;
+}
+
+export function dateValue(input) {
+  if (typeof input !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input)) invalid('Use a date in YYYY-MM-DD format.');
+  const date = new Date(`${input}T00:00:00.000Z`);
+  if (Number.isNaN(+date) || date.toISOString().slice(0, 10) !== input || date.getUTCFullYear() < 1900) {
+    invalid('Enter a valid date from 1900 onward.');
+  }
+  return date;
+}
+
+export function entryFields(input) {
+  const type = input.type || 'expense';
+  if (!['income', 'expense'].includes(type)) invalid('Type must be expense or income.');
+  const options = type === 'expense' ? categories.map(({ name }) => name) : incomeCategories;
+  const category = options.find((option) => option.toLowerCase() === String(input.category).trim().toLowerCase());
+  if (!category) invalid(`Category must be one of ${options.join(', ')}.`);
+  const date = dateValue(input.date);
+  if (+date > Date.now()) invalid('Use today or an earlier date for recorded transactions.');
+  return {
+    type,
+    category,
+    date,
+    description: string(input.description, 'Description', 120),
+    cents: cents(input.amount),
+    notes: string(input.notes ?? '', 'Notes', 500, 0),
+  };
+}
+
+export function choice(value, options, label) {
+  if (!options.includes(value)) invalid(`Choose a valid ${label}.`);
+  return value;
+}

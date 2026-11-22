@@ -1,0 +1,150 @@
+import { ArrowDownToLine, ArrowRight, CalendarDays, CircleDollarSign, Flame, Hourglass, Plus, TrendingDown, Wallet } from 'lucide-react';
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { dateLabel, money, shortMoney } from './api.js';
+import { Delta, Empty, Forward, PageTitle } from './ui.jsx';
+import { Ledger } from './transactions.jsx';
+
+const runwayLabel = (forecast) => {
+  if (forecast.months !== null) return `${Number(forecast.months.toFixed(1))}`;
+  return forecast.status === 'cash-positive' ? 'Cash-positive' : '—';
+};
+
+const scenarioLabels = { 15: 'Higher costs', 0: 'Current plan', '-15': 'Reduced costs' };
+
+function ScenarioPreview({ scenarios }) {
+  const scale = Math.max(1, ...scenarios.map(({ months }) => months ?? 0));
+  return <div className="scenario-preview">
+    <h3>Runway by scenario</h3>
+    <ul>
+      {scenarios.map((scenario) => <li key={scenario.change} data-change={scenario.change}>
+        <span>{scenarioLabels[scenario.change]}</span>
+        <span className="scenario-track" aria-hidden="true"><i style={{ width: `${(scenario.months ?? 0) / scale * 100}%` }} /></span>
+        <strong>{scenario.months === null ? runwayLabel(scenario) : `${scenario.months.toFixed(1)} mo`}</strong>
+      </li>)}
+    </ul>
+  </div>;
+}
+
+function ForecastBanner({ stats, company }) {
+  const { forecast } = stats;
+  const atRisk = forecast.months !== null && forecast.months < company.threshold;
+  const message = forecast.depletion ? `Cash is projected to last until ${dateLabel(forecast.depletion, { month: 'long', year: 'numeric' })}.` : (
+    forecast.status === 'cash-positive' ? 'Recent income covers projected spending.' : forecast.months !== null ? 'Projected depletion is over 100 years away.' : 'Record a completed month to estimate your runway.'
+  );
+  return <section className="runway-banner">
+    <div className="runway-content">
+      <div className="runway-label"><span className="runway-icon"><Hourglass size={15} /></span><h2>Cash runway</h2>
+        {forecast.months !== null && <span className={`health ${atRisk ? 'risk' : ''}`}><i aria-hidden="true" />{atRisk ? 'Below threshold' : 'On track'}</span>}
+      </div>
+      <div className="runway-value">{runwayLabel(forecast)} {forecast.months !== null && <span>months</span>}</div>
+      <p>{message}</p>
+      <a className="button runway-button" href="#runway">View forecast <ArrowRight size={16} /></a>
+    </div>
+    {forecast.historyMonths > 0 && <ScenarioPreview scenarios={stats.scenarios} />}
+  </section>;
+}
+
+function Metric({ icon: Icon, color, title, value, children }) {
+  return <div className={`metric panel metric-${color}`}>
+    <div className="metric-top"><span>{title}</span><span className={`metric-icon ${color}`}><Icon size={18} /></span></div>
+    <strong>{value}</strong>
+    <div className="metric-foot">{children}</div>
+  </div>;
+}
+
+function ChartTooltip({ active, payload, label, currency }) {
+  if (!active || !payload?.length) return null;
+  return <div className="chart-tooltip"><strong>{label}</strong>{payload.map((entry) => <div key={entry.dataKey}><i style={{ background: entry.color }} />{entry.name}<b>{money(entry.value, currency)}</b></div>)}</div>;
+}
+
+export function Trends({ stats, currency, months, setMonths, quarterly = false }) {
+  let rows = stats.trend.map((row) => ({ ...row, label: dateLabel(row.month, { month: 'short' }) }));
+  if (quarterly) {
+    const quarters = new Map();
+    for (const row of stats.trend) {
+      const [year, month] = row.month.split('-');
+      const label = `Q${Math.ceil(Number(month) / 3)} ${year}`;
+      const sum = quarters.get(label) || { label, expense: 0, income: 0 };
+      sum.expense += row.expense;
+      sum.income += row.income;
+      quarters.set(label, sum);
+    }
+    rows = [...quarters.values()];
+  }
+  const axis = { fill: '#65647b', fontSize: 11 };
+  return <section className="panel chart-panel">
+    <div className="panel-heading">
+      <div><h2>Spending trend</h2><p>{quarterly ? 'Quarterly totals within the selected period' : 'Monthly cash outflow and inflow'}</p></div>
+      <label className="range-select"><CalendarDays size={14} /><select aria-label="Trend period" value={months} onChange={(e) => setMonths(Number(e.target.value))}><option value={3}>Last 3 months</option><option value={6}>Last 6 months</option><option value={12}>Last 12 months</option></select></label>
+    </div>
+    <div className="trend-legend"><span><i />Expenses</span><span><i />Income</span></div>
+    <div className="trend-chart" role="img" aria-label="Chart of expenses and income over time">
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={rows} margin={{ top: 8, left: -10, right: 12, bottom: 0 }}>
+          <defs>
+            <linearGradient id="spend-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--chart-expense)" stopOpacity={0.23} /><stop offset="100%" stopColor="var(--chart-expense)" stopOpacity={0.02} /></linearGradient>
+            <linearGradient id="income-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--chart-income)" stopOpacity={0.16} /><stop offset="100%" stopColor="var(--chart-income)" stopOpacity={0.015} /></linearGradient>
+          </defs>
+          <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 5" />
+          <XAxis dataKey="label" axisLine={false} tickLine={false} tick={axis} tickMargin={11} />
+          <YAxis tickFormatter={(value) => shortMoney(value, currency)} axisLine={false} tickLine={false} tick={axis} width={61} />
+          <Tooltip content={<ChartTooltip currency={currency} />} />
+          <Area type="monotone" dataKey="expense" name="Expenses" stroke="var(--chart-expense)" strokeWidth={3} fill="url(#spend-fill)" isAnimationActive={false} />
+          <Area type="monotone" dataKey="income" name="Income" stroke="var(--chart-income)" strokeWidth={2.5} fill="url(#income-fill)" isAnimationActive={false} />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
+  </section>;
+}
+
+export function Categories({ stats, currency, bar = false }) {
+  const values = stats.categories;
+  const total = stats.current.expense;
+  return <section className="panel category-panel">
+    <div className="panel-heading"><div><h2>Spend by category</h2><p>This month’s expense breakdown</p></div>{!bar && <Forward href="#analytics">Details</Forward>}</div>
+    {values.length === 0 ? <Empty title="No expenses this month">Add an expense to see the breakdown.</Empty> : <>
+      {bar ? <div className="trend-chart" role="img" aria-label="Bar chart of this month's spending by category"><ResponsiveContainer width="100%" height="100%"><BarChart data={values} margin={{ top: 8, left: -10, right: 10, bottom: 0 }}>
+        <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 5" />
+        <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#65647b', fontSize: 10 }} />
+        <YAxis tickFormatter={(value) => shortMoney(value, currency)} axisLine={false} tickLine={false} tick={{ fill: '#65647b', fontSize: 11 }} width={60} />
+        <Tooltip content={<ChartTooltip currency={currency} />} />
+        <Bar dataKey="cents" name="Expenses" radius={[5, 5, 0, 0]} isAnimationActive={false}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Bar>
+      </BarChart></ResponsiveContainer></div> : <div className="donut" role="img" aria-label={`Total expenses ${money(total, currency)}`}>
+        <ResponsiveContainer width="100%" height="100%"><PieChart>
+          <Pie data={values} dataKey="cents" nameKey="name" innerRadius={54} outerRadius={75} paddingAngle={3} cornerRadius={4} stroke="none" startAngle={90} endAngle={-270} isAnimationActive={false}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Pie>
+          <Tooltip formatter={(value) => money(value, currency)} />
+        </PieChart></ResponsiveContainer>
+        <div className="donut-text"><span>Total spend</span><strong>{shortMoney(total, currency)}</strong></div>
+      </div>}
+      <ul className="category-legend">{values.map((item) => <li key={item.name}><i style={{ background: item.color }} /><span>{item.name}</span><strong>{shortMoney(item.cents, currency)}</strong><small>{Math.round(item.cents / total * 100)}%</small></li>)}</ul>
+    </>}
+  </section>;
+}
+
+export function Dashboard({ stats, company, months, setMonths, recent, canEdit, open, edit }) {
+  const { currency } = company;
+  return <>
+    <PageTitle title="Financial overview" description="Track spending, monitor cash, and plan your runway.">
+      <a className="button secondary" href="#reports"><ArrowDownToLine size={16} /> Reports</a>
+      {canEdit && <button className="button primary" onClick={() => open({ kind: 'entry' })}><Plus size={18} /> Add expense</button>}
+    </PageTitle>
+    <ForecastBanner stats={stats} company={company} />
+    <section className="snapshot">
+      <div className="snapshot-heading"><h2>Monthly snapshot</h2><span><CalendarDays size={14} />{dateLabel(stats.current.month, { month: 'long', year: 'numeric' })}</span></div>
+      <div className="metrics-grid">
+        <Metric icon={Wallet} color="purple" title="Cash balance" value={money(company.cashCents, currency)}><span className="metric-detail">As of {dateLabel(company.cashAsOf.slice(0, 10), { month: 'short', day: 'numeric' })}</span></Metric>
+        <Metric icon={Flame} color="orange" title="Gross burn" value={money(stats.current.expense, currency)}><Delta current={stats.current.expense} previous={stats.previous.expense} /></Metric>
+        <Metric icon={TrendingDown} color="blue" title="Net burn" value={money(stats.current.net, currency)}><Delta current={stats.current.net} previous={stats.previous.net} /></Metric>
+        <Metric icon={CircleDollarSign} color="green" title="Income" value={money(stats.current.income, currency)}><Delta current={stats.current.income} previous={stats.previous.income} goodWhenUp /></Metric>
+      </div>
+    </section>
+    <div className="dashboard-charts">
+      <Trends stats={stats} currency={currency} months={months} setMonths={setMonths} />
+      <Categories stats={stats} currency={currency} />
+    </div>
+    <section className="panel recent-panel">
+      <div className="panel-heading"><div><h2>Recent transactions</h2><p>The latest activity in your workspace</p></div><Forward href="#transactions">View all</Forward></div>
+      <Ledger records={recent} currency={currency} canEdit={canEdit} open={edit} />
+    </section>
+  </>;
+}
