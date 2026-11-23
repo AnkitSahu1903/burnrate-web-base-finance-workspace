@@ -5,8 +5,11 @@ import { once } from 'node:events';
 import ExcelJS from 'exceljs';
 import mongoose from 'mongoose';
 import { createApp } from '../src/app.js';
-import { monthStart, project } from '../src/analytics.js';
-import { Company, Entry, Session, User } from '../src/models.js';
+import { monthStart, project, summarize } from '../src/analytics.js';
+import { Company, Entry, PendingSignup, Session, User } from '../src/models.js';
+import { hashPassword } from '../src/auth.js';
+import { checkRunwayEmail } from '../src/notifications.js';
+import { businessDay, fundingCategory, moneyLocale } from '../../shared/finance.js';
 
 const dbName = `burnrate_test_${randomUUID().replaceAll('-', '')}`;
 const password = 'test-only-password';
@@ -21,7 +24,7 @@ before(async () => {
   delete process.env.RESEND_API_KEY;
   delete process.env.MAIL_FROM;
   await mongoose.connect(process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017', { dbName, serverSelectionTimeoutMS: 4000 });
-  await Promise.all([Company.init(), Entry.init(), Session.init(), User.init()]);
+  await Promise.all([Company.init(), Entry.init(), PendingSignup.init(), Session.init(), User.init()]);
   server = createApp().listen(0, '127.0.0.1');
   await once(server, 'listening');
   origin = `http://127.0.0.1:${server.address().port}`;
@@ -61,8 +64,8 @@ async function register(name) {
   assert.equal(registration.delivered, false);
   assert.equal((await requestLogin(client, email, 403)).code, 'UNVERIFIED');
   const resent = await client.request('/auth/resend', 200, 'POST', { email, password });
-  await client.request('/auth/verify', 400, 'POST', { token: linkToken(registration.link) });
-  const verification = { token: linkToken(resent.link) };
+  await client.request('/auth/verify', 400, 'POST', { token: linkToken(registration.link), password });
+  const verification = { token: linkToken(resent.link), password };
   await client.request('/auth/verify', 200, 'POST', verification);
   await client.request('/auth/verify', 400, 'POST', verification);
   await requestLogin(client, email);
@@ -204,6 +207,104 @@ test('forecast distinguishes break-even, cash-positive, depleted, and insufficie
   assert.equal(project(0, { expense: 1000, income: 1500 }, now).status, 'cash-positive');
   assert.equal(project(0, { expense: 1000, income: 500 }, now).months, 0);
   assert.equal(project(-500, { expense: 1000, income: 500 }, now).status, 'depleted');
+});
+
+test('an email owner can reclaim an unverified registration and reset their password once', async () => {
+  const person = new Client();
+  const email = 'recoverable@example.test';
+  const staleWorkspace = await Company.create({ name: 'Stale signup' });
+  await User.create({ company: staleWorkspace._id, email, role: 'admin', name: 'Unverified', password: await hashPassword('unverified-passphrase') });
+  const signup = await person.request('/auth/register', 201, 'POST', { email, name: 'Verified owner', company: 'New workspace', password });
+  const chosen = 'new-owner-passphrase';
+  await person.request('/auth/verify', 200, 'POST', { token: linkToken(signup.link), password: chosen });
+  await requestLogin(person, email, 401);
+  const first = await person.request('/auth/login', 200, 'POST', { email, password: chosen });
+  assert.equal(first.company.name, 'New workspace');
+  const originalSession = person.cookie;
+  assert.deepEqual(await person.request('/auth/forgot', 202, 'POST', { email: 'absent@example.test' }), { delivered: true });
+  const recovery = await person.request('/auth/forgot', 202, 'POST', { email });
+  const newPass = 'replacement-passphrase';
+  const reset = { token: linkToken(recovery.link), password: newPass };
+  await person.request('/auth/reset', 200, 'POST', reset);
+  await person.request('/auth/reset', 400, 'POST', reset);
+  person.cookie = originalSession;
+  await person.request('/auth/me', 401);
+  await person.request('/auth/login', 401, 'POST', { email, password: chosen });
+  await person.request('/auth/login', 200, 'POST', { email, password: newPass });
+});
+
+test('funding and exclusions adjust cash, repeated CSV rows survive, and edits and deletions are audited', async () => {
+  const owner = await register('AuditFunding');
+  const funding = await owner.request('/transactions', 201, 'POST', { date, type: 'income', description: 'Investor funds', category: fundingCategory, amount: '10000' });
+  assert.equal(funding.excludeFromBurn, true);
+  assert.equal(funding.createdBy.name, 'AuditFunding');
+  const operating = { date, type: 'expense', description: 'Hosting', category: 'Infrastructure', amount: '200' };
+  const expense = await owner.request('/transactions', 201, 'POST', operating);
+  await owner.request('/transactions', 201, 'POST', { ...operating, description: 'One-off', excludeFromBurn: true });
+  const stats = await owner.request('/analytics', 200);
+  assert.equal(stats.cash.balance, 960000);
+  assert.equal(stats.current.income, 0);
+  assert.equal(stats.current.expense, 20000);
+  assert.equal(stats.forecast.provisional, true);
+  assert.ok(stats.forecast.months > 0);
+  const csv = `description,category,date,amount\nRepeated fee,Operations,${date},10\nRepeated fee,Operations,${date},10`;
+  assert.deepEqual(await owner.request('/transactions/import', 200, 'POST', { csv }), { imported: 2, skipped: 0 });
+  assert.deepEqual(await owner.request('/transactions/import', 200, 'POST', { csv }), { imported: 0, skipped: 2 });
+  assert.deepEqual(await owner.request('/transactions/import', 200, 'POST', { csv, batchId: 'separate-payments' }), { imported: 2, skipped: 0 });
+  const edited = await owner.request(`/transactions/${expense.id}`, 200, 'PATCH', { ...operating, amount: '250' });
+  assert.equal(edited.updatedBy.name, 'AuditFunding');
+  await owner.request(`/transactions/${expense.id}`, 204, 'DELETE');
+  const history = (await owner.request('/transactions/activity', 200)).activity.filter((item) => item.id === expense.id);
+  assert.deepEqual(history.map((item) => item.action), ['deleted', 'edited', 'created']);
+  assert.deepEqual(history[1].changes.cents, { before: 20000, after: 25000 });
+  assert.equal((await owner.request('/transactions?q=Hosting', 200)).total, 0);
+  const workbook = new ExcelJS.Workbook();
+  const report = await owner.request('/reports/xlsx?months=all', 200);
+  await workbook.xlsx.load(Buffer.from(await report.arrayBuffer()));
+  assert.equal(workbook.getWorksheet('Summary').getCell('B14').value, 0);
+  const ledger = workbook.getWorksheet('Transactions');
+  const row = ledger.getColumn(2).values.findIndex((value) => value === 'Investor funds');
+  assert.equal(ledger.getCell(`G${row}`).value, 'No');
+});
+
+test('India workspaces cross midnight and month-end locally and send one email per low-runway episode', async () => {
+  const instant = new Date('2026-09-30T20:00:00Z');
+  assert.equal(businessDay({ currency: 'INR' }, instant).toISOString(), '2026-10-01T00:00:00.000Z');
+  assert.equal(new Intl.NumberFormat(moneyLocale('INR')).format(12345678), '1,23,45,678');
+  const company = await Company.create({ name: 'India workspace', currency: 'INR', runwayEmail: true });
+  const owner = await User.create({ company: company._id, email: 'runway-alert@example.test', name: 'Owner', role: 'admin', verified: true });
+  await Company.updateOne({ _id: company._id }, { owner: owner._id });
+  await Entry.create({ company: company._id, date: new Date('2026-10-01'), type: 'expense', category: 'Operations', cents: 1000, description: 'IST transaction' });
+  const load = () => Company.findById(company._id).lean();
+  assert.equal((await summarize(await load(), 3, instant)).current.expense, 1000);
+  const deliveries = [];
+  const send = async (...args) => { deliveries.push(args); };
+  const workspace = await load();
+  await Promise.all([checkRunwayEmail(workspace, send, instant), checkRunwayEmail(workspace, send, instant)]);
+  await checkRunwayEmail(await load(), send, instant);
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0][0], owner.email);
+  await Company.updateOne({ _id: company._id }, { cashCents: 5000000, cashAsOf: instant });
+  await checkRunwayEmail(await load(), send, instant);
+  await Company.updateOne({ _id: company._id }, { cashCents: 0 });
+  await checkRunwayEmail(await load(), send, instant);
+  assert.equal(deliveries.length, 2);
+});
+
+test('only the owner can grant admin access or transfer to an active administrator', async () => {
+  const owner = await register('OwnerTransfer');
+  const ownerId = (await owner.request('/auth/me', 200)).user.id;
+  const invite = await owner.request('/team/invite', 201, 'POST', { email: 'second-admin@example.test', role: 'admin' });
+  const admin = new Client();
+  const second = await admin.request('/auth/invitation', 200, 'POST', { token: linkToken(invite.link), name: 'Second admin', password });
+  assert.equal(second.user.role, 'admin');
+  await admin.request('/team/invite', 403, 'POST', { email: 'third-admin@example.test', role: 'admin' });
+  await admin.request(`/team/${ownerId}/ownership`, 403, 'POST');
+  await owner.request(`/team/${ownerId}`, 403, 'DELETE');
+  const transferred = await owner.request(`/team/${second.user.id}/ownership`, 200, 'POST');
+  assert.equal(transferred.company.ownerId, second.user.id);
+  assert.equal(transferred.user.role, 'admin');
+  await owner.request(`/team/${second.user.id}`, 403, 'DELETE');
 });
 
 test('PDF and Excel exports support each period and Excel includes the complete scoped ledger', async () => {

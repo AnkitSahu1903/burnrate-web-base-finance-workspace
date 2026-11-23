@@ -1,26 +1,31 @@
 import PDFDocument from 'pdfkit';
+import { fileURLToPath } from 'node:url';
 import { brandAccent, emberPath, flamePath } from '../../shared/brand.js';
+import { moneyLocale } from '../../shared/finance.js';
 import { reportFilename, reportRunway } from './reports.js';
 
 const palette = {
   ink: '#252140', muted: '#555269', violet: '#5b44c4', forest: '#17634a', red: '#a2312b',
   dark: '#211b3e', pale: '#f6f3fc', mint: '#ecf7f3', rose: '#fdf1f1', line: '#e4dfee', white: '#ffffff',
 };
-const number = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const date = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const month = new Intl.DateTimeFormat('en', { month: 'short', year: 'numeric', timeZone: 'UTC' });
-const money = (cents) => number.format(cents / 100);
-const signedMoney = (cents) => `${cents > 0 ? '+' : ''}${money(cents)}`;
 const amountColor = (cents) => cents > 0 ? palette.forest : cents < 0 ? palette.red : palette.ink;
 const dayLabel = (value) => value ? date.format(new Date(value)) : 'Unavailable';
 const pdfText = (value) => String(value).normalize('NFC').replace(/\s+/g, ' ').trim()
-  .replace(/[–—−]/g, '-').replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[^\x20-\x7e\u00a0-\u00ff]/gu, '?');
+  .replace(/[–—−]/g, '-').replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[^\x20-\x7e\u00a0-\u00ff\u0900-\u097f\u200c\u200d₹]/gu, '?');
+const needsNoto = /[\p{Script=Devanagari}₹]/u;
+const fontFor = (value, fallback = 'Helvetica') => needsNoto.test(String(value)) ? 'NotoDevanagari' : fallback;
 
 export function sendPdf(res, company, report) {
   const doc = new PDFDocument({
     autoFirstPage: false, margin: 0, size: 'A4',
     info: { Title: `${company.name} | BurnRate Financial Report`, Author: 'BurnRate' },
   });
+  doc.registerFont('NotoDevanagari', fileURLToPath(new URL('../assets/fonts/NotoSansDevanagari-Regular.ttf', import.meta.url)));
+  const number = new Intl.NumberFormat(moneyLocale(company.currency), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const money = (cents) => number.format(cents / 100);
+  const signedMoney = (cents) => `${cents > 0 ? '+' : ''}${money(cents)}`;
   res.attachment(reportFilename(report, 'pdf'));
   doc.pipe(res);
   res.once('close', () => { if (!res.writableFinished) doc.destroy(); });
@@ -42,7 +47,7 @@ export function sendPdf(res, company, report) {
 
   function write(value, x, y, options = {}) {
     const { size = 10, font = 'Helvetica', color = palette.ink, ...layout } = options;
-    type(size, font, color);
+    type(size, fontFor(value, font), color);
     doc.text(String(value), x, y, layout);
   }
 
@@ -96,7 +101,7 @@ export function sendPdf(res, company, report) {
   doc.rect(doc.page.width * 0.69, headerHeight - 3, doc.page.width * 0.31, 3).fill('#83e0c9');
   wordmark(left, 28, 27);
   const titleWidth = width - 88;
-  type(29, 'Helvetica-Bold');
+  type(29, fontFor(companyName, 'Helvetica-Bold'));
   let titleSize = 29;
   while (doc.heightOfString(companyName, { width: titleWidth }) > 67 && titleSize > 11) {
     doc.fontSize(--titleSize);
@@ -127,9 +132,9 @@ export function sendPdf(res, company, report) {
 
   section('Period overview', 231);
   const cardWidth = (width - 20) / 3;
-  metric('INCOME', totals.income, left, cardWidth, palette.mint, palette.forest);
-  metric('EXPENSES', totals.expense, left + cardWidth + 10, cardWidth, palette.pale, palette.violet);
-  metric('NET CASH FLOW', totals.net, left + (cardWidth + 10) * 2, cardWidth,
+  metric('OPERATING INCOME', totals.income, left, cardWidth, palette.mint, palette.forest);
+  metric('OPERATING EXPENSES', totals.expense, left + cardWidth + 10, cardWidth, palette.pale, palette.violet);
+  metric('NET OPERATING CASH FLOW', totals.net, left + (cardWidth + 10) * 2, cardWidth,
     totals.net < 0 ? palette.rose : palette.pale, totals.net < 0 ? palette.red : palette.ink);
 
   section('Cash reserve, burn, and runway', 340);
@@ -170,7 +175,7 @@ export function sendPdf(res, company, report) {
     write(money(category.cents), right - 117, y, { font: 'Helvetica-Bold', size: 9, width: 117, align: 'right' });
   }
   const transactionCount = report.entries.length;
-  write(`${transactionCount.toLocaleString('en')} ${transactionCount === 1 ? 'transaction' : 'transactions'} in this reporting period`, left, 747,
+  write(`${transactionCount.toLocaleString(moneyLocale(company.currency))} ${transactionCount === 1 ? 'transaction' : 'transactions'} in this reporting period`, left, 747,
     { size: 8.5, color: palette.muted });
 
   function table(title, columns, rows) {
@@ -190,9 +195,9 @@ export function sendPdf(res, company, report) {
     for (const cells of rows) {
       const sizes = cells.map((cell, index) => {
         const textWidth = columns[index].width - 16;
-        type(9);
+        type(9, fontFor(cell.text));
         const body = doc.heightOfString(cell.text, { width: textWidth });
-        type(8);
+        type(8, fontFor(cell.notes));
         const notes = cell.notes ? doc.heightOfString(cell.notes, { width: textWidth }) + 3 : 0;
         return { body, notes };
       });
@@ -219,7 +224,7 @@ export function sendPdf(res, company, report) {
   if (report.entries.length) {
     nextPage();
     const monthWidth = width - 327;
-    table('Monthly cash flow', [
+    table('Monthly operating cash flow', [
       { title: 'Month', width: monthWidth }, { title: 'Income', width: 109, align: 'right' },
       { title: 'Expenses', width: 109, align: 'right' }, { title: 'Net cash flow', width: 109, align: 'right' },
     ], report.trend.map((row) => [
@@ -234,7 +239,7 @@ export function sendPdf(res, company, report) {
       { title: 'Date', width: 70 }, { title: 'Description and notes', width: width - 317 },
       { title: 'Category', width: 86 }, { title: 'Type', width: 57 }, { title: 'Amount', width: 104, align: 'right' },
     ], report.entries.map((entry) => [
-      tableCell(entry.date), { text: pdfText(entry.description), notes: entry.notes ? pdfText(entry.notes) : '' },
+      tableCell(entry.date), { text: pdfText(entry.description), notes: [entry.excludeFromBurn ? 'Excluded from burn' : '', entry.notes ? pdfText(entry.notes) : ''].filter(Boolean).join(' | ') },
       tableCell(pdfText(entry.category)), tableCell(entry.type === 'income' ? 'Income' : 'Expense'),
       amountCell(entry.type === 'income' ? entry.cents : -entry.cents),
     ]));

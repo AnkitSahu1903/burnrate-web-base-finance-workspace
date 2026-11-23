@@ -1,4 +1,5 @@
-import { categories, incomeCategories } from '../../shared/constants.js';
+import { expenseCategories, incomeCategories } from '../../shared/constants.js';
+import { businessDay, fundingCategory } from '../../shared/finance.js';
 
 export class HttpError extends Error {
   constructor(status, message, code) {
@@ -48,14 +49,14 @@ export function dateValue(input) {
   return date;
 }
 
-export function entryFields(input) {
+export function entryFields(input, company) {
   const type = input.type || 'expense';
   if (!['income', 'expense'].includes(type)) invalid('Type must be expense or income.');
-  const options = type === 'expense' ? categories.map(({ name }) => name) : incomeCategories;
+  const options = type === 'expense' ? expenseCategories : incomeCategories;
   const category = options.find((option) => option.toLowerCase() === String(input.category).trim().toLowerCase());
   if (!category) invalid(`Category must be one of ${options.join(', ')}.`);
   const date = dateValue(input.date);
-  if (+date > Date.now()) invalid('Use today or an earlier date for recorded transactions.');
+  if (date > businessDay(company)) invalid('Use today or an earlier date for recorded transactions.');
   return {
     type,
     category,
@@ -63,6 +64,7 @@ export function entryFields(input) {
     description: string(input.description, 'Description', 120),
     cents: cents(input.amount),
     notes: string(input.notes ?? '', 'Notes', 500, 0),
+    excludeFromBurn: category === fundingCategory || /^(true|yes|1|on)$/i.test(String(input.excludeFromBurn ?? input.excludefromburn ?? false)),
   };
 }
 

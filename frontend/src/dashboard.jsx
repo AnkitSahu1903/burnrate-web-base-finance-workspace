@@ -36,7 +36,7 @@ function ForecastBanner({ stats, company }) {
   const { gap, months: target } = forecast.target;
   const cashFlow = forecast.net === null ? null : -forecast.net;
   const thresholdLabel = gap < 0 ? 'Below threshold' : gap === 0 ? 'At threshold' : 'Above threshold';
-  const message = forecast.status === 'insufficient' ? 'Record transactions in a completed month for a forecast.' :
+  const message = forecast.status === 'insufficient' ? 'Record operating transactions for a forecast.' :
     cashFlow === 0 ? 'Projected monthly income and expenses are equal.' :
     `${money(Math.abs(cashFlow), company.currency)} projected monthly ${cashFlow < 0 ? 'net cash burn' : 'cash profit'}.`;
   return <section className="runway-banner">
@@ -45,10 +45,10 @@ function ForecastBanner({ stats, company }) {
         {gap !== null && <span className={`health ${gap < 0 ? 'risk' : gap === 0 ? 'at-target' : ''}`}><i aria-hidden="true" />{thresholdLabel}</span>}
       </div>
       <div className="runway-value">{forecast.months === null ? runwayLabel(forecast) : <>{forecast.months.toFixed(1)} <span>months</span></>}</div>
-      <p>{message}{gap !== null && ` Alert threshold ${target} months.`}</p>
+      <p>{message}{forecast.provisional && ' Based on this month’s pace.'}{gap !== null && ` Alert threshold ${target} months.`}</p>
       <a className="button runway-button" href="#runway">View forecast <ArrowRight size={16} /></a>
     </div>
-    {forecast.historyMonths > 0 && <ScenarioPreview scenarios={stats.scenarios} />}
+    {forecast.net !== null && <ScenarioPreview scenarios={stats.scenarios} />}
   </section>;
 }
 
@@ -150,11 +150,11 @@ export function Dashboard({ stats, company, months, setMonths, recent, canEdit, 
             <span>Estimated now <b data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, currency)}</b></span>
           </div>
         </Metric>
-        <Metric icon={Flame} color="orange" title="Expenses" value={money(stats.current.expense, currency)}><Delta current={stats.current.expense} previous={stats.previous.expense} /></Metric>
+        <Metric icon={Flame} color="orange" title="Operating expenses" value={money(stats.current.expense, currency)}><Delta current={stats.current.expense} previous={stats.previous.expense} /></Metric>
         <Metric icon={TrendingDown} color="blue" title={currentFlow < 0 ? 'Net cash burn' : 'Net cash flow'} value={<span data-flow={Math.sign(currentFlow)}>{signedMoney(currentFlow, currency)}</span>}>
           <span className="metric-detail">{currentFlow < 0 ? 'Month to date' : stats.current.count ? cashFlowLabel(currentFlow) : 'No activity this month'}</span>
         </Metric>
-        <Metric icon={CircleDollarSign} color="green" title="Income" value={money(stats.current.income, currency)}><Delta current={stats.current.income} previous={stats.previous.income} goodWhenUp /></Metric>
+        <Metric icon={CircleDollarSign} color="green" title="Operating income" value={money(stats.current.income, currency)}><Delta current={stats.current.income} previous={stats.previous.income} goodWhenUp /></Metric>
       </div>
     </section>
     <div className="dashboard-charts">

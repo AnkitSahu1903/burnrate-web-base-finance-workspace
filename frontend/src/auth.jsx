@@ -71,6 +71,9 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
   const register = route === 'register';
   const invitation = route === 'invite';
   const verification = route === 'verify';
+  const forgot = route === 'forgot';
+  const reset = route === 'reset';
+  const registrationDisabled = register && options?.registrationEnabled === false;
 
   async function perform(action, body) {
     setError('');
@@ -78,7 +81,7 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
     try {
       const data = await api(`/auth/${action}`, { method: 'POST', body });
       if (['login', 'invitation', 'demo'].includes(action)) onSession(data);
-      else if (action === 'verify') setVerified(true);
+      else if (action === 'verify' || action === 'reset') setVerified(true);
       else setDelivery(data);
     } catch (failure) {
       setError(failure.message);
@@ -88,13 +91,16 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
     }
   }
 
-  const title = delivery || verification ? (verified ? 'Email verified' : 'Verify your email') : register ? 'Create a workspace' : invitation ? 'Join your team' : 'Sign in';
-  const description = verified ? 'Your email is verified. Sign in to open your workspace.' :
+  const title = forgot ? 'Recover your account' : reset ? (verified ? 'Password updated' : 'Choose a new password') :
+    delivery || verification ? (verified ? 'Email verified' : 'Verify your email') : register ? 'Create a workspace' : invitation ? 'Join your team' : 'Sign in';
+  const description = reset ? (verified ? 'Sign in with your new password.' : 'Enter a new password for your BurnRate account.') :
+    forgot ? (delivery ? 'If an account exists for that email, you’ll receive a reset link.' : 'Enter your email address to request a password reset link.') :
+    verified ? 'Your email is verified. Sign in to open your workspace.' :
     delivery?.delivered ? 'Check your inbox for a verification link.' :
     delivery ? 'Use the local verification link to activate your account.' :
     register ? 'Choose a company name and the currency you use to track transactions.' :
     invitation ? 'Set a password to accept your team’s invitation.' :
-    verification ? 'Confirm your email address to activate your account.' : 'Open your company’s finance workspace.';
+    verification ? 'Choose a password to confirm your email address and activate the account.' : 'Open your company’s finance workspace.';
   return <div className="auth-layout">
     <section className="auth-intro" aria-labelledby="product-heading">
       <a href="#login" aria-label="BurnRate sign in"><Brand /></a>
@@ -121,29 +127,29 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
       <div className="auth-card">
       <h2>{title}</h2>
       <p>{description}</p>
-      <ErrorBox>{error}</ErrorBox>
+      <ErrorBox>{error || (registrationDisabled ? 'Registration email is temporarily unavailable. Try again later.' : '')}</ErrorBox>
       {verified ? <a className="button primary auth-submit" href="#login"><Check size={17} /> Continue to sign in</a> :
-        delivery ? <div className="form-stack">{delivery.link && <a className="button primary auth-submit" href={delivery.link}>Open local verification link <ArrowRight size={16} /></a>}<a className="text-link" href="#login">Back to sign in <ArrowRight size={15} /></a></div> :
-        verification ? <button className="button primary auth-submit" disabled={busy} onClick={() => perform('verify', { token })}>{busy ? 'Verifying…' : 'Verify email'}</button> :
+        delivery ? <div className="form-stack">{delivery.link && <a className="button primary auth-submit" href={delivery.link}>{forgot ? 'Open local reset link' : 'Open local verification link'} <ArrowRight size={16} /></a>}<a className="text-link" href="#login">Back to sign in <ArrowRight size={15} /></a></div> :
         <form className="form-stack" aria-busy={busy} onSubmit={(event) => {
           event.preventDefault();
           const body = Object.fromEntries(new FormData(event.currentTarget));
-          if (invitation) body.token = token;
+          if (invitation || verification || reset) body.token = token;
           setUnverified(null);
-          perform(register ? 'register' : invitation ? 'invitation' : 'login', body);
+          perform(forgot ? 'forgot' : reset ? 'reset' : verification ? 'verify' : register ? 'register' : invitation ? 'invitation' : 'login', body);
         }}>
           {(register || invitation) && <label>Full name<input name="name" maxLength={80} autoComplete="name" required /></label>}
           {register && <div className="form-row"><label>Company name<input name="company" autoComplete="organization" maxLength={80} required /></label><label>Base currency<select name="currency" defaultValue="USD">{currencies.map((item) => <option key={item}>{item}</option>)}</select></label></div>}
-          {!invitation && <label>Email address<input name="email" type="email" maxLength={254} autoComplete={login ? 'username' : 'email'} autoCapitalize="none" spellCheck={false} required /></label>}
-          <div className="auth-password">
+          {!invitation && !verification && !reset && <label>Email address<input name="email" type="email" maxLength={254} autoComplete={login ? 'username' : 'email'} autoCapitalize="none" spellCheck={false} required /></label>}
+          {!forgot && <div className="auth-password">
             <label htmlFor="auth-password">Password</label>
             <div className="password-field">
               <input id="auth-password" name="password" type={showPassword ? 'text' : 'password'} minLength={login ? undefined : 10} maxLength={128} autoComplete={login ? 'current-password' : 'new-password'} aria-describedby={login ? undefined : 'password-hint'} required />
               <button type="button" className="icon-button" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button>
             </div>
             {!login && <small id="password-hint">Use at least 10 characters.</small>}
-          </div>
-          <button className="button primary auth-submit" disabled={busy}>{busy ? 'Please wait…' : register ? 'Create workspace' : invitation ? 'Accept invite' : 'Sign in'} <ArrowRight className="forward-icon" size={17} /></button>
+          </div>}
+          {login && <a className="text-link" href="#forgot">Forgot password?</a>}
+          <button className="button primary auth-submit" disabled={busy || registrationDisabled}>{busy ? 'Please wait…' : forgot ? 'Send reset link' : reset ? 'Update password' : verification ? 'Verify email' : register ? 'Create workspace' : invitation ? 'Accept invite' : 'Sign in'} <ArrowRight className="forward-icon" size={17} /></button>
         </form>}
       {unverified && !delivery && <button className="text-link resend" disabled={busy} onClick={() => perform('resend', unverified)}>Resend verification link <ArrowRight size={15} /></button>}
       {login && !delivery && <>
@@ -151,6 +157,7 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
         {options?.demoEnabled && <button className="button secondary auth-submit" disabled={busy} onClick={() => perform('demo', {})}>Explore sample workspace <ArrowRight size={16} /></button>}
       </>}
       {register && !delivery && <p className="auth-switch">Already have an account? <a href="#login">Sign in</a></p>}
+      {forgot && !delivery && <p className="auth-switch"><a href="#login">Back to sign in</a></p>}
       </div>
     </main>
   </div>;

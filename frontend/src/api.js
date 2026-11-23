@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { businessDay, moneyLocale } from '../../shared/finance.js';
 
 export async function api(path, { method = 'GET', body, signal } = {}) {
   const response = await fetch(`/api${path}`, {
@@ -35,13 +36,13 @@ export function useData(path, version = 0) {
 }
 
 export function money(value, currency = 'USD', digits = value % 100 === 0 ? 0 : 2) {
-  return new Intl.NumberFormat('en', {
+  return new Intl.NumberFormat(moneyLocale(currency), {
     style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits,
   }).format(value / 100);
 }
 
 export function shortMoney(value, currency) {
-  return new Intl.NumberFormat('en', {
+  return new Intl.NumberFormat(moneyLocale(currency), {
     style: 'currency', currency, notation: 'compact', maximumFractionDigits: 1,
   }).format(value / 100);
 }
@@ -60,4 +61,4 @@ export function dateLabel(date, options = { month: 'short', day: 'numeric', year
   return new Intl.DateTimeFormat('en', { ...options, timeZone: 'UTC' }).format(new Date(value));
 }
 
-export const today = () => new Date().toISOString().slice(0, 10);
+export const today = (company) => businessDay(company).toISOString().slice(0, 10);

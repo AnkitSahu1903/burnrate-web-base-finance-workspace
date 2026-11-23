@@ -29,21 +29,23 @@ The project root holds the npm manifest and lockfile, local environment configur
 
 ## Using the app
 
-- Open **Transactions** to add, edit, delete, and search expenses and income. Totals reflect all matching transactions across pages. Select **Import CSV** to download a template and upload up to 1,000 records. Use `description,category,date,amount` with optional `type,notes`. Use ISO dates and positive amounts. The type defaults to `expense`. Each file is fully validated before writes, and identical imported rows are skipped on subsequent uploads.
-- Open **Settings** to enter a closing cash balance against an account statement, adjust the runway alert threshold, and invite team members. Use the closing date shown on the statement. The cash estimate adds income and subtracts expenses dated after that closing date. The selected currency applies to all entries in that workspace.
-- An **Admin** manages settings, access, and transactions. The **Finance team** manages transactions and can view analytics and reports. A **Viewer** can read transactions, analytics and reports. Each email address belongs to one workspace.
-- Open **Analytics** for monthly and quarterly cash flow and a category breakdown. **Runway forecast** compares the current plan with 15% higher and lower expenses at the same projected income. **Alerts** flags a short runway and unusually high month-to-date spending. In **Reports**, select 1 month, 2 months, 3 months, or all records and download a PDF or an Excel workbook. Monthly ranges start at the first day of the earliest selected UTC month and run through today. Both formats include period totals, expenses by category, and the matching ledger. Cash balance and runway show the workspace snapshot on the report date.
-- Registration with no email settings exposes a local verification link in development. To send real verification emails, set `RESEND_API_KEY` and `MAIL_FROM` to an authorized sender on a Resend-verified domain. An admin can create a shareable team invite or choose email delivery when configured.
+- In **Transactions**, use **Funding / Loan** for capital received or financing payments. Select **Don't count in burn** for other non-operating transactions. Both affect the cash reserve. **Activity** shows who added, edited, imported, or deleted entries. Records created before activity tracking may have no recorded author.
+- **Import CSV** accepts up to 1,000 transactions with `description,category,date,amount` and optional `type,notes,excludeFromBurn`. Use ISO dates and positive amounts. Type defaults to `expense`. Every row is validated before writing, and identical rows within a file are preserved. Retrying a file skips rows already imported for that batch. Choose **Import as a new batch** for another file with intentionally identical contents. Files imported before batch tracking may be imported again.
+- In **Settings**, enter a closing cash balance using the statement date. You can also set the business time zone, runway threshold, and runway email preference. INR workspaces default to India Standard Time and use lakh/crore digit grouping in the app and PDF. The PDF supports Hindi in workspace names and ledger text.
+- Admins manage settings, access, and transactions. Finance members manage transactions and can view analytics and reports. Viewers have read access. The owner can grant admin access and transfer ownership to an active admin. The previous owner remains an admin. Each email address belongs to one workspace.
+- **Runway forecast** offers 15% higher and lower expense presets and a custom recurring expense adjustment and income percentage. **Alerts** flags short runway and unusually high month-to-date spending. When runway emails are enabled, the owner gets an email once per low-runway episode. Checks run after relevant updates and periodically while the service is running.
+- In **Reports**, select 1 month, 2 months, 3 months, or all records for PDF or Excel. Monthly ranges start on the first day of the earliest selected workspace month and run through the workspace's current date. Exports include operating totals, expenses by category, and the matching ledger. Cash balance and runway reflect the workspace snapshot on the report date.
+- Verify your email and choose your password to activate a registration. An unverified attempt does not reserve the address. Use **Forgot password** for a one-time recovery link that expires after 30 minutes and ends existing sessions when used. Development exposes local verification and recovery links when email is unconfigured. Admins can create shareable invitations or send them by email when configured.
 
 ## How the numbers are calculated
 
-Net cash flow is recorded income minus expenses. A positive result shows a cash profit, a negative result shows a cash loss, and zero is break-even when there are transactions. Net cash burn is the deficit when expenses exceed income. Headline metrics use the current UTC month.
+Net operating cash flow is operating income minus operating expenses. A positive result shows cash profit, a negative result shows cash loss, and zero is break-even when there is operating activity. Net cash burn is the operating deficit. Headline metrics use the workspace's current month.
 
 Without a closing balance, the estimate starts at zero and includes all recorded transactions through today. Once a closing balance is saved, only later dates affect the current cash estimate. Earlier entries still appear in historical reports.
 
-The bank cash reserve shows the last reconciled closing balance and its date. The estimated current reserve adds later ledger activity. Month-to-date net cash burn is shown as a negative amount when recorded expenses exceed income in the current UTC month.
+The bank cash reserve shows the last reconciled closing balance and its date. The estimated current reserve adds all later ledger activity, including funding and other excluded transactions. Month-to-date operating burn is shown as a negative amount when operating expenses exceed operating income.
 
-Forecasts use up to three completed calendar months. The latest month receives the most weight. Estimated runway is the current cash estimate divided by projected monthly net cash burn when expenses exceed income. Equal income and expenses project break-even. Income above expenses projects positive cash flow. The runway alert compares the estimated months with the workspace’s threshold. The projected depletion date assumes cash flow continues at a constant rate.
+Forecasts use up to three completed calendar months, with the latest receiving the most weight. With no completed month containing operating activity, the forecast projects the current month at its recorded pace and labels that estimate provisional. Estimated runway divides current cash by projected monthly net burn. Equal income and expenses project break-even. Income above expenses projects positive cash flow. The runway alert compares estimated months with the workspace’s threshold. The estimated depletion date assumes the projected pace continues.
 
 ## API
 
@@ -54,14 +56,17 @@ The frontend calls same-origin JSON REST endpoints with an HttpOnly session cook
 | GET | `/api/health`, `/api/auth/options`, `/api/auth/me` | Readiness, verification configuration, current session |
 | POST | `/api/auth/register`, `/api/auth/login`, `/api/auth/logout` | Account and session lifecycle |
 | POST | `/api/auth/verify`, `/api/auth/resend`, `/api/auth/invitation`, `/api/auth/demo` | Verification, invitation acceptance, and local demo |
+| POST | `/api/auth/forgot`, `/api/auth/reset` | Request an email and reset a password |
 | GET, POST | `/api/transactions` | Filtered ledger and transaction creation |
+| GET | `/api/transactions/activity` | Recent transaction activity |
 | PATCH, DELETE | `/api/transactions/:id` | Update and delete a transaction |
-| POST | `/api/transactions/import` | Import a CSV as `{ "csv": "..." }` |
+| POST | `/api/transactions/import` | Import a CSV with `csv` and optional `batchId` |
 | GET | `/api/analytics?months=6`, `/api/alerts` | Metrics, historical trends, forecasts, and active alerts |
 | GET | `/api/reports/pdf`, `/api/reports/xlsx` | Binary report downloads with optional `months=1` through `12` or `months=all` |
-| PATCH | `/api/company` | Company name, cash balance, and alert threshold |
+| PATCH | `/api/company` | Company name, cash balance, time zone, and alert preferences |
 | GET, POST | `/api/team`, `/api/team/invite` | Team list and invitations |
 | PATCH, DELETE | `/api/team/:id` | Change permissions or revoke access |
+| POST | `/api/team/:id/ownership` | Transfer ownership to an active administrator |
 
 ## Build and deploy
 
@@ -70,6 +75,6 @@ npm run build
 npm start
 ```
 
-Vite builds into `frontend/dist/`, and Express serves that output and the API from one origin. For cloud deployment, use the included [Render Blueprint](render.yaml) or an equivalent Node service. Set `NODE_ENV=production`, `HOST=0.0.0.0`, an HTTPS `APP_URL` matching the live hostname, and a dedicated `MONGODB_URI`. Set the two Resend values to enable production registrations. Production sessions use secure cookies and sample workspaces are disabled. If the service runs behind a reverse proxy, set `TRUST_PROXY` only to the proxy’s trusted IPs or subnets.
+Vite builds into `frontend/dist/`, and Express serves that output and the API from one origin. For cloud deployment, use the included [Render Blueprint](render.yaml) or an equivalent Node service. Set `NODE_ENV=production`, `HOST=0.0.0.0`, an HTTPS `APP_URL` matching the live hostname, and a dedicated `MONGODB_URI`. Set `RESEND_API_KEY` and `MAIL_FROM` with a Resend-verified sender for registration, recovery, and alert emails. Production sessions use secure cookies and the demo is disabled. The Render Blueprint sets `TRUST_PROXY=1`. For other deployments, configure trusted proxy addresses or a verified hop count. Periodic alert checks pause while a hosting instance is asleep and resume at startup.
 
 Run `npm test` with a local MongoDB server (or set `TEST_MONGODB_URI` to a test server). Tests create and remove a uniquely named temporary database.

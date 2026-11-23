@@ -4,13 +4,15 @@ import { parse } from 'csv-parse/sync';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { currencies } from '../../shared/constants.js';
+import { businessDay, countsInBurn, workspaceTimeZones } from '../../shared/finance.js';
 import { cents, choice, dateValue, emailAddress, entryFields, HttpError, passwordValue, string } from './validation.js';
-import { Company, Entry, Session, User } from './models.js';
+import { Company, Entry, PendingSignup, Session, User } from './models.js';
 import { authenticate, beginSession, deliverLink, digest, endSession, hashPassword, identity, mailState, matchPassword, permit, token, tokenExpiry } from './auth.js';
-import { summarize } from './analytics.js';
+import { activeEntries, operatingEntries, summarize } from './analytics.js';
 import { createDemo } from './demo.js';
 import { buildReport, sendExcel } from './reports.js';
 import { sendPdf } from './report-pdf.js';
+import { queueRunwayEmail } from './notifications.js';
 
 const wrap = (handler) => (req, res, next) => Promise.resolve().then(() => handler(req, res, next)).catch(next);
 const deny = (status, message, code) => { throw new HttpError(status, message, code); };
@@ -19,20 +21,22 @@ const admin = permit('admin');
 const editor = permit('admin', 'finance');
 const isProd = () => process.env.NODE_ENV === 'production';
 const requiredCsvColumns = ['description', 'category', 'date', 'amount'];
-const csvColumns = [...requiredCsvColumns, 'type', 'notes'];
+const csvColumns = [...requiredCsvColumns, 'type', 'notes', 'excludefromburn'];
 
-function limit(window, capacity) {
+function limit(window, capacity, identify = (req) => req.ip) {
   const requests = new Map();
   return (req, _res, next) => {
     const now = Date.now();
+    const key = identify(req);
+    if (!key) return next();
     if (requests.size > 2_000) {
       for (const [ip, record] of requests) if (record.until <= now) requests.delete(ip);
-      if (requests.size > 2_000 && !requests.has(req.ip)) return next(new HttpError(429, 'Please try again later.'));
+      if (requests.size > 2_000 && !requests.has(key)) return next(new HttpError(429, 'Please try again later.'));
     }
-    const saved = requests.get(req.ip);
+    const saved = requests.get(key);
     const record = saved?.until > now ? saved : { count: 0, until: now + window };
     if (++record.count > capacity) return next(new HttpError(429, 'Too many attempts. Please try again later.'));
-    requests.set(req.ip, record);
+    requests.set(key, record);
     next();
   };
 }
@@ -55,14 +59,42 @@ function row(entry) {
   return {
     id: String(entry._id), description: entry.description, category: entry.category,
     date: entry.date.toISOString().slice(0, 10), type: entry.type, cents: entry.cents, notes: entry.notes,
+    excludeFromBurn: !countsInBurn(entry), createdBy: entry.createdBy, updatedBy: entry.updatedBy,
   };
+}
+
+const actorOf = (user) => ({ id: user._id, name: user.name || 'Team member' });
+const eventFor = (user, action, changes) => ({ action, at: new Date(), by: actorOf(user), changes });
+const revisionOf = (entry) => entry.revision === undefined ? { $exists: false } : entry.revision;
+
+function changedFields(before, after) {
+  return Object.fromEntries(Object.entries(after).flatMap(([field, value]) => {
+    const previous = before[field] ?? (field === 'excludeFromBurn' ? false : null);
+    return JSON.stringify(previous) === JSON.stringify(value) ? [] : [[field, { before: previous, after: value }]];
+  }));
+}
+
+async function changeTeam(req, change) {
+  const marker = token();
+  const now = new Date();
+  const company = await Company.findOneAndUpdate({ _id: req.company._id,
+    $or: [{ teamLockUntil: null }, { teamLockUntil: { $lte: now } }],
+  }, { $set: { teamLock: marker, teamLockUntil: new Date(+now + 30_000) } }, { new: true }).lean();
+  if (!company) deny(409, 'Another team change is in progress. Try again.');
+  try {
+    const user = await User.findOne({ _id: req.user._id, company: company._id, role: 'admin', verified: true }).lean();
+    if (!user) deny(403, 'Only administrators can manage the team.');
+    return await change(company, String(company.owner) === String(user._id));
+  } finally {
+    await Company.updateOne({ _id: company._id, teamLock: marker }, { $unset: { teamLock: '', teamLockUntil: '' } });
+  }
 }
 
 function csvHeaders(headings) {
   const headers = headings.map((heading) => heading.toLowerCase());
   if (new Set(headers).size !== headers.length || headers.some((name) => !csvColumns.includes(name)) ||
       !requiredCsvColumns.every((name) => headers.includes(name))) {
-    deny(400, 'Use unique CSV headers: description, category, date, amount, and optional type and notes.');
+    deny(400, 'Use unique CSV headers: description, category, date, amount, and optional type, notes and excludeFromBurn.');
   }
   return headers;
 }
@@ -70,7 +102,8 @@ function csvHeaders(headings) {
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
-  if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY);
+  const proxy = process.env.TRUST_PROXY || (process.env.RENDER === 'true' ? '1' : '');
+  if (proxy) app.set('trust proxy', /^\d+$/.test(proxy) ? Number(proxy) : proxy);
   app.use((_req, res, next) => {
     res.set({
       'X-Content-Type-Options': 'nosniff',
@@ -91,7 +124,11 @@ export function createApp() {
     next();
   });
   api.use(express.json({ limit: '750kb' }));
-  const loginLimit = limit(15 * 60_000, 35);
+  const loginLimit = limit(15 * 60_000, 120);
+  const addressKey = (req) => typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 254) : null;
+  const passwordLimit = limit(15 * 60_000, 15, addressKey);
+  const deliveryLimit = limit(15 * 60_000, 8, addressKey);
+  const recoveryLimit = limit(15 * 60_000, 4, addressKey);
 
   api.get('/health', (_req, res) => res.status(mongoose.connection.readyState === 1 ? 200 : 503).json({
     status: mongoose.connection.readyState === 1 ? 'ok' : 'unavailable',
@@ -105,7 +142,7 @@ export function createApp() {
     res.status(201).json(await beginSession(req, res, user, company));
   }));
 
-  api.post('/auth/register', loginLimit, wrap(async (req, res) => {
+  api.post('/auth/register', loginLimit, deliveryLimit, wrap(async (req, res) => {
     const input = req.body;
     const email = emailAddress(input.email);
     const name = string(input.name, 'Name', 80);
@@ -114,35 +151,75 @@ export function createApp() {
     const password = await hashPassword(passwordValue(input.password));
     if (isProd() && !mailState().mail) deny(503, 'Email verification is unavailable.');
     const value = token();
-    const company = await Company.create({ name: companyName, currency });
-    try {
-      await User.create({
-        company: company._id, email, name, password, role: 'admin', tokenHash: digest(value), tokenExpires: tokenExpiry(),
-      });
-    } catch (error) {
-      await Company.deleteOne({ _id: company._id });
-      throw error;
-    }
+    if (await User.exists({ email, verified: true })) return res.status(201).json({ delivered: true });
+    await PendingSignup.create({ email, name, companyName, currency, password, tokenHash: digest(value), expiresAt: tokenExpiry() });
     res.status(201).json(await deliverLink({ email, action: 'verify', value, appOrigin: origin(req) }));
   }));
 
-  api.post('/auth/resend', loginLimit, wrap(async (req, res) => {
+  api.post('/auth/resend', loginLimit, deliveryLimit, wrap(async (req, res) => {
     const email = emailAddress(req.body.email);
     const password = passwordValue(req.body.password);
-    const user = await User.findOne({ email, verified: false, password: { $exists: true } });
+    const candidate = await PendingSignup.findOne({ email, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1, _id: -1 });
+    const user = candidate ?? await User.findOne({ email, verified: false, password: { $exists: true } });
     if (!(await matchPassword(password, user?.password))) deny(401, 'Check your email and password.');
     const value = token();
-    await User.updateOne({ _id: user._id, verified: false }, { tokenHash: digest(value), tokenExpires: tokenExpiry() });
+    const updated = candidate
+      ? await PendingSignup.updateOne({ _id: candidate._id, tokenHash: candidate.tokenHash }, { tokenHash: digest(value), expiresAt: tokenExpiry() })
+      : await User.updateOne({ _id: user._id, verified: false, tokenHash: user.tokenHash }, { tokenHash: digest(value), tokenExpires: tokenExpiry() });
+    if (!updated.modifiedCount) deny(409, 'The verification request changed. Try again.');
     res.json(await deliverLink({ email, action: 'verify', value, appOrigin: origin(req) }));
   }));
 
   api.post('/auth/verify', loginLimit, wrap(async (req, res) => {
     const value = string(req.body.token, 'Verification token', 64, 64);
+    const password = await hashPassword(passwordValue(req.body.password));
+    const candidate = await PendingSignup.findOneAndDelete({ tokenHash: digest(value), expiresAt: { $gt: new Date() } }).lean();
+    if (candidate) {
+      const { email, name, companyName, currency } = candidate;
+      const existing = await User.findOne({ email }).select('_id verified').lean();
+      if (existing?.verified) deny(400, 'This verification link is invalid or expired.');
+      const owner = existing?._id ?? new mongoose.Types.ObjectId();
+      const company = await Company.create({ name: companyName, currency, owner });
+      try {
+        await User.findOneAndUpdate({ email, verified: false }, {
+          $set: { name, password, verified: true, company: company._id, role: 'admin' },
+          $setOnInsert: { _id: owner }, $unset: { tokenHash: '', tokenExpires: '', expiresAt: '' },
+        }, { upsert: true });
+      } catch (error) {
+        await Company.deleteOne({ _id: company._id });
+        throw error;
+      }
+      await PendingSignup.deleteMany({ email });
+      return res.json({ verified: true });
+    }
     const user = await User.findOneAndUpdate({
       tokenHash: digest(value), tokenExpires: { $gt: new Date() }, verified: false, password: { $exists: true },
-    }, { $set: { verified: true }, $unset: { tokenHash: '', tokenExpires: '' } }, { new: true });
+    }, { $set: { verified: true, password }, $unset: { tokenHash: '', tokenExpires: '' } }, { new: true });
     if (!user) deny(400, 'This verification link is invalid or expired.');
     res.json({ verified: true });
+  }));
+
+  api.post('/auth/forgot', loginLimit, recoveryLimit, wrap(async (req, res) => {
+    const email = emailAddress(req.body.email);
+    if (!mailState().registrationEnabled) deny(503, 'Password recovery email is temporarily unavailable.');
+    const value = token();
+    const user = await User.findOneAndUpdate({ email, verified: true, password: { $exists: true }, expiresAt: null }, {
+      $set: { resetHash: digest(value), resetExpires: new Date(Date.now() + 30 * 60_000) },
+    });
+    const delivery = () => deliverLink({ email, action: 'reset', value, appOrigin: origin(req) });
+    if (user && !isProd() && !mailState().mail) return res.status(202).json(await delivery());
+    if (user) void delivery().catch(() => console.error('Password recovery email delivery failed.'));
+    res.status(202).json({ delivered: true });
+  }));
+
+  api.post('/auth/reset', loginLimit, wrap(async (req, res) => {
+    const value = string(req.body.token, 'Reset token', 64, 64);
+    const password = await hashPassword(passwordValue(req.body.password));
+    const user = await User.findOneAndUpdate({ resetHash: digest(value), resetExpires: { $gt: new Date() }, verified: true }, {
+      $set: { password }, $inc: { passwordVersion: 1 }, $unset: { resetHash: '', resetExpires: '' },
+    });
+    if (!user) deny(400, 'This reset link is invalid or expired.');
+    res.json({ reset: true });
   }));
 
   api.post('/auth/invitation', loginLimit, wrap(async (req, res) => {
@@ -158,12 +235,13 @@ export function createApp() {
     res.json(await beginSession(req, res, user, company));
   }));
 
-  api.post('/auth/login', loginLimit, wrap(async (req, res) => {
+  api.post('/auth/login', loginLimit, passwordLimit, wrap(async (req, res) => {
     const email = emailAddress(req.body.email);
     const password = passwordValue(req.body.password);
     const user = await User.findOne({ email });
-    if (!(await matchPassword(password, user?.password))) deny(401, 'Check your email and password.');
-    if (!user.verified) deny(403, 'Verify your email to continue.', 'UNVERIFIED');
+    const candidate = user?.verified ? null : await PendingSignup.findOne({ email, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1, _id: -1 }).select('password');
+    if (!(await matchPassword(password, candidate?.password ?? user?.password))) deny(401, 'Check your email and password.');
+    if (!user?.verified) deny(403, 'Verify your email to continue.', 'UNVERIFIED');
     const company = await Company.findById(user.company);
     if (!company) deny(401, 'Your workspace is unavailable.');
     res.json(await beginSession(req, res, user, company));
@@ -179,7 +257,7 @@ export function createApp() {
 
   api.get('/transactions', auth, wrap(async (req, res) => {
     const { q, type, category, from, to } = req.query;
-    const conditions = { company: req.company._id };
+    const conditions = { company: req.company._id, ...activeEntries };
     if (type) conditions.type = choice(type, ['expense', 'income'], 'transaction type');
     if (category) conditions.category = string(category, 'Category', 40);
     if (q) conditions.description = { $regex: string(q, 'Search', 120).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
@@ -198,32 +276,57 @@ export function createApp() {
       Entry.find(conditions).sort({ date: -1, createdAt: -1, _id: -1 }).skip((page - 1) * size).limit(size).lean(),
       Entry.aggregate([
         { $match: conditions },
-        { $group: { _id: '$type', cents: { $sum: '$cents' }, count: { $sum: 1 } } },
+        { $facet: {
+          operating: [{ $match: operatingEntries }, { $group: { _id: '$type', cents: { $sum: '$cents' } } }],
+          cash: [{ $group: { _id: '$type', cents: { $sum: '$cents' }, count: { $sum: 1 } } }],
+        } },
       ]),
     ]);
-    const { income = 0, expense = 0 } = Object.fromEntries(groups.map(({ _id, cents }) => [_id, cents]));
-    const total = groups.reduce((count, group) => count + group.count, 0);
-    res.json({ records: records.map(row), total, page, size, totals: { income, expense, netChange: income - expense } });
+    const { income = 0, expense = 0 } = Object.fromEntries(groups[0].operating.map(({ _id, cents }) => [_id, cents]));
+    const total = groups[0].cash.reduce((count, group) => count + group.count, 0);
+    const cashMovement = groups[0].cash.reduce((balance, group) => balance + (group._id === 'income' ? group.cents : -group.cents), 0);
+    res.json({ records: records.map(row), total, page, size, totals: { income, expense, netChange: income - expense }, cashMovement });
+  }));
+
+  api.get('/transactions/activity', auth, wrap(async (req, res) => {
+    const activity = await Entry.aggregate([
+      { $match: { company: req.company._id, 'activity.0': { $exists: true } } },
+      { $project: { description: 1, activity: 1 } },
+      { $unwind: { path: '$activity', includeArrayIndex: 'eventIndex' } }, { $sort: { 'activity.at': -1, _id: -1, eventIndex: -1 } }, { $limit: 50 },
+    ]);
+    res.json({ activity: activity.map((entry) => ({ id: String(entry._id), description: entry.description, ...entry.activity })) });
   }));
 
   api.post('/transactions', auth, editor, wrap(async (req, res) => {
     const saved = await Entry.create({
-      ...entryFields(req.body), company: req.company._id, expiresAt: req.company.expiresAt,
+      ...entryFields(req.body, req.company), company: req.company._id, expiresAt: req.company.expiresAt,
+      createdBy: actorOf(req.user), activity: [eventFor(req.user, 'created')], revision: 0,
     });
+    if (req.company.runwayEmail) queueRunwayEmail(req.company._id);
     res.status(201).json(row(saved));
   }));
 
   api.patch('/transactions/:id', auth, editor, wrap(async (req, res) => {
-    const saved = await Entry.findOneAndUpdate({
-      _id: id(req.params.id), company: req.company._id,
-    }, { $set: entryFields(req.body) }, { new: true });
-    if (!saved) deny(404, 'Transaction not found.');
+    const scope = { _id: id(req.params.id), company: req.company._id, ...activeEntries };
+    const previous = await Entry.findOne(scope).lean();
+    if (!previous) deny(404, 'Transaction not found.');
+    const fields = entryFields({ ...req.body, excludeFromBurn: req.body.excludeFromBurn ?? previous.excludeFromBurn }, req.company);
+    const changes = changedFields(previous, fields);
+    if (!Object.keys(changes).length) return res.json(row(previous));
+    const saved = await Entry.findOneAndUpdate({ ...scope, revision: revisionOf(previous) }, {
+      $set: { ...fields, updatedBy: actorOf(req.user) }, $inc: { revision: 1 }, $push: { activity: eventFor(req.user, 'edited', changes) },
+    }, { new: true });
+    if (!saved) deny(409, 'This transaction changed. Reload it before editing again.');
+    if (req.company.runwayEmail) queueRunwayEmail(req.company._id);
     res.json(row(saved));
   }));
 
   api.delete('/transactions/:id', auth, editor, wrap(async (req, res) => {
-    const removed = await Entry.findOneAndDelete({ _id: id(req.params.id), company: req.company._id });
+    const removed = await Entry.findOneAndUpdate({ _id: id(req.params.id), company: req.company._id, ...activeEntries }, {
+      $set: { deletedAt: new Date(), updatedBy: actorOf(req.user) }, $inc: { revision: 1 }, $push: { activity: eventFor(req.user, 'deleted') },
+    });
     if (!removed) deny(404, 'Transaction not found.');
+    if (req.company.runwayEmail) queueRunwayEmail(req.company._id);
     res.sendStatus(204);
   }));
 
@@ -239,35 +342,45 @@ export function createApp() {
       deny(400, 'Cannot read the CSV. Check the headers, quotes, and column counts.');
     }
     if (!records.length || records.length > 1000) deny(400, 'Include 1–1,000 transactions per CSV import.');
-    const entries = new Map();
+    const entries = [];
     for (const [index, record] of records.entries()) {
       try {
-        const entry = entryFields(record);
-        const importKey = digest(JSON.stringify(entry));
-        entries.set(importKey, entry);
+        entries.push(entryFields(record, req.company));
       } catch (error) {
         deny(400, `CSV record ${index + 1}: ${error.message}`);
       }
     }
-    const result = await Entry.bulkWrite(Array.from(entries, ([importKey, entry]) => ({
+    const batchId = req.body.batchId === undefined ? '' : string(req.body.batchId, 'Import batch', 64);
+    const batch = digest(JSON.stringify([batchId, entries]));
+    const importedAt = new Date();
+    const result = await Entry.bulkWrite(entries.map((entry, index) => ({
       updateOne: {
-        filter: { company: req.company._id, importKey },
-        update: { $setOnInsert: { ...entry, createdAt: new Date(), expiresAt: req.company.expiresAt } },
+        filter: { company: req.company._id, importKey: `${batch}:${index}` },
+        update: { $setOnInsert: { ...entry, createdAt: importedAt, updatedAt: importedAt, expiresAt: req.company.expiresAt,
+          createdBy: actorOf(req.user), revision: 0, activity: [eventFor(req.user, 'imported')] } },
         upsert: true,
         timestamps: false,
       },
     })), { ordered: false });
+    if (req.company.runwayEmail && result.upsertedCount) queueRunwayEmail(req.company._id);
     res.json({ imported: result.upsertedCount, skipped: records.length - result.upsertedCount });
   }));
 
   api.patch('/company', auth, admin, wrap(async (req, res) => {
-    const { name, cash, cashAsOf, threshold, currency } = req.body;
+    const { name, cash, cashAsOf, threshold, currency, timeZone, runwayEmail } = req.body;
     const patch = {};
     if (name !== undefined) patch.name = string(name, 'Company name', 80);
+    if (timeZone !== undefined) patch.timeZone = choice(timeZone, workspaceTimeZones, 'time zone');
+    if (runwayEmail !== undefined) {
+      if (typeof runwayEmail !== 'boolean') deny(400, 'Choose whether to send runway emails.');
+      if (runwayEmail && isProd() && !mailState().mail) deny(503, 'Runway email delivery is unavailable.');
+      patch.runwayEmail = runwayEmail;
+    }
     if (cash !== undefined) patch.cashCents = cents(cash, { allowZero: true, allowNegative: true });
     if (cash !== undefined || cashAsOf !== undefined) {
-      patch.cashAsOf = cashAsOf === undefined ? new Date() : dateValue(cashAsOf);
-      if (+patch.cashAsOf > Date.now()) deny(400, 'Cash balance date must be today or earlier.');
+      const today = businessDay({ ...req.company, ...patch });
+      patch.cashAsOf = cashAsOf === undefined ? today : dateValue(cashAsOf);
+      if (patch.cashAsOf > today) deny(400, 'Cash balance date must be today or earlier.');
     }
     if (threshold !== undefined) {
       patch.threshold = Number(threshold);
@@ -279,23 +392,27 @@ export function createApp() {
       patch.currency = choice(currency, currencies, 'currency');
       if (patch.currency !== req.company.currency) deny(400, 'The base currency is fixed when the workspace is created.');
     }
-    const company = await Company.findByIdAndUpdate(req.company._id, { $set: patch }, { new: true });
+    const company = await Company.findByIdAndUpdate(req.company._id, { $set: patch, ...(runwayEmail === false ? { $unset: { runwayEmailState: '' } } : {}) }, { new: true });
+    if (company.runwayEmail) queueRunwayEmail(company._id);
     res.json(identity(company, req.user));
   }));
 
   api.get('/team', auth, admin, wrap(async (req, res) => {
     const members = await User.find({ company: req.company._id }).select('email name role verified').sort({ createdAt: 1 }).lean();
-    res.json({ members: members.map(({ _id, ...fields }) => ({ id: String(_id), ...fields })) });
+    res.json({ ownerId: String(req.company.owner), members: members.map(({ _id, ...fields }) => ({ id: String(_id), ...fields })) });
   }));
 
   api.post('/team/invite', auth, admin, loginLimit, wrap(async (req, res) => {
     const email = emailAddress(req.body.email);
-    const role = choice(req.body.role, ['finance', 'viewer'], 'role');
+    const role = choice(req.body.role, ['admin', 'finance', 'viewer'], 'role');
     const value = token();
     const fields = { role, tokenHash: digest(value), tokenExpires: tokenExpiry() };
-    await User.updateOne({
-      company: req.company._id, email, verified: false, password: { $exists: false },
-    }, { $set: fields, $setOnInsert: { expiresAt: req.company.expiresAt } }, { upsert: true });
+    await changeTeam(req, async (company, owner) => {
+      const existing = await User.findOne({ company: company._id, email }).select('_id role').lean();
+      if ((role === 'admin' || existing?.role === 'admin') && !owner) deny(403, 'Only the owner can manage administrators.');
+      await User.updateOne({ company: company._id, email, verified: false, password: { $exists: false } },
+        { $set: fields, $setOnInsert: { expiresAt: company.expiresAt } }, { upsert: true });
+    });
     const localLink = new URL('/', origin(req));
     localLink.hash = `invite=${value}`;
     const delivery = req.company.demo || !req.body.sendEmail ? { link: localLink.href, delivered: false } : (
@@ -305,21 +422,41 @@ export function createApp() {
   }));
 
   api.patch('/team/:id', auth, admin, wrap(async (req, res) => {
-    const role = choice(req.body.role, ['finance', 'viewer'], 'role');
-    const updated = await User.findOneAndUpdate({
-      _id: id(req.params.id), company: req.company._id, role: { $ne: 'admin' },
-    }, { role }, { new: true });
-    if (!updated) deny(404, 'Editable team member not found.');
+    const role = choice(req.body.role, ['admin', 'finance', 'viewer'], 'role');
+    const updated = await changeTeam(req, async (company, owner) => {
+      const member = await User.findOne({ _id: id(req.params.id), company: company._id });
+      if (!member) deny(404, 'Team member not found.');
+      if (String(member._id) === String(company.owner)) deny(403, 'Transfer ownership before changing the owner’s role.');
+      if ((role === 'admin' || member.role === 'admin') && !owner) deny(403, 'Only the owner can manage administrators.');
+      member.role = role;
+      return member.save();
+    });
     res.json({ id: updated.id, role: updated.role });
   }));
 
   api.delete('/team/:id', auth, admin, wrap(async (req, res) => {
-    const member = await User.findOneAndDelete({
-      _id: id(req.params.id), company: req.company._id, role: { $ne: 'admin' },
+    await changeTeam(req, async (company, owner) => {
+      const member = await User.findOne({ _id: id(req.params.id), company: company._id });
+      if (!member) deny(404, 'Team member not found.');
+      if (String(member._id) === String(company.owner)) deny(403, 'Transfer ownership before removing the owner.');
+      if (member.role === 'admin' && !owner) deny(403, 'Only the owner can manage administrators.');
+      await member.deleteOne();
+      await Session.deleteMany({ user: member._id });
     });
-    if (!member) deny(404, 'Removable team member not found.');
-    await Session.deleteMany({ user: member._id });
     res.sendStatus(204);
+  }));
+
+  api.post('/team/:id/ownership', auth, admin, wrap(async (req, res) => {
+    const company = await changeTeam(req, async (workspace, owner) => {
+      if (!owner) deny(403, 'Only the current owner can transfer ownership.');
+      const target = await User.findOne({ _id: id(req.params.id), company: workspace._id, role: 'admin', verified: true }).select('_id').lean();
+      if (!target) deny(400, 'Choose an active administrator.');
+      const updated = await Company.findOneAndUpdate({ _id: workspace._id, owner: req.user._id, teamLock: workspace.teamLock },
+        { $set: { owner: target._id } }, { new: true });
+      if (!updated) deny(409, 'Ownership changed. Reload the team before continuing.');
+      return updated;
+    });
+    res.json(identity(company, req.user));
   }));
 
   api.get('/reports/:format', auth, wrap(async (req, res) => {

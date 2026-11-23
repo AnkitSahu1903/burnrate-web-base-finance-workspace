@@ -7,6 +7,10 @@ export const categories = [
   { name: 'Travel', color: '#4a8293', icon: 'plane' },
   { name: 'Other', color: '#9a97ae', icon: 'box' },
 ];
-export const incomeCategories = ['Sales', 'Services', 'Other income'];
+import { fundingCategory } from './finance.js';
+
+export const operatingIncomeCategories = ['Sales', 'Services', 'Other income'];
+export const incomeCategories = [...operatingIncomeCategories, fundingCategory];
+export const expenseCategories = [...categories.map(({ name }) => name), fundingCategory];
 export const currencies = ['USD', 'INR', 'EUR', 'GBP', 'CAD', 'AUD'];
 export const roles = { admin: 'Admin', finance: 'Finance team', viewer: 'Viewer' };

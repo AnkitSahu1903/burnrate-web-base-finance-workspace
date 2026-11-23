@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { categories, roles } from '../../shared/constants.js';
-import { monthStart, nextUtcDay, summarize } from './analytics.js';
+import { businessDay, countsInBurn } from '../../shared/finance.js';
+import { activeEntries, monthStart, nextUtcDay, summarize } from './analytics.js';
 import { Entry } from './models.js';
 
 const isoDate = (date) => date.toISOString().slice(0, 10);
@@ -8,14 +9,15 @@ const emptyTotals = () => ({ income: 0, expense: 0 });
 const netCash = ({ income, expense }) => income - expense;
 
 export async function buildReport(company, months, now = new Date()) {
-  const start = months === 'all' ? null : monthStart(now, 1 - months);
-  const dateFilter = { $lt: nextUtcDay(now) };
+  const day = businessDay(company, now);
+  const start = months === 'all' ? null : monthStart(day, 1 - months);
+  const dateFilter = { $lt: nextUtcDay(day) };
   if (start) dateFilter.$gte = start;
   const [{ asOf, cash, forecast, current }, records] = await Promise.all([
     summarize(company, 3, now),
-    Entry.find({ company: company._id, date: dateFilter })
+    Entry.find({ company: company._id, ...activeEntries, date: dateFilter })
       .sort({ date: 1, createdAt: 1, _id: 1 })
-      .select('date description category type cents notes -_id').lean(),
+      .select('date description category type cents notes excludeFromBurn createdBy updatedBy -_id').lean(),
   ]);
 
   const totals = emptyTotals();
@@ -23,20 +25,20 @@ export async function buildReport(company, months, now = new Date()) {
   const spending = new Map();
   if (start) {
     for (let offset = 1 - months; offset <= 0; offset++) {
-      monthly.set(isoDate(monthStart(now, offset)).slice(0, 7), emptyTotals());
+      monthly.set(isoDate(monthStart(day, offset)).slice(0, 7), emptyTotals());
     }
   }
   const entries = records.map((record) => {
     const date = isoDate(record.date);
+    const included = countsInBurn(record);
     const month = date.slice(0, 7);
-    const bucket = monthly.get(month) ?? emptyTotals();
-    bucket[record.type] += record.cents;
-    monthly.set(month, bucket);
-    totals[record.type] += record.cents;
-    if (record.type === 'expense') {
-      spending.set(record.category, (spending.get(record.category) ?? 0) + record.cents);
+    if (!monthly.has(month)) monthly.set(month, emptyTotals());
+    if (included) {
+      monthly.get(month)[record.type] += record.cents;
+      totals[record.type] += record.cents;
+      if (record.type === 'expense') spending.set(record.category, (spending.get(record.category) ?? 0) + record.cents);
     }
-    return { ...record, date };
+    return { ...record, date, excludeFromBurn: !included };
   });
   const breakdown = [...spending].map(([name, cents]) => ({
     name, cents, color: categories.find((category) => category.name === name)?.color ?? '#9a97ae',
@@ -96,8 +98,8 @@ export async function sendExcel(res, company, report, user) {
     ['Last reconciled date', cash.reconciledAsOf ?? 'Unavailable'],
     [cash.reconciledAsOf ? 'Cash movement since reconciliation' : 'Recorded cash movement', cash.netChange / 100],
     ['Reporting period start', period.start ?? 'No transactions'], ['Reporting period end', period.end],
-    ['Period income', totals.income / 100], ['Period expenses', totals.expense / 100],
-    ['Period net cash flow', totals.net / 100],
+    ['Period operating income', totals.income / 100], ['Period operating expenses', totals.expense / 100],
+    ['Period net operating cash flow', totals.net / 100],
     ['Projected monthly cash flow', forecast.net === null ? 'Unavailable' : -forecast.net / 100],
     ['Runway (months)', reportRunway(forecast)], ['Runway alert threshold (months)', forecast.target.months],
     ['Estimated cash depletion', forecast.depletion ?? 'Unavailable'],
@@ -117,8 +119,8 @@ export async function sendExcel(res, company, report, user) {
   spend.addRows(report.categories.map((row) => [row.name, row.cents / 100]));
 
   function transactionSheet(name) {
-    const worksheet = sheet(workbook, name, ['Date', 'Description', 'Category', 'Type', 'Amount', 'Notes'], [15, 39, 21, 14, 20, 44], [5]);
-    worksheet.autoFilter = 'A1:F1';
+    const worksheet = sheet(workbook, name, ['Date', 'Description', 'Category', 'Type', 'Amount', 'Notes', 'In burn', 'Added by', 'Last changed by'], [15, 39, 21, 14, 20, 44, 15, 25, 25], [5]);
+    worksheet.autoFilter = 'A1:I1';
     return worksheet;
   }
   let tabs = 1;
@@ -126,7 +128,7 @@ export async function sendExcel(res, company, report, user) {
   for (const entry of report.entries) {
     if (transactions.rowCount >= excelRowLimit) transactions = transactionSheet(`Transactions ${++tabs}`);
     const amount = (entry.type === 'income' ? entry.cents : -entry.cents) / 100;
-    transactions.addRow([entry.date, entry.description, entry.category, entry.type, amount, entry.notes]);
+    transactions.addRow([entry.date, entry.description, entry.category, entry.type, amount, entry.notes, entry.excludeFromBurn ? 'No' : 'Yes', entry.createdBy?.name, entry.updatedBy?.name]);
   }
 
   const content = await workbook.xlsx.writeBuffer();

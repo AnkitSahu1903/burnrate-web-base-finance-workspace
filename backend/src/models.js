@@ -11,6 +11,12 @@ const company = new Schema({
   cashCents: { type: Number, default: 0 },
   cashAsOf: { type: Date, default: null },
   threshold: { type: Number, default: 6 },
+  timeZone: String,
+  owner: Schema.Types.ObjectId,
+  teamLock: String,
+  teamLockUntil: Date,
+  runwayEmail: { type: Boolean, default: false },
+  runwayEmailState: { episode: String, leaseUntil: Date, sentAt: Date },
   demo: { type: Boolean, default: false },
   expiresAt,
 }, { timestamps: true });
@@ -24,14 +30,27 @@ const user = new Schema({
   verified: { type: Boolean, default: false },
   tokenHash: String,
   tokenExpires: Date,
+  resetHash: { type: String, index: { sparse: true } },
+  resetExpires: Date,
+  passwordVersion: Number,
   expiresAt,
 }, { timestamps: true });
 
 const session = new Schema({
   user: reference,
   digest: { type: String, unique: true },
+  passwordVersion: Number,
   expiresAt,
 });
+
+const pendingSignup = new Schema({
+  email: { type: String, index: true }, name: String, companyName: String, currency: String,
+  password: String, tokenHash: { type: String, unique: true }, expiresAt,
+}, { timestamps: true });
+pendingSignup.index({ email: 1, createdAt: -1 });
+
+const actor = new Schema({ id: Schema.Types.ObjectId, name: String }, { _id: false });
+const event = new Schema({ action: String, at: Date, by: actor, changes: Schema.Types.Mixed }, { _id: false });
 
 const entry = new Schema({
   company: reference,
@@ -41,6 +60,12 @@ const entry = new Schema({
   date: dateField,
   cents: { type: Number, required: true },
   notes: { type: String, default: '' },
+  excludeFromBurn: { type: Boolean, default: false },
+  createdBy: actor,
+  updatedBy: actor,
+  activity: [event],
+  revision: Number,
+  deletedAt: Date,
   importKey: String,
   expiresAt,
 }, { timestamps: true });
@@ -51,3 +76,4 @@ export const Company = model('Company', company);
 export const User = model('User', user);
 export const Session = model('Session', session);
 export const Entry = model('Entry', entry);
+export const PendingSignup = model('PendingSignup', pendingSignup);

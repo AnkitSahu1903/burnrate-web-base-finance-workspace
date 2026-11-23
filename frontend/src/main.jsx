@@ -21,7 +21,7 @@ const routes = {
   reports: { label: 'Reports', Icon: FileText },
   settings: { label: 'Settings', Icon: SettingsIcon },
 };
-const authRoutes = ['login', 'register', 'invite', 'verify'];
+const authRoutes = ['login', 'register', 'invite', 'verify', 'forgot', 'reset'];
 const readHash = () => {
   const value = window.location.hash.slice(1);
   const [route, secret] = value.split('=');

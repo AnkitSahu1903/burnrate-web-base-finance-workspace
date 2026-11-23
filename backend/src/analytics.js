@@ -1,5 +1,10 @@
 import { Entry } from './models.js';
 import { categories } from '../../shared/constants.js';
+import { businessDay, fundingCategory, project } from '../../shared/finance.js';
+
+export { project } from '../../shared/finance.js';
+export const activeEntries = { deletedAt: null };
+export const operatingEntries = { ...activeEntries, excludeFromBurn: { $ne: true }, category: { $ne: fundingCategory } };
 
 const DAY = 86_400_000;
 export const monthStart = (date, offset = 0) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1));
@@ -15,24 +20,12 @@ function baseline(months) {
   ]));
 }
 
-export function project(cash, estimate, now) {
-  if (!estimate) return { months: null, depletion: null, expense: null, income: null, net: null, status: 'insufficient' };
-  const net = estimate.expense - estimate.income;
-  const months = net > 0 ? Math.max(cash, 0) / net : null;
-  const days = months === null ? null : Math.round(months * 30.4375);
-  const depletion = days !== null && days <= 36525 ? new Date(+now + days * DAY).toISOString().slice(0, 10) : null;
-  return {
-    ...estimate, net, months, depletion,
-    status: net < 0 ? 'cash-positive' : net === 0 ? 'balanced' : months === 0 ? 'depleted' : 'projected',
-  };
-}
-
 async function cashPosition(company, cutoff) {
   const reconciledAsOf = company.cashAsOf?.toISOString().slice(0, 10) ?? null;
   const date = { $lt: cutoff };
   if (company.cashAsOf) date.$gte = nextUtcDay(company.cashAsOf);
   const totals = await Entry.aggregate([
-    { $match: { company: company._id, date } },
+    { $match: { company: company._id, ...activeEntries, date } },
     { $group: { _id: '$type', cents: { $sum: '$cents' } } },
   ]);
   const { expense, income } = Object.assign(blank(), Object.fromEntries(totals.map(({ _id, cents }) => [_id, cents])));
@@ -61,6 +54,7 @@ function alertsFor(target, forecast, current, history) {
 }
 
 export async function summarize(company, months = 6, now = new Date()) {
+  now = businessDay(company, now);
   const currentStart = monthStart(now);
   const earliest = monthStart(now, -(Math.max(months, 4) - 1));
   const nextDay = nextUtcDay(now);
@@ -68,7 +62,7 @@ export async function summarize(company, months = 6, now = new Date()) {
   const priorCutoff = new Date(Math.min(+currentStart, +previousStart + now.getUTCDate() * DAY));
 
   const [[stats], cash, hadEarlierActivity] = await Promise.all([Entry.aggregate([
-    { $match: { company: company._id, date: { $gte: earliest, $lt: nextDay } } },
+    { $match: { company: company._id, ...operatingEntries, date: { $gte: earliest, $lt: nextDay } } },
     { $facet: {
       monthly: [
         { $group: {
@@ -85,7 +79,7 @@ export async function summarize(company, months = 6, now = new Date()) {
         { $group: { _id: '$type', cents: { $sum: '$cents' } } },
       ],
     } },
-  ]), cashPosition(company, nextDay), Entry.exists({ company: company._id, date: { $lt: monthStart(now, -3) } })]);
+  ]), cashPosition(company, nextDay), Entry.exists({ company: company._id, ...operatingEntries, date: { $lt: monthStart(now, -3) } })]);
 
   const byMonth = new Map();
   for (const row of stats.monthly) {
@@ -106,7 +100,9 @@ export async function summarize(company, months = 6, now = new Date()) {
   const completed = [-3, -2, -1].map(monthAt);
   const first = completed.findIndex((period) => period.count > 0);
   const history = hadEarlierActivity ? completed : first >= 0 ? completed.slice(first) : [];
-  const estimate = baseline(history);
+  const provisional = first < 0 && current.count > 0;
+  const pace = (monthStart(now, 1) - currentStart) / DAY / now.getUTCDate();
+  const estimate = provisional ? { income: Math.round(current.income * pace), expense: Math.round(current.expense * pace) } : baseline(history);
   const forecast = project(cash.balance, estimate, now);
   const target = { months: company.threshold, gap: forecast.months === null ? null : forecast.months - company.threshold };
   return {
@@ -118,7 +114,7 @@ export async function summarize(company, months = 6, now = new Date()) {
     categories: categories.map((category) => ({
       ...category, cents: stats.categories.find((row) => row._id === category.name)?.cents ?? 0,
     })).filter((category) => category.cents > 0).sort((a, b) => b.cents - a.cents),
-    forecast: { ...forecast, historyMonths: history.length, target },
+    forecast: { ...forecast, historyMonths: provisional ? 0 : history.length, provisional, target },
     scenarios: [15, 0, -15].map((change) => ({
       change,
       ...project(cash.balance, estimate && { income: estimate.income, expense: Math.round(estimate.expense * (1 + change / 100)) }, now),

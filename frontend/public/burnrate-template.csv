@@ -1,3 +1,4 @@
-description,category,date,amount,type,notes
-Cloud hosting,Infrastructure,2025-01-15,120.00,expense,Monthly invoice
-Client payment,Services,2025-01-15,800.00,income,Project milestone
+description,category,date,amount,type,notes,excludeFromBurn
+Cloud hosting,Infrastructure,2025-01-15,120.00,expense,Monthly invoice,false
+Client payment,Services,2025-01-15,800.00,income,Project milestone,false
+Loan deposit,Funding / Loan,2025-01-15,1000.00,income,Financing,true
