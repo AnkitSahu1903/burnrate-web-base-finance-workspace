@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { HttpError, string } from './validation.js';
 
 function configuredKey() {
@@ -7,6 +7,10 @@ function configuredKey() {
   if (/^[a-z\d+/]{43}=$/i.test(value)) {
     const key = Buffer.from(value, 'base64');
     if (key.toString('base64') === value) return key;
+  }
+  // The Render dashboard generates a 16-byte hex seed.
+  if (/^[a-f\d]{32}$/i.test(value)) {
+    return Buffer.from(hkdfSync('sha256', Buffer.from(value, 'hex'), '', 'burnrate-integration-credentials', 32));
   }
   return null;
 }

@@ -135,10 +135,10 @@ function ConnectionDialog({ kind, item, connected, initial, endpoints, storage, 
     close={() => !busy && close()}>
     <div className="form-stack">
       {editing && <div className="integration-inline-actions">
-        <button className="button secondary" disabled={busy || !storage || (mcp && !initial.available)} onClick={check}>{mcp ? 'Discover tools' : 'List models'}</button>
+        <button className="button secondary" disabled={busy || (mcp ? !initial.available : !storage)} onClick={check}>{mcp ? 'Discover tools' : 'List models'}</button>
         <button className="button text-danger" disabled={busy} onClick={remove}>Disconnect</button>
       </div>}
-      {storage && !added && (!initial || initial.available) && <form className="form-stack" onSubmit={save}>
+      {(storage || mcp) && !added && (!initial || initial.available) && <form className="form-stack" onSubmit={save}>
         {mcp && <>
           <label>Server URL<select value={endpoint} onChange={(event) => setEndpoint(event.target.value)} required disabled={Boolean(initial)}>
             <option value="">Choose a server</option>
@@ -146,10 +146,10 @@ function ConnectionDialog({ kind, item, connected, initial, endpoints, storage, 
           </select></label>
           <label>Display name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required placeholder="OpenAI Docs" /></label>
         </>}
-        <label>{mcp ? 'Bearer token (optional)' : editing ? 'New API key' : 'API key'}
+        {storage ? <label>{mcp ? 'Bearer token (optional)' : editing ? 'New API key' : 'API key'}
           <input type="password" autoComplete="off" value={secret} onChange={(event) => setSecret(event.target.value)} maxLength={4096} required={!mcp} />
-        </label>
-        {initial && <p className="integration-help">Leave the token blank to save this server with public access.</p>}
+        </label> : <p className="integration-help">Public access is available. Bearer tokens require encrypted storage on the server.</p>}
+        {storage && initial && <p className="integration-help">Leave the token blank to save this server with public access.</p>}
         <div><button className="button primary" disabled={busy}>{busy ? 'Checking…' : editing ? 'Verify and update' : 'Verify and connect'}</button></div>
       </form>}
       {initial && !initial.available && <p className="integration-help">This server URL is no longer configured for this deployment.</p>}
@@ -261,7 +261,7 @@ export function IntegrationPage({ session, options, result, notice }) {
         </div>
       </IntegrationSection>
       <IntegrationSection id="mcp-servers" title="MCP servers" description="Connect a remote Model Context Protocol server and check which tools it offers."
-        action={administrator && <button className="button primary" disabled={!storage || data.mcpEndpoints.every((url) => data.mcp.some((server) => server.endpoint === url))}
+        action={administrator && <button className="button primary" disabled={demo || data.mcpEndpoints.every((url) => data.mcp.some((server) => server.endpoint === url))}
           onClick={() => setDialog({ kind: 'mcp' })}><Plus size={16} /> Add server</button>}>
         <div className="integration-server-list">
           {data.mcp.length ? data.mcp.map((server) => <article className="integration-server" key={server.id}>

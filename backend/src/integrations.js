@@ -86,14 +86,18 @@ async function checkAi(req, res) {
 }
 
 async function saveMcp(req, res) {
-  requireCredentials();
   const endpoint = string(req.body?.endpoint, 'MCP server URL', 512);
   if (!mcpEndpoints().includes(endpoint)) throw new HttpError(400, 'Choose an MCP server URL configured for this deployment.');
   const target = query(req, 'mcp', endpoint);
   const name = string(req.body?.name, 'Server name', 80);
   const bearer = req.body?.token === undefined || req.body.token === '' ? '' : credential(req.body.token, 'Bearer token');
+  const secret = bearer ? seal(bearer, context(target)) : null;
+  if (!secret && !credentialsEnabled()) {
+    const hasToken = await Integration.exists({ ...target, secret: { $type: 'string' } });
+    if (hasToken) requireCredentials();
+  }
   const result = await inspectMcp(endpoint, bearer);
-  await saveConnection(target, { name, secret: bearer ? seal(bearer, context(target)) : null });
+  await saveConnection(target, { name, secret });
   res.json(result);
 }
 
@@ -103,7 +107,6 @@ function mcpTarget(req) {
 }
 
 async function checkMcp(req, res) {
-  requireCredentials();
   const record = await Integration.findOne(mcpTarget(req)).select('+secret').lean();
   if (!record) throw new HttpError(404, 'MCP server not found.');
   if (!mcpEndpoints().includes(record.key)) throw new HttpError(409, 'This MCP server URL is no longer configured for this deployment.');

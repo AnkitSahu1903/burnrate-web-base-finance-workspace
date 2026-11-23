@@ -497,6 +497,7 @@ test('Integration connections protect credentials and isolate the workspace and 
   const refreshToken = 'fake-private-google-refresh-token';
   const apiKey = 'fake-private-model-key';
   const mcpToken = 'fake-private-server-token';
+  let expectedMcpToken = mcpToken;
   const mcpMethods = [];
   let authorization;
   let expired = false;
@@ -510,7 +511,7 @@ test('Integration connections protect credentials and isolate the workspace and 
         : new Response(null, { status: 401 });
     }
     if (url === endpoint) {
-      assert.equal(options.headers.Authorization, `Bearer ${mcpToken}`);
+      assert.equal(options.headers.Authorization, expectedMcpToken ? `Bearer ${expectedMcpToken}` : undefined);
       const request = options.body ? JSON.parse(options.body) : { method: 'DELETE' };
       mcpMethods.push(request.method);
       if (request.method === 'initialize') {
@@ -554,7 +555,9 @@ test('Integration connections protect credentials and isolate the workspace and 
   await admin.request('/integrations/ai/openai', 400, 'PUT', { key: 'invalid-key' });
   process.env.INTEGRATION_ENCRYPTION_KEY = encryptionKey.toString('hex');
   assert.deepEqual((await admin.request('/integrations/ai/openai/check', 200, 'POST')).models, ['mock-gpt']);
-  process.env.INTEGRATION_ENCRYPTION_KEY = config.INTEGRATION_ENCRYPTION_KEY;
+  process.env.INTEGRATION_ENCRYPTION_KEY = encryptionKey.subarray(0, 16).toString('hex');
+  assert.deepEqual((await admin.request('/integrations/ai/openai', 200, 'PUT', { key: apiKey })).models, ['mock-gpt']);
+  assert.deepEqual((await admin.request('/integrations/ai/openai/check', 200, 'POST')).models, ['mock-gpt']);
   await outsider.request('/integrations/ai/openai/check', 404, 'POST');
 
   const settings = { endpoint, name: 'Docs server', token: mcpToken };
@@ -597,4 +600,11 @@ test('Integration connections protect credentials and isolate the workspace and 
   assert.deepEqual(disconnected.google.apps, []);
   assert.deepEqual(disconnected.ai, []);
   assert.deepEqual(disconnected.mcp, []);
+
+  delete process.env.INTEGRATION_ENCRYPTION_KEY;
+  expectedMcpToken = '';
+  await admin.request('/integrations/mcp', 503, 'PUT', settings);
+  assert.deepEqual(await admin.request('/integrations/mcp', 200, 'PUT', { name: settings.name, endpoint }), mcp);
+  const [publicServer] = (await admin.request('/integrations', 200)).mcp;
+  assert.deepEqual(await admin.request(`/integrations/mcp/${publicServer.id}/check`, 200, 'POST'), mcp);
 });
