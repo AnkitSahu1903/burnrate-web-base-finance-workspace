@@ -22,6 +22,21 @@ export function emailAddress(value) {
   return email;
 }
 
+export function profilePhoto(value) {
+  const maxBytes = 128 * 1024;
+  const prefix = 'data:image/jpeg;base64,';
+  if (typeof value !== 'string' || !value.startsWith(prefix) || value.length > prefix.length + Math.ceil(maxBytes / 3) * 4) {
+    invalid('Choose a JPEG profile photo up to 128 KB.');
+  }
+  const encoded = value.slice(prefix.length);
+  const image = Buffer.from(encoded, 'base64');
+  if (image.length < 5 || image.length > maxBytes || image.toString('base64') !== encoded ||
+      image.subarray(0, 3).toString('hex') !== 'ffd8ff' || image.subarray(-2).toString('hex') !== 'ffd9') {
+    invalid('Choose a valid JPEG profile photo.');
+  }
+  return image;
+}
+
 export function passwordValue(value) {
   if (typeof value !== 'string' || value.length < 10 || value.length > 128) {
     invalid('Password must contain 10–128 characters.');

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import { once } from 'node:events';
 import ExcelJS from 'exceljs';
 import mongoose from 'mongoose';
 import { createApp } from '../src/app.js';
 import { monthStart, project, summarize } from '../src/analytics.js';
-import { Company, Entry, PendingSignup, Session, User } from '../src/models.js';
+import { Company, Entry, GoogleFlow, PendingSignup, Session, User } from '../src/models.js';
 import { hashPassword } from '../src/auth.js';
 import { checkRunwayEmail } from '../src/notifications.js';
 import { businessDay, fundingCategory, moneyLocale } from '../../shared/finance.js';
@@ -24,7 +24,7 @@ before(async () => {
   delete process.env.RESEND_API_KEY;
   delete process.env.MAIL_FROM;
   await mongoose.connect(process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017', { dbName, serverSelectionTimeoutMS: 4000 });
-  await Promise.all([Company.init(), Entry.init(), PendingSignup.init(), Session.init(), User.init()]);
+  await Promise.all([Company.init(), Entry.init(), GoogleFlow.init(), PendingSignup.init(), Session.init(), User.init()]);
   server = createApp().listen(0, '127.0.0.1');
   await once(server, 'listening');
   origin = `http://127.0.0.1:${server.address().port}`;
@@ -42,12 +42,17 @@ after(async () => {
 class Client {
   async request(path, expected, method = 'GET', body) {
     const headers = {};
-    if (this.cookie) headers.Cookie = this.cookie;
+    const cookies = [this.cookie, path.startsWith('/auth/google/') && this.googleCookie].filter(Boolean);
+    if (cookies.length) headers.Cookie = cookies.join('; ');
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const result = await fetch(`${origin}/api${path}`, {
-      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+      method, headers, redirect: 'manual', body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (result.headers.get('set-cookie')) this.cookie = result.headers.get('set-cookie').split(';')[0];
+    for (const header of result.headers.getSetCookie()) {
+      const [cookie] = header.split(';');
+      if (cookie.startsWith('burnrate_session=')) this.cookie = cookie;
+      if (cookie.startsWith('burnrate_google=')) this.googleCookie = cookie;
+    }
     const json = result.headers.get('content-type')?.includes('application/json') ? await result.json() : null;
     assert.equal(result.status, expected, json?.message);
     return json ?? result;
@@ -164,6 +169,7 @@ test('cash reflects ledger changes after a closing date and totals span filtered
   const initial = await admin.request('/analytics', 200);
   assert.equal(initial.cash.reconciledAsOf, null);
   assert.equal(initial.cash.balance, 8500);
+  assert.deepEqual(initial.cash.ledger, { income: 12000, expense: 3500, balance: 8500 });
 
   const ledger = await admin.request('/transactions?size=1', 200);
   assert.equal(ledger.records.length, 1);
@@ -175,12 +181,16 @@ test('cash reflects ledger changes after a closing date and totals span filtered
 
   await admin.request('/company', 200, 'PATCH', { cash: '1000', cashAsOf: closingDate });
   await admin.request('/transactions', 201, 'POST', { ...expense, description: 'Already reconciled', amount: '200', date: closingDate });
-  assert.equal((await admin.request('/analytics', 200)).cash.balance, 108500);
+  const reconciled = (await admin.request('/analytics', 200)).cash;
+  assert.equal(reconciled.balance, 108500);
+  assert.deepEqual(reconciled.ledger, { income: 12000, expense: 23500, balance: -11500 });
 
   const csv = `description,category,date,amount\nService fee,Operations,${date},25`;
   await admin.request('/transactions/import', 200, 'POST', { csv });
   await admin.request('/transactions/import', 200, 'POST', { csv });
-  assert.equal((await admin.request('/analytics', 200)).cash.balance, 106000);
+  const imported = (await admin.request('/analytics', 200)).cash;
+  assert.equal(imported.balance, 106000);
+  assert.equal(imported.ledger.balance, -14000);
 
   const edit = { ...expense, amount: '120' };
   await admin.request(`/transactions/${savedIncome.id}`, 200, 'PATCH', edit);
@@ -188,7 +198,9 @@ test('cash reflects ledger changes after a closing date and totals span filtered
   await admin.request(`/transactions/${savedIncome.id}`, 200, 'PATCH', { ...edit, date: closingDate });
   assert.equal((await admin.request('/analytics', 200)).cash.balance, 94000);
   await admin.request(`/transactions/${savedExpense.id}`, 204, 'DELETE');
-  assert.equal((await admin.request('/analytics', 200)).cash.balance, 97500);
+  const deleted = (await admin.request('/analytics', 200)).cash;
+  assert.equal(deleted.balance, 97500);
+  assert.equal(deleted.ledger.balance, -34500);
 
   await admin.request('/company', 200, 'PATCH', { cash: '-50', cashAsOf: date });
   assert.equal((await admin.request('/analytics', 200)).cash.balance, -5000);
@@ -199,6 +211,102 @@ test('cash reflects ledger changes after a closing date and totals span filtered
   assert.equal(summary.getCell('B8').value, -50);
   assert.equal(summary.getCell('B8').font.color.argb, 'FFA2312B');
   assert.equal(summary.getCell('B9').value, closingDate.slice(0, 7) === date.slice(0, 7) ? -345 : -25);
+});
+
+test('profile updates persist for the signed-in user, including a private photo', async () => {
+  const member = await register('Profile');
+  const guest = new Client();
+  const jpeg = '/9j/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAQf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCaAKEX/9k=';
+  const data = { name: 'Edited name', photo: `data:image/jpeg;base64,${jpeg}` };
+  await guest.request('/auth/profile', 401, 'PATCH', data);
+  await member.request('/auth/profile', 400, 'PATCH', { ...data, photo: 'data:image/jpeg;base64,AAAA' });
+
+  const { user } = await member.request('/auth/profile', 200, 'PATCH', { ...data, role: 'viewer', email: 'other@example.test' });
+  assert.equal(user.name, data.name);
+  assert.equal(user.role, 'admin');
+  assert.equal(user.email, 'profile@example.test');
+  assert.ok(user.photoUpdatedAt);
+  assert.equal(user.photo, undefined);
+  assert.deepEqual((await member.request('/auth/me', 200)).user, user);
+  await guest.request('/auth/profile/photo', 401);
+  const photo = await member.request('/auth/profile/photo', 200);
+  assert.equal(photo.headers.get('content-type'), 'image/jpeg');
+  assert.equal(Buffer.from(await photo.arrayBuffer()).toString('base64'), jpeg);
+  const removed = await member.request('/auth/profile', 200, 'PATCH', { name: data.name, photo: null });
+  assert.equal(removed.user.photoUpdatedAt, null);
+  await member.request('/auth/profile/photo', 404);
+});
+
+test('Google authorization binds to the browser, creates a workspace, and links an existing profile', async (t) => {
+  const config = { APP_URL: origin, GOOGLE_CLIENT_ID: 'test-client', GOOGLE_CLIENT_SECRET: 'test-secret' };
+  const previous = Object.fromEntries(Object.keys(config).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, config);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const googleUser = new Client();
+  const stranger = new Client();
+  let claims;
+  let authorization;
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (url !== 'https://oauth2.googleapis.com/token') return realFetch(url, options);
+    assert.equal(options.body.get('redirect_uri'), `${origin}/api/auth/google/callback`);
+    assert.equal(options.body.get('client_id'), config.GOOGLE_CLIENT_ID);
+    assert.equal(createHash('sha256').update(options.body.get('code_verifier')).digest('base64url'), authorization.searchParams.get('code_challenge'));
+    const payload = Buffer.from(JSON.stringify({
+      iss: 'https://accounts.google.com', aud: config.GOOGLE_CLIENT_ID, exp: Math.floor(Date.now() / 1000) + 180,
+      nonce: authorization.searchParams.get('nonce'), email_verified: true, ...claims,
+    })).toString('base64url');
+    return Response.json({ id_token: `header.${payload}.signature` });
+  });
+  const start = async (client, mode = 'start') => {
+    authorization = new URL((await client.request(`/auth/google/${mode}`, 200, 'POST')).url);
+    assert.equal(authorization.origin, 'https://accounts.google.com');
+    return `/auth/google/callback?code=fake-code&state=${authorization.searchParams.get('state')}`;
+  };
+  const callback = async (client, path, redirect) => {
+    const response = await client.request(path, 303);
+    assert.equal(response.headers.get('location'), `/#${redirect}`);
+  };
+
+  assert.equal((await googleUser.request('/auth/options', 200)).googleEnabled, true);
+  claims = { sub: 'new-google-user', email: 'google-new@gmail.com', name: 'Google New', nonce: 'wrong' };
+  await callback(googleUser, await start(googleUser), 'login=google-failed');
+  delete claims.nonce;
+  const signupCallback = await start(googleUser);
+  await callback(stranger, signupCallback, 'login=google-failed');
+  await callback(googleUser, signupCallback, 'google-setup');
+  await callback(googleUser, signupCallback, 'login=google-failed');
+  assert.deepEqual(await googleUser.request('/auth/google/setup', 200), { email: claims.email, name: claims.name });
+
+  const workspace = { name: 'New Google Owner', company: 'Google Workspace', currency: 'INR' };
+  const created = await googleUser.request('/auth/google/setup', 201, 'POST', workspace);
+  assert.equal(created.user.googleLinked, true);
+  assert.equal(created.company.currency, 'INR');
+  await googleUser.request('/auth/google/setup', 401, 'POST', workspace);
+  await googleUser.request('/auth/logout', 204, 'POST');
+  claims.email = 'renamed-google-account@gmail.com';
+  await callback(googleUser, await start(googleUser), 'overview');
+  assert.equal((await googleUser.request('/auth/me', 200)).user.id, created.user.id);
+
+  const member = await register('GoogleLink');
+  const existing = (await member.request('/auth/me', 200)).user;
+  claims = { sub: 'existing-google-user', email: existing.email };
+  await callback(stranger, await start(stranger), 'login=google-link');
+  claims.email = 'different@example.test';
+  await callback(member, await start(member, 'link'), 'profile=google-email');
+  claims.email = existing.email;
+  await callback(member, await start(member, 'link'), 'profile=google-connected');
+  const authenticated = (await member.request('/auth/me', 200)).user;
+  assert.equal(authenticated.googleLinked, true);
+  await member.request('/auth/logout', 204, 'POST');
+  await callback(member, await start(member), 'overview');
+  assert.equal((await member.request('/auth/me', 200)).user.id, existing.id);
 });
 
 test('forecast distinguishes break-even, cash-positive, depleted, and insufficient history', () => {

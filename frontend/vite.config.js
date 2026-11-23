@@ -8,6 +8,7 @@ export default defineConfig(({ mode }) => ({
   envDir,
   plugins: [react()],
   build: {
+    assetsInlineLimit: (path) => path.endsWith('.woff2') ? false : undefined,
     rolldownOptions: {
       output: { codeSplitting: { groups: [{ name: 'charts', test: /node_modules\/(recharts|recharts-scale|d3-[^/]+|victory-vendor)\// }] } },
     },

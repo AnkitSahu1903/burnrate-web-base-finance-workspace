@@ -34,7 +34,10 @@ function requestToken(req) {
 
 export function identity(company, user) {
   return {
-    user: { id: user.id ?? String(user._id), name: user.name, email: user.email, role: user.role },
+    user: {
+      id: user.id ?? String(user._id), name: user.name, email: user.email, role: user.role,
+      photoUpdatedAt: user.photoUpdatedAt ?? null, googleLinked: Boolean(user.googleSubject),
+    },
     company: {
       id: company.id ?? String(company._id), name: company.name, currency: company.currency,
       cashCents: company.cashCents, cashAsOf: company.cashAsOf, threshold: company.threshold, demo: company.demo,
@@ -79,6 +82,7 @@ export async function authenticate(req, _res, next) {
   if (!company || (company.demo && +company.expiresAt <= Date.now())) throw new HttpError(401, 'Sign in to continue.');
   req.user = user;
   req.company = await ensureOwner(company);
+  req.sessionId = session._id;
   next();
 }
 

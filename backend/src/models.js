@@ -24,7 +24,10 @@ const company = new Schema({
 const user = new Schema({
   company: reference,
   name: String,
+  photo: { type: Buffer, select: false },
+  photoUpdatedAt: Date,
   email: { type: String, required: true, unique: true },
+  googleSubject: { type: String, unique: true, sparse: true },
   role: { type: String, enum: ['admin', 'finance', 'viewer'], required: true },
   password: String,
   verified: { type: Boolean, default: false },
@@ -48,6 +51,17 @@ const pendingSignup = new Schema({
   password: String, tokenHash: { type: String, unique: true }, expiresAt,
 }, { timestamps: true });
 pendingSignup.index({ email: 1, createdAt: -1 });
+
+const googleFlow = new Schema({
+  digest: { type: String, unique: true },
+  verifier: String,
+  nonce: String,
+  session: Schema.Types.ObjectId,
+  subject: String,
+  email: String,
+  name: String,
+  expiresAt,
+});
 
 const actor = new Schema({ id: Schema.Types.ObjectId, name: String }, { _id: false });
 const event = new Schema({ action: String, at: Date, by: actor, changes: Schema.Types.Mixed }, { _id: false });
@@ -77,3 +91,4 @@ export const User = model('User', user);
 export const Session = model('Session', session);
 export const Entry = model('Entry', entry);
 export const PendingSignup = model('PendingSignup', pendingSignup);
+export const GoogleFlow = model('GoogleFlow', googleFlow);

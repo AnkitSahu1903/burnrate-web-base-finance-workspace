@@ -1,10 +1,18 @@
 import { AlertCircle, ArrowDown, ArrowRight, ArrowUp, Building2, Cloud, Box, Layers3, Megaphone, Plane, Users, X } from 'lucide-react';
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { emberPath, flamePath } from '../../shared/brand.js';
 import { categories } from '../../shared/constants.js';
 
 export function Brand() {
   return <div className="brand"><span className="brand-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d={flamePath} /><path fill="#ffab8c" d={emberPath} /></svg></span><span>Burn<span>Rate</span></span></div>;
+}
+
+export function Avatar({ user, src = user.photoUpdatedAt ? `/api/auth/profile/photo?v=${encodeURIComponent(user.photoUpdatedAt)}` : null, large }) {
+  const [failed, setFailed] = useState(null);
+  const initials = user.name?.trim().split(/\s+/).slice(0, 2).map((name) => [...name][0]).join('').toUpperCase() || 'U';
+  return <span className={`avatar${large ? ' avatar-large' : ''}`} aria-hidden="true">
+    {src && src !== failed ? <img src={src} alt="" onError={() => setFailed(src)} /> : initials}
+  </span>;
 }
 
 const categoryIcons = { users: Users, server: Cloud, megaphone: Megaphone, layers: Layers3, building: Building2, plane: Plane, box: Box };

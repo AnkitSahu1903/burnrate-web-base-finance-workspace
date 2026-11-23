@@ -144,10 +144,10 @@ export function Dashboard({ stats, company, months, setMonths, recent, canEdit, 
     <section className="snapshot">
       <div className="snapshot-heading"><h2>Monthly snapshot</h2><span><CalendarDays size={14} />{dateLabel(stats.current.month, { month: 'long', year: 'numeric' })}</span></div>
       <div className="metrics-grid">
-        <Metric icon={Wallet} color="purple" title="Bank cash reserve" value={cash.reconciledAsOf ? <span data-flow={Math.sign(cash.reconciled)}>{signedMoney(cash.reconciled, currency)}</span> : 'Not recorded'}>
+        <Metric icon={Wallet} color="purple" title="Bank cash reserve" value={<span data-flow={Math.sign(cash.ledger.balance)}>{signedMoney(cash.ledger.balance, currency)}</span>}>
           <div className="metric-cash-detail">
-            <a className="metric-link" href="#settings">{cash.reconciledAsOf ? `Reconciled ${dateLabel(cash.reconciledAsOf, { month: 'short', day: 'numeric' })}` : 'Set a closing balance'}</a>
-            <span>Estimated now <b data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, currency)}</b></span>
+            <span>{cash.ledger.balance < 0 ? 'Cash shortfall' : cash.ledger.balance > 0 ? 'Cash surplus' : 'Net cash is zero'}</span>
+            <a className="metric-link" href="#transactions">Across all recorded transactions</a>
           </div>
         </Metric>
         <Metric icon={Flame} color="orange" title="Operating expenses" value={money(stats.current.expense, currency)}><Delta current={stats.current.expense} previous={stats.previous.expense} /></Metric>

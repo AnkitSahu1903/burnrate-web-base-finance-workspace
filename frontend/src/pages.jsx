@@ -40,7 +40,7 @@ export function Runway({ stats, company }) {
     <section className="panel forecast-summary">
       <span className="feature-icon orange"><Hourglass size={22} /></span>
       <div><h2>{runwayLabel(forecast)}</h2><p>{forecast.depletion ? `Estimated cash depletion on ${dateLabel(forecast.depletion)}.` : forecast.status === 'cash-positive' ? 'Projected income exceeds expenses.' : forecast.status === 'balanced' ? 'Projected income covers expenses exactly.' : forecast.months !== null ? 'Projected depletion is over 100 years away.' : 'Record an operating transaction to start forecasting.'}</p></div>
-      <div className="forecast-cash"><span>Estimated cash reserve</span><strong data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, currency)}</strong><small>As of {dateLabel(stats.asOf)}</small></div>
+      <div className="forecast-cash"><span>{cash.reconciledAsOf ? 'Statement-adjusted cash estimate' : 'Estimated cash reserve'}</span><strong data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, currency)}</strong><small>As of {dateLabel(stats.asOf)}</small></div>
     </section>
     <div className="forecast-details">
       <section className="panel explanatory">
@@ -249,8 +249,10 @@ export function Settings({ session, cash, replace, refreshed, notice }) {
           <strong data-flow={cash.reconciledAsOf ? Math.sign(cash.reconciled) : undefined}>{cash.reconciledAsOf ? signedMoney(cash.reconciled, company.currency) : 'Not recorded'}</strong>
           {cash.reconciledAsOf && <span>Recorded on {dateLabel(cash.reconciledAsOf)}</span>}
           <dl>
-            <div><dt>Estimated current reserve</dt><dd data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, company.currency)}</dd></div>
-            <div><dt>{cash.reconciledAsOf ? 'Net cash flow after closing date' : 'Net cash flow from recorded transactions'}</dt><dd data-flow={Math.sign(cash.netChange)}>{money(cash.netChange, company.currency)}</dd></div>
+            <div><dt>Bank cash reserve from transactions</dt><dd data-flow={Math.sign(cash.ledger.balance)}>{signedMoney(cash.ledger.balance, company.currency)}</dd></div>
+            <div><dt>Total cash in</dt><dd>{money(cash.ledger.income, company.currency)}</dd></div>
+            <div><dt>Total cash out</dt><dd>{money(cash.ledger.expense, company.currency)}</dd></div>
+            {cash.reconciledAsOf && <div><dt>Statement-adjusted estimate</dt><dd data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, company.currency)}</dd></div>}
           </dl>
         </div>}
         {isAdmin && <form className="form-stack" onSubmit={(event) => save(event, 'Closing cash balance saved.')}>
@@ -278,6 +280,7 @@ export function Settings({ session, cash, replace, refreshed, notice }) {
       </section>
       <section className="panel settings-card profile-card"><div className="settings-heading"><span className="feature-icon purple"><ShieldCheck size={21} /></span><div><h2>Your account</h2><p>{roles[user.role]} access</p></div></div>
         <dl><div><dt>Name</dt><dd>{user.name}</dd></div><div><dt>Email</dt><dd>{company.demo ? 'Demo account' : user.email}</dd></div><div><dt>Workspace</dt><dd>{company.name}</dd></div></dl>
+        <Forward href="#profile">Edit your profile</Forward>
         {company.demo && <Forward href="#register">Create your own workspace</Forward>}
       </section>
     </div>

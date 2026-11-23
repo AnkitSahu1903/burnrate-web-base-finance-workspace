@@ -22,15 +22,24 @@ function baseline(months) {
 
 async function cashPosition(company, cutoff) {
   const reconciledAsOf = company.cashAsOf?.toISOString().slice(0, 10) ?? null;
-  const date = { $lt: cutoff };
-  if (company.cashAsOf) date.$gte = nextUtcDay(company.cashAsOf);
+  const afterClosing = company.cashAsOf ? { $gte: ['$date', nextUtcDay(company.cashAsOf)] } : true;
   const totals = await Entry.aggregate([
-    { $match: { company: company._id, ...activeEntries, date } },
-    { $group: { _id: '$type', cents: { $sum: '$cents' } } },
+    { $match: { company: company._id, ...activeEntries, date: { $lt: cutoff } } },
+    { $group: { _id: '$type', all: { $sum: '$cents' }, later: { $sum: { $cond: [afterClosing, '$cents', 0] } } } },
   ]);
-  const { expense, income } = Object.assign(blank(), Object.fromEntries(totals.map(({ _id, cents }) => [_id, cents])));
+  const ledger = blank();
+  const sinceClosing = blank();
+  for (const { _id, all, later } of totals) {
+    ledger[_id] = all;
+    sinceClosing[_id] = later;
+  }
+  const { income, expense } = sinceClosing;
   const netChange = income - expense;
-  return { balance: company.cashCents + netChange, reconciled: company.cashCents, reconciledAsOf, income, expense, netChange };
+  const reconciled = company.cashCents ?? 0;
+  return {
+    balance: reconciled + netChange, reconciled, reconciledAsOf, income, expense, netChange,
+    ledger: { ...ledger, balance: ledger.income - ledger.expense },
+  };
 }
 
 function alertsFor(target, forecast, current, history) {

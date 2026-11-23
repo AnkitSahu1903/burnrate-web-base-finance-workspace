@@ -94,8 +94,8 @@ export function EntryModal({ record, company, close, complete }) {
   const options = type === 'expense' ? expenseCategories : incomeCategories;
   const closingDate = company.cashAsOf?.slice(0, 10);
   const cashImpact = closingDate && date <= closingDate ?
-    `This date is covered by the closing balance on ${dateLabel(closingDate)}. The transaction still counts in reports.` :
-    type === 'income' ? 'Income increases the estimated cash balance.' : 'Expenses reduce the estimated cash balance.';
+    `This transaction updates the bank cash reserve. The statement-adjusted estimate uses the closing balance from ${dateLabel(closingDate)} for this date.` :
+    type === 'income' ? 'Income increases the bank cash reserve.' : 'Expenses reduce the bank cash reserve.';
 
   async function mutate(method, body) {
     setBusy(true);

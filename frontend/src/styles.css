@@ -86,13 +86,18 @@ small { font-size: .82em; }
 .icon-button:hover:not(:disabled) { background: #f0eff6; color: #292b3e; }
 .notification { position: relative; border: 1px solid var(--line); }
 .notification i { position: absolute; top: 6px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: #f2694a; box-shadow: 0 0 0 2px #fff; }
+.profile-control { display: flex; align-items: center; gap: 4px; }
 .profile-menu { position: relative; }
-.profile { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
-.profile::-webkit-details-marker { display: none; }
-.avatar { background: #eee9fb; color: #6244a1; display: grid; place-items: center; border-radius: 50%; width: 34px; height: 34px; font-size: 11px; font-weight: 750; }
+.profile { display: flex; align-items: center; gap: 8px; border-radius: 8px; }
+.profile:hover .profile-name strong { text-decoration: underline; }
+.profile-menu-toggle { width: 28px; cursor: pointer; list-style: none; }
+.profile-menu-toggle::-webkit-details-marker { display: none; }
+.avatar { background: #eee9fb; color: #6244a1; display: grid; place-items: center; border-radius: 50%; width: 34px; height: 34px; font-size: 11px; font-weight: 750; flex-shrink: 0; overflow: hidden; }
+.avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.avatar-large { width: 76px; height: 76px; font-size: 23px; }
 .profile-name { display: grid; gap: 3px; font-size: 12px; max-width: 150px; line-height: 1.1; }
 .profile-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.profile-name small, .profile svg { color: var(--muted); }
+.profile-name small { color: var(--muted); }
 .profile-popover { position: absolute; z-index: 18; display: grid; right: 0; top: calc(100% + 12px); min-width: 196px; background: white; border: 1px solid var(--line); box-shadow: 0 10px 25px #29273c21; padding: 5px; border-radius: 10px; }
 .profile-popover > * { display: flex; align-items: center; gap: 8px; background: none; border: none; color: var(--ink); text-align: left; border-radius: 6px; padding: 9px; font-size: 12px; }
 .profile-popover > *:hover { background: #f8f7fb; }
@@ -317,6 +322,14 @@ dd { margin: 0; font-weight: 680; text-align: right; overflow-wrap: anywhere; }
 .cash-balance-detail dl div:last-child { padding-bottom: 0; }
 .content > .error-box + .settings-grid { margin-top: 12px; }
 .profile-card .text-link { margin-top: 10px; }
+.profile-card .text-link + .text-link { margin-left: 12px; }
+.profile-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 15px; align-items: start; max-width: 860px; }
+.profile-photo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.photo-controls { display: grid; gap: 5px; min-width: 0; }
+.photo-controls input[type='file'] { width: 100%; min-width: 0; }
+.photo-controls small { color: var(--muted); }
+.photo-controls .text-link { justify-self: start; }
+.sign-in-card .google-connected { display: flex; align-items: center; gap: 5px; color: #287658; }
 .member-active { color: #287658; display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
 
 dialog { border: 0; padding: 0; width: min(100% - 26px, 490px); max-height: calc(100dvh - 32px); border-radius: 14px; color: var(--ink); box-shadow: 0 17px 75px #25233d4a; }
@@ -456,6 +469,10 @@ dialog::backdrop { background: #26253f66; }
 .password-field input { width: 100%; padding-right: 47px; }
 .password-field button { position: absolute; inset: 4px 4px auto auto; width: 36px; height: 36px; }
 .auth-submit { width: 100%; justify-content: center; }
+.auth-google { display: grid; gap: 12px; margin-top: 14px; }
+.button.google-button { border-color: #8b898f; color: #24232b; }
+.auth-divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.auth-divider::before, .auth-divider::after { content: ''; height: 1px; flex: 1; background: var(--line); }
 .auth-switch { text-align: center; }
 .auth-switch a { color: var(--accent-dark); font-weight: 690; }
 .auth-switch a:hover { text-decoration: underline; }
@@ -501,6 +518,7 @@ dialog::backdrop { background: #26253f66; }
   .metric { min-height: 102px; }
   .dashboard-charts, .analytics-grid, .forecast-summary, .forecast-details, .scenario-grid, .report-grid, .settings-grid { gap: 9px; }
   .dashboard-charts, .analytics-grid, .forecast-details, .scenario-grid, .report-grid, .settings-grid { grid-template-columns: 1fr; }
+  .profile-grid { grid-template-columns: 1fr; gap: 9px; }
   .settings-grid > .settings-card:first-child { grid-row: auto; }
   .chart-panel, .category-panel { padding-inline: 11px; }
   .panel-heading h2 { font-size: 15px; }

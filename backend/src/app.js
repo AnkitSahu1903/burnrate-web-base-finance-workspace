@@ -5,9 +5,10 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { currencies } from '../../shared/constants.js';
 import { businessDay, countsInBurn, workspaceTimeZones } from '../../shared/finance.js';
-import { cents, choice, dateValue, emailAddress, entryFields, HttpError, passwordValue, string } from './validation.js';
+import { cents, choice, dateValue, emailAddress, entryFields, HttpError, passwordValue, profilePhoto, string } from './validation.js';
 import { Company, Entry, PendingSignup, Session, User } from './models.js';
 import { authenticate, beginSession, deliverLink, digest, endSession, hashPassword, identity, mailState, matchPassword, permit, token, tokenExpiry } from './auth.js';
+import { completeGoogle, finishGoogleSetup, getGoogleSetup, googleEnabled, startGoogle } from './google-auth.js';
 import { activeEntries, operatingEntries, summarize } from './analytics.js';
 import { createDemo } from './demo.js';
 import { buildReport, sendExcel } from './reports.js';
@@ -133,8 +134,33 @@ export function createApp() {
   api.get('/health', (_req, res) => res.status(mongoose.connection.readyState === 1 ? 200 : 503).json({
     status: mongoose.connection.readyState === 1 ? 'ok' : 'unavailable',
   }));
-  api.get('/auth/options', (_req, res) => res.json(mailState()));
+  api.get('/auth/options', (_req, res) => res.json({ ...mailState(), googleEnabled: googleEnabled() }));
   api.get('/auth/me', auth, (req, res) => res.json(identity(req.company, req.user)));
+  api.post('/auth/google/start', loginLimit, wrap(startGoogle));
+  api.post('/auth/google/link', loginLimit, auth, wrap(startGoogle));
+  api.get('/auth/google/callback', loginLimit, wrap(completeGoogle));
+  api.get('/auth/google/setup', loginLimit, wrap(getGoogleSetup));
+  api.post('/auth/google/setup', loginLimit, wrap(finishGoogleSetup));
+
+  api.patch('/auth/profile', auth, wrap(async (req, res) => {
+    const { name, photo } = req.body;
+    const fields = { name: string(name, 'Name', 80) };
+    const update = { $set: fields };
+    if (photo === null) update.$unset = { photo: '', photoUpdatedAt: '' };
+    else if (photo !== undefined) {
+      fields.photo = profilePhoto(photo);
+      fields.photoUpdatedAt = new Date();
+    }
+    const user = await User.findOneAndUpdate({ _id: req.user._id, company: req.company._id }, update, { new: true });
+    if (!user) deny(401, 'Sign in to continue.');
+    res.json(identity(req.company, user));
+  }));
+
+  api.get('/auth/profile/photo', auth, wrap(async (req, res) => {
+    const user = await User.findById(req.user._id).select('photo');
+    if (!user?.photo) deny(404, 'Profile photo not found.');
+    res.type('jpeg').send(user.photo);
+  }));
 
   api.post('/auth/demo', loginLimit, wrap(async (req, res) => {
     if (!mailState().demoEnabled) deny(404, 'Demo is unavailable.');

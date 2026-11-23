@@ -36,14 +36,15 @@ The project root holds the npm manifest and lockfile, local environment configur
 - **Runway forecast** offers 15% higher and lower expense presets and a custom recurring expense adjustment and income percentage. **Alerts** flags short runway and unusually high month-to-date spending. When runway emails are enabled, the owner gets an email once per low-runway episode. Checks run after relevant updates and periodically while the service is running.
 - In **Reports**, select 1 month, 2 months, 3 months, or all records for PDF or Excel. Monthly ranges start on the first day of the earliest selected workspace month and run through the workspace's current date. Exports include operating totals, expenses by category, and the matching ledger. Cash balance and runway reflect the workspace snapshot on the report date.
 - Verify your email and choose your password to activate a registration. An unverified attempt does not reserve the address. Use **Forgot password** for a one-time recovery link that expires after 30 minutes and ends existing sessions when used. Development exposes local verification and recovery links when email is unconfigured. Admins can create shareable invitations or send them by email when configured.
+- Click your name or avatar to open **Profile**. Update your display name or upload or remove your photo. Use **Connect Google** to add Google sign-in to an existing account. The Google account must use the same email address as your BurnRate account.
 
 ## How the numbers are calculated
 
-Net operating cash flow is operating income minus operating expenses. A positive result shows cash profit, a negative result shows cash loss, and zero is break-even when there is operating activity. Net cash burn is the operating deficit. Headline metrics use the workspace's current month.
+Net operating cash flow is operating income minus operating expenses. A positive result shows cash profit, a negative result shows cash loss, and zero is break-even when there is operating activity. Net cash burn is the operating deficit. The overview's operating metrics use the workspace's current month.
 
 Without a closing balance, the estimate starts at zero and includes all recorded transactions through today. Once a closing balance is saved, only later dates affect the current cash estimate. Earlier entries still appear in historical reports.
 
-The bank cash reserve shows the last reconciled closing balance and its date. The estimated current reserve adds all later ledger activity, including funding and other excluded transactions. Month-to-date operating burn is shown as a negative amount when operating expenses exceed operating income.
+The **Bank cash reserve** on the overview is all recorded cash in minus all recorded cash out through today, including funding and other transactions excluded from operating burn. A negative amount is the cash shortfall. **Settings** shows the totals, the last reconciled balance, and the statement-adjusted estimate used for runway and reports. That estimate adds activity dated after the closing date to the closing balance. Month-to-date operating burn is shown as a negative amount when operating expenses exceed operating income.
 
 Forecasts use up to three completed calendar months, with the latest receiving the most weight. With no completed month containing operating activity, the forecast projects the current month at its recorded pace and labels that estimate provisional. Estimated runway divides current cash by projected monthly net burn. Equal income and expenses project break-even. Income above expenses projects positive cash flow. The runway alert compares estimated months with the workspace’s threshold. The estimated depletion date assumes the projected pace continues.
 
@@ -57,6 +58,8 @@ The frontend calls same-origin JSON REST endpoints with an HttpOnly session cook
 | POST | `/api/auth/register`, `/api/auth/login`, `/api/auth/logout` | Account and session lifecycle |
 | POST | `/api/auth/verify`, `/api/auth/resend`, `/api/auth/invitation`, `/api/auth/demo` | Verification, invitation acceptance, and local demo |
 | POST | `/api/auth/forgot`, `/api/auth/reset` | Request an email and reset a password |
+| PATCH, GET | `/api/auth/profile`, `/api/auth/profile/photo` | Update your profile and retrieve your own photo |
+| POST, GET | `/api/auth/google/start`, `/api/auth/google/link`, `/api/auth/google/callback`, `/api/auth/google/setup` | Google sign-in, account linking, and workspace setup |
 | GET, POST | `/api/transactions` | Filtered ledger and transaction creation |
 | GET | `/api/transactions/activity` | Recent transaction activity |
 | PATCH, DELETE | `/api/transactions/:id` | Update and delete a transaction |
@@ -78,3 +81,11 @@ npm start
 Vite builds into `frontend/dist/`, and Express serves that output and the API from one origin. For cloud deployment, use the included [Render Blueprint](render.yaml) or an equivalent Node service. Set `NODE_ENV=production`, `HOST=0.0.0.0`, an HTTPS `APP_URL` matching the live hostname, and a dedicated `MONGODB_URI`. Set `RESEND_API_KEY` and `MAIL_FROM` with a Resend-verified sender for registration, recovery, and alert emails. Production sessions use secure cookies and the demo is disabled. The Render Blueprint sets `TRUST_PROXY=1`. For other deployments, configure trusted proxy addresses or a verified hop count. Periodic alert checks pause while a hosting instance is asleep and resume at startup.
 
 Run `npm test` with a local MongoDB server (or set `TEST_MONGODB_URI` to a test server). Tests create and remove a uniquely named temporary database.
+
+### Enable Google sign-in
+
+1. Configure the consent screen and create a **Web application** OAuth client in [Google Cloud](https://developers.google.com/identity/openid-connect/openid-connect).
+2. Add the exact callback URL for each environment. For local development with the default `APP_URL`, use `http://127.0.0.1:5173/api/auth/google/callback`. In production, append `/api/auth/google/callback` to the canonical `APP_URL` origin.
+3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the backend, then restart it. Keep the secret in the environment.
+
+When configured, **Continue with Google** appears on the sign-in and registration screens. New Gmail and Google Workspace users choose their workspace name and currency after Google sign-in. For an existing verified Gmail account, the first Google sign-in connects the matching address. Other existing accounts can sign in with their BurnRate password and use **Connect Google** in Profile. Invited users first accept their email invitation.
