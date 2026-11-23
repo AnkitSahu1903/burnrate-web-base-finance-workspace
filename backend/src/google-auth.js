@@ -68,7 +68,8 @@ export async function completeGoogle(req, res) {
   const google = config();
   const value = browserToken(req);
   if (!google || !value || value !== req.query.state) return res.redirect(303, '/#login=google-failed');
-  const flow = await GoogleFlow.findOneAndDelete({ digest: digest(value), verifier: { $exists: true }, expiresAt: { $gt: new Date() } }).lean();
+  const flow = await GoogleFlow.findOneAndDelete({ digest: digest(value), verifier: { $exists: true },
+    integrationApp: { $exists: false }, expiresAt: { $gt: new Date() } }).lean();
   if (!flow) return res.redirect(303, '/#login=google-failed');
   const finish = (location) => {
     res.clearCookie(cookieName, cookieOptions());

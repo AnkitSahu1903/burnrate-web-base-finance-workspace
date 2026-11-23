@@ -1,7 +1,8 @@
-import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, ChevronRight, CircleHelp, FileText, Hourglass, LayoutGrid, LogOut, Menu, ReceiptText, Settings as SettingsIcon, Sparkles, UserRound, X } from 'lucide-react';
+import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, ChevronRight, CircleHelp, FileText, Hourglass, LayoutGrid, LogOut, Menu, Plug, ReceiptText, Settings as SettingsIcon, Sparkles, UserRound, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useData } from './api.js';
 import { Dashboard } from './dashboard.jsx';
+import { IntegrationPage } from './integrations.jsx';
 import { Alerts, Analytics, Reports, Runway, Settings } from './pages.jsx';
 import { Profile } from './profile.jsx';
 import { EntryModal, ImportModal, Transactions } from './transactions.jsx';
@@ -14,6 +15,7 @@ const workspacePages = {
   runway: { label: 'Runway forecast', Icon: Hourglass },
   alerts: { label: 'Alerts', Icon: Bell },
   reports: { label: 'Reports', Icon: FileText },
+  integration: { label: 'Integration', Icon: Plug },
   settings: { label: 'Settings', Icon: SettingsIcon },
   profile: { label: 'Profile', Icon: UserRound },
 };
@@ -37,7 +39,7 @@ function Sidebar({ company, route, count, mobile, setMobile }) {
         <p>Workspace</p>
         <Navigation items={['overview', 'transactions', 'analytics', 'runway']} route={route} count={count} onNavigate={() => setMobile(false)} />
         <p>Management</p>
-        <Navigation items={['alerts', 'reports', 'settings']} route={route} count={count} onNavigate={() => setMobile(false)} />
+        <Navigation items={['alerts', 'reports', 'integration', 'settings']} route={route} count={count} onNavigate={() => setMobile(false)} />
       </nav>
       <div className="feedback">
         {company.demo ? <div className="demo-tip"><span className="demo-tip-icon"><Sparkles size={16} /></span><strong>Make it yours</strong><p>Create a workspace to track your company’s finances.</p><a href="#register" onClick={() => setMobile(false)}>Create workspace <ArrowUpRight size={14} /></a></div> :
@@ -96,6 +98,7 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   let content;
   if (route === 'transactions') content = <Transactions company={company} version={version} canEdit={canEdit} open={setModal} />;
   else if (route === 'reports') content = <Reports company={company} />;
+  else if (route === 'integration') content = <IntegrationPage session={session} options={options} result={token} notice={setToast} />;
   else if (route === 'settings') content = <Settings session={session} cash={stats.data?.cash} replace={replace} refreshed={changed} notice={setToast} />;
   else if (route === 'profile') content = <Profile session={session} replace={replace} notice={setToast} googleEnabled={options.googleEnabled} result={token} />;
   else if (stats.error) content = <div className="panel panel-padding"><ErrorBox>{stats.error}</ErrorBox><button className="button secondary" onClick={changed}>Retry</button></div>;

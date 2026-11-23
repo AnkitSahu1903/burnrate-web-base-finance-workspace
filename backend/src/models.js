@@ -28,6 +28,13 @@ const user = new Schema({
   photoUpdatedAt: Date,
   email: { type: String, required: true, unique: true },
   googleSubject: { type: String, unique: true, sparse: true },
+  googleWorkspace: {
+    subject: String,
+    email: String,
+    scopes: [String],
+    expired: Boolean,
+    secret: { type: String, select: false },
+  },
   role: { type: String, enum: ['admin', 'finance', 'viewer'], required: true },
   password: String,
   verified: { type: Boolean, default: false },
@@ -57,6 +64,7 @@ const googleFlow = new Schema({
   verifier: String,
   nonce: String,
   session: Schema.Types.ObjectId,
+  integrationApp: String,
   subject: String,
   email: String,
   name: String,
@@ -86,9 +94,19 @@ const entry = new Schema({
 entry.index({ company: 1, date: -1, createdAt: -1, _id: -1 });
 entry.index({ company: 1, importKey: 1 }, { unique: true, partialFilterExpression: { importKey: { $type: 'string' } } });
 
+const integration = new Schema({
+  company: reference,
+  kind: { type: String, enum: ['ai', 'mcp'], required: true },
+  key: { type: String, required: true },
+  name: String,
+  secret: { type: String, select: false },
+}, { timestamps: true });
+integration.index({ company: 1, kind: 1, key: 1 }, { unique: true });
+
 export const Company = model('Company', company);
 export const User = model('User', user);
 export const Session = model('Session', session);
 export const Entry = model('Entry', entry);
 export const PendingSignup = model('PendingSignup', pendingSignup);
 export const GoogleFlow = model('GoogleFlow', googleFlow);
+export const Integration = model('Integration', integration);

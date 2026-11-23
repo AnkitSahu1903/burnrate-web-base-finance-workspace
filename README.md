@@ -71,6 +71,10 @@ The frontend calls same-origin JSON REST endpoints with an HttpOnly session cook
 | GET, POST | `/api/team`, `/api/team/invite` | Team list and invitations |
 | PATCH, DELETE | `/api/team/:id` | Change permissions or revoke access |
 | POST | `/api/team/:id/ownership` | Transfer ownership to an active administrator |
+| GET | `/api/integrations` | Personal Google connection and workspace AI and MCP status |
+| POST, GET, DELETE | `/api/integrations/google/:app/start`, `/api/integrations/google/:app/preview`, `/api/integrations/google/callback`, `/api/integrations/google` | Authorize Google apps, preview data, and disconnect the account |
+| PUT, POST, DELETE | `/api/integrations/ai/:provider`, `/api/integrations/ai/:provider/check` | Verify, store, check, and remove AI provider keys |
+| PUT, POST, DELETE | `/api/integrations/mcp`, `/api/integrations/mcp/:id/check`, `/api/integrations/mcp/:id` | Connect, inspect, and remove remote MCP servers |
 
 ## Build and deploy
 
@@ -90,3 +94,11 @@ Run `npm test` with a local MongoDB server (or set `TEST_MONGODB_URI` to a test 
 3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the backend, then restart it. Keep the secret in the environment.
 
 When configured, **Continue with Google** appears on the sign-in and registration screens. New Gmail and Google Workspace users choose their workspace name and currency after Google sign-in. For an existing verified Gmail account, the first Google sign-in connects the matching address. Other existing accounts can sign in with their BurnRate password and use **Connect Google** in Profile. Invited users first accept their email invitation.
+
+### Enable the Integration tab
+
+Set `INTEGRATION_ENCRYPTION_KEY` to a persistent 32-byte hex key generated with `openssl rand -hex 32`. Keep the key in backend secrets. BurnRate encrypts Google refresh tokens, AI keys, and MCP bearer tokens with this key. Changing the key requires reconnecting existing credentials.
+
+- **Google Workspace.** Create a Web application OAuth client in a dedicated Google Cloud project so Workspace access can be revoked independently of Google sign-in. Set `GOOGLE_WORKSPACE_CLIENT_ID` and `GOOGLE_WORKSPACE_CLIENT_SECRET` and register `/api/integrations/google/callback` on the canonical `APP_URL` origin. Enable Gmail, Sheets, Calendar, Drive, Docs, Slides, Forms, and People APIs and configure the OAuth consent screen for the scopes in [google-integrations.js](backend/src/google-integrations.js). Add test users during development and complete any Google verification required for production scopes. Each member can authorize apps and use read-only previews with their own Google account. **Disconnect Google** removes all Workspace app access for that member.
+- **AI model providers.** Workspace admins can add an OpenAI, Anthropic, or Gemini API key with permission to list models. BurnRate verifies the key before saving it and displays the available model IDs.
+- **MCP servers.** Workspace admins can connect to the public OpenAI Docs MCP server or add trusted Streamable HTTP server URLs via the comma-separated `MCP_SERVER_URLS` deployment variable. Use exact HTTPS URLs without credentials, query strings, or fragments. The tab supports public access or a bearer token and discovers tools without invoking them.

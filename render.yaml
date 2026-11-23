@@ -26,3 +26,11 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
+      - key: INTEGRATION_ENCRYPTION_KEY
+        sync: false
+      - key: GOOGLE_WORKSPACE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_WORKSPACE_CLIENT_SECRET
+        sync: false
+      - key: MCP_SERVER_URLS
+        sync: false

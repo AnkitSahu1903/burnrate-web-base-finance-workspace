@@ -14,6 +14,7 @@ import { createDemo } from './demo.js';
 import { buildReport, sendExcel } from './reports.js';
 import { sendPdf } from './report-pdf.js';
 import { queueRunwayEmail } from './notifications.js';
+import { registerIntegrationRoutes } from './integrations.js';
 
 const wrap = (handler) => (req, res, next) => Promise.resolve().then(() => handler(req, res, next)).catch(next);
 const deny = (status, message, code) => { throw new HttpError(status, message, code); };
@@ -141,6 +142,7 @@ export function createApp() {
   api.get('/auth/google/callback', loginLimit, wrap(completeGoogle));
   api.get('/auth/google/setup', loginLimit, wrap(getGoogleSetup));
   api.post('/auth/google/setup', loginLimit, wrap(finishGoogleSetup));
+  registerIntegrationRoutes(api, { auth, admin, limit, wrap });
 
   api.patch('/auth/profile', auth, wrap(async (req, res) => {
     const { name, photo } = req.body;

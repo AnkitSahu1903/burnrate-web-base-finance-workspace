@@ -1,0 +1,226 @@
+import { createHash } from 'node:crypto';
+import { authenticate, digest, token } from './auth.js';
+import { credentialsEnabled, integrationFetch, integrationJson, seal, unseal } from './integration-credentials.js';
+import { GoogleFlow, User } from './models.js';
+import { HttpError, string } from './validation.js';
+
+const tokenUrl = 'https://oauth2.googleapis.com/token';
+const scopeBase = 'https://www.googleapis.com/auth/';
+const callbackPath = '/api/integrations/google/callback';
+const row = (label, detail) => ({ label, detail });
+const preview = (title, rows) => ({ title, rows });
+const compactDate = (value) => typeof value === 'string' ? value.slice(0, 10) : '';
+const numbered = (value) => Number.isSafeInteger(value) ? value.toLocaleString('en') : '—';
+
+const apps = {
+  gmail: {
+    scope: 'gmail.metadata',
+    url: () => 'https://gmail.googleapis.com/gmail/v1/users/me/profile',
+    preview: (data) => preview(data.emailAddress, [
+      row('Messages', numbered(data.messagesTotal)), row('Threads', numbered(data.threadsTotal)),
+    ]),
+  },
+  sheets: {
+    scope: 'spreadsheets.readonly', file: 'spreadsheets',
+    url: (id) => `https://sheets.googleapis.com/v4/spreadsheets/${id}?fields=properties(title),sheets(properties(title,gridProperties(rowCount,columnCount)))`,
+    preview: (data) => preview(data.properties?.title, (data.sheets || []).slice(0, 10).map(({ properties }) =>
+      row(properties.title, properties.gridProperties
+        ? `${numbered(properties.gridProperties.rowCount)} rows × ${numbered(properties.gridProperties.columnCount)} columns` : ''))),
+  },
+  calendar: {
+    scope: 'calendar.events.owned.readonly',
+    url: () => `https://www.googleapis.com/calendar/v3/calendars/primary/events?${new URLSearchParams({
+      singleEvents: 'true', maxResults: '5', orderBy: 'startTime', timeMin: new Date().toISOString(),
+      fields: 'summary,items(summary,start(date,dateTime))',
+    })}`,
+    preview: (data) => preview(data.summary || 'Upcoming events', (data.items || []).map((event) =>
+      row(event.summary || 'Untitled event', compactDate(event.start?.date || event.start?.dateTime)))),
+  },
+  drive: {
+    scope: 'drive.metadata.readonly',
+    url: () => `https://www.googleapis.com/drive/v3/files?${new URLSearchParams({
+      pageSize: '5', orderBy: 'modifiedTime desc', q: 'trashed = false', fields: 'files(name,modifiedTime)',
+    })}`,
+    preview: (data) => preview('Recently modified files', (data.files || []).map((file) => row(file.name, compactDate(file.modifiedTime)))),
+  },
+  docs: {
+    scope: 'documents.readonly', file: 'document',
+    url: (id) => `https://docs.googleapis.com/v1/documents/${id}?includeTabsContent=true&fields=title,tabs(tabProperties(title))`,
+    preview: (data) => preview(data.title, (data.tabs || []).slice(0, 10).map(({ tabProperties }) => row(tabProperties?.title || 'Untitled tab', ''))),
+  },
+  slides: {
+    scope: 'presentations.readonly', file: 'presentation',
+    url: (id) => `https://slides.googleapis.com/v1/presentations/${id}?fields=title,slides(objectId)`,
+    preview: (data) => preview(data.title, [row('Slides', numbered((data.slides || []).length))]),
+  },
+  forms: {
+    scope: 'forms.body.readonly', file: 'forms',
+    url: (id) => `https://forms.googleapis.com/v1/forms/${id}?fields=info(title),items(questionItem(question),questionGroupItem(questions))`,
+    preview: (data) => preview(data.info?.title, [row('Questions', numbered((data.items || []).reduce((total, item) =>
+      total + (item.questionItem ? 1 : item.questionGroupItem?.questions?.length || 0), 0)))]),
+  },
+  contacts: {
+    scope: 'contacts.readonly',
+    url: () => 'https://people.googleapis.com/v1/people/me/connections?pageSize=5&personFields=names%2CemailAddresses',
+    preview: (data) => preview('Google Contacts', (data.connections || []).map((person) =>
+      row(person.names?.[0]?.displayName || 'Unnamed contact', person.emailAddresses?.[0]?.value || ''))),
+  },
+};
+
+function config() {
+  const { GOOGLE_WORKSPACE_CLIENT_ID, GOOGLE_WORKSPACE_CLIENT_SECRET, APP_URL } = process.env;
+  if (!GOOGLE_WORKSPACE_CLIENT_ID || !GOOGLE_WORKSPACE_CLIENT_SECRET || !APP_URL || !credentialsEnabled()) return null;
+  return {
+    client: GOOGLE_WORKSPACE_CLIENT_ID, secret: GOOGLE_WORKSPACE_CLIENT_SECRET,
+    redirectUri: new URL(callbackPath, APP_URL).href,
+  };
+}
+
+function getApp(key) {
+  if (!Object.hasOwn(apps, key)) throw new HttpError(404, 'Google app not found.');
+  return apps[key];
+}
+
+const context = (user) => `google:${user.company}:${user._id}`;
+const accountQuery = (req) => ({ _id: req.user._id, company: req.company._id, verified: true });
+const withSecret = (req) => User.findOne(accountQuery(req))
+  .select('googleWorkspace.subject googleWorkspace.scopes googleWorkspace.expired googleWorkspace.secret').lean();
+const googleApi = (url, accessToken) => integrationFetch('Google', url, { headers: { Authorization: `Bearer ${accessToken}` } });
+
+export function googleIntegrationState(user) {
+  const account = user.googleWorkspace;
+  return {
+    available: Boolean(config()),
+    email: account?.email ?? null,
+    apps: Object.keys(apps).filter((key) => account?.scopes?.includes(scopeBase + apps[key].scope)),
+    expired: account?.expired ?? false,
+  };
+}
+
+export async function startGoogleIntegration(req, res) {
+  const google = config();
+  if (!google) throw new HttpError(503, 'Google Workspace integrations need server setup.');
+  const app = getApp(req.params.app);
+  const state = token();
+  const verifier = token();
+  await GoogleFlow.create({
+    digest: digest(state), verifier, session: req.sessionId, integrationApp: req.params.app,
+    expiresAt: new Date(Date.now() + 10 * 60_000),
+  });
+  const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  url.search = new URLSearchParams({
+    client_id: google.client, redirect_uri: google.redirectUri, response_type: 'code',
+    scope: `openid email ${scopeBase}${app.scope}`, access_type: 'offline', prompt: 'consent',
+    state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+    include_granted_scopes: 'true',
+  });
+  if (req.user.googleWorkspace?.subject) url.searchParams.set('login_hint', req.user.googleWorkspace.subject);
+  res.json({ url: url.href });
+}
+
+async function tokenRequest(google, params) {
+  return integrationFetch('Google', tokenUrl, {
+    method: 'POST',
+    body: new URLSearchParams({ client_id: google.client, client_secret: google.secret, ...params }),
+  });
+}
+
+export async function finishGoogleIntegration(req, res) {
+  const finish = (result) => res.redirect(303, `/#integration=${result}`);
+  const google = config();
+  const { state, code, error } = req.query;
+  if (!google || typeof state !== 'string' || !/^[a-f0-9]{64}$/.test(state)) return finish('google-failed');
+  try {
+    await authenticate(req, res, () => {});
+    if (req.company.demo) return finish('google-failed');
+    const flow = await GoogleFlow.findOneAndDelete({
+      digest: digest(state), session: req.sessionId, integrationApp: { $exists: true }, expiresAt: { $gt: new Date() },
+    }).lean();
+    if (!flow) return finish('google-failed');
+    if (error === 'access_denied') return finish('google-cancelled');
+    const expectedScope = scopeBase + getApp(flow.integrationApp).scope;
+    const previous = (await withSecret(req))?.googleWorkspace;
+    const exchange = await tokenRequest(google, {
+      grant_type: 'authorization_code', code: string(code, 'Google code', 2048),
+      redirect_uri: google.redirectUri, code_verifier: flow.verifier,
+    });
+    if (!exchange.ok) return finish('google-failed');
+    const grant = await integrationJson('Google', exchange);
+    const scopes = String(grant.scope || '').split(/\s+/).filter((scope) =>
+      Object.values(apps).some((app) => scopeBase + app.scope === scope));
+    if (!scopes.includes(expectedScope)) return finish('google-permission');
+    const userInfo = await googleApi('https://openidconnect.googleapis.com/v1/userinfo', grant.access_token);
+    if (!userInfo.ok) return finish('google-failed');
+    const account = await integrationJson('Google', userInfo);
+    if (!account.sub || !account.email || account.email_verified !== true) return finish('google-failed');
+    if (previous?.subject && previous.subject !== account.sub) return finish('google-account');
+    const secret = grant.refresh_token ? seal(grant.refresh_token, context(req.user)) : (!previous?.expired ? previous?.secret : null);
+    if (!secret) return finish('google-failed');
+    const saved = await User.updateOne({
+      ...accountQuery(req), 'googleWorkspace.secret': previous?.secret ?? { $exists: false },
+    }, { $set: { googleWorkspace: { subject: account.sub, email: account.email, scopes, secret, expired: false } } });
+    return finish(saved.matchedCount ? 'google-connected' : 'google-failed');
+  } catch {
+    return finish('google-failed');
+  }
+}
+
+export async function disconnectGoogleIntegration(req, res) {
+  const removed = await User.findOneAndUpdate(accountQuery(req), { $unset: { googleWorkspace: '' } })
+    .select('googleWorkspace.secret').lean();
+  if (!removed?.googleWorkspace?.secret) return res.json({ disconnected: true, revoked: true });
+  try {
+    const refreshToken = unseal(removed.googleWorkspace.secret, context(req.user));
+    const response = await integrationFetch('Google', 'https://oauth2.googleapis.com/revoke', {
+      method: 'POST', body: new URLSearchParams({ token: refreshToken }),
+    });
+    const revoked = response.ok || response.status === 400 &&
+      (await integrationJson('Google', response)).error === 'invalid_token';
+    if (revoked) return res.json({ disconnected: true, revoked: true });
+  } catch {
+    // The local grant is gone even if Google could not confirm revocation.
+  }
+  return res.json({ disconnected: true, revoked: false });
+}
+
+function fileId(value, kind) {
+  const input = string(value, 'Google file link or ID', 2048);
+  const pattern = /^[a-zA-Z\d_-]{8,256}$/;
+  if (pattern.test(input)) return input;
+  try {
+    const url = new URL(input);
+    const path = url.pathname.match(new RegExp(`^/${kind}/(?:u/\\d+/)?d/([\\w-]+)(?:/|$)`));
+    if (url.origin === 'https://docs.google.com' && path && pattern.test(path[1])) return path[1];
+  } catch {
+    // The input is neither an ID nor a URL.
+  }
+  throw new HttpError(400, 'Enter a Google file ID or its editing link.');
+}
+
+export async function previewGoogleIntegration(req, res) {
+  const google = config();
+  if (!google) throw new HttpError(503, 'Google Workspace integrations need server setup.');
+  const app = getApp(req.params.app);
+  const account = (await withSecret(req))?.googleWorkspace;
+  if (!account?.secret || !account.scopes?.includes(scopeBase + app.scope)) {
+    throw new HttpError(409, 'Connect this Google app first.', 'GOOGLE_RECONNECT');
+  }
+  const address = app.url(app.file ? fileId(req.body?.file, app.file) : undefined);
+  const reconnect = new HttpError(409, 'Google access expired. Reconnect this app to continue.', 'GOOGLE_RECONNECT');
+  if (account.expired) throw reconnect;
+  const refresh = await tokenRequest(google, { grant_type: 'refresh_token', refresh_token: unseal(account.secret, context(req.user)) });
+  if (!refresh.ok) {
+    if (refresh.status === 400 && (await integrationJson('Google', refresh)).error === 'invalid_grant') {
+      await User.updateOne({ ...accountQuery(req), 'googleWorkspace.secret': account.secret }, { $set: { 'googleWorkspace.expired': true } });
+      throw reconnect;
+    }
+    throw new HttpError(502, 'Google could not refresh this connection. Try again.');
+  }
+  const grant = await integrationJson('Google', refresh);
+  const response = await googleApi(address, grant.access_token);
+  if (response.status === 401) throw reconnect;
+  if (response.status === 404) throw new HttpError(404, 'Google could not find this item for the connected account.');
+  if (response.status === 403) throw new HttpError(403, 'Google denied this request. Check the file’s permissions and whether this API is enabled.');
+  if (!response.ok) throw new HttpError(502, 'Google could not load the preview. Try again.');
+  res.json(app.preview(await integrationJson('Google', response)));
+}
