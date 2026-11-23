@@ -135,7 +135,12 @@ test('verification, tenant boundaries, roles, ledger, CSV, runway, alerts and ex
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(Buffer.from(await file.arrayBuffer()));
   assert.deepEqual(workbook.worksheets.map(({ name }) => name), ['Summary', 'Monthly trend', 'Category breakdown', 'Transactions']);
-  assert.equal(workbook.getWorksheet('Summary').getCell('B7').value, 3000);
+  const exportSummary = workbook.getWorksheet('Summary');
+  assert.equal(exportSummary.getCell('B7').value, 3000);
+  assert.equal(exportSummary.getCell('B8').value, 3000);
+  assert.equal(exportSummary.getCell('B8').font.color.argb, 'FF17634A');
+  assert.equal(exportSummary.getCell('B9').value, -224.65);
+  assert.equal(exportSummary.getCell('B9').font.color.argb, 'FFA2312B');
 
   await admin.request(`/team/${joined.user.id}`, 200, 'PATCH', { role: 'finance' });
   const financeEntry = await viewer.request('/transactions', 201, 'POST', expense);
@@ -184,6 +189,13 @@ test('cash reflects ledger changes after a closing date and totals span filtered
 
   await admin.request('/company', 200, 'PATCH', { cash: '-50', cashAsOf: date });
   assert.equal((await admin.request('/analytics', 200)).cash.balance, -5000);
+  const report = await admin.request('/reports/xlsx?months=1', 200);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(Buffer.from(await report.arrayBuffer()));
+  const summary = book.getWorksheet('Summary');
+  assert.equal(summary.getCell('B8').value, -50);
+  assert.equal(summary.getCell('B8').font.color.argb, 'FFA2312B');
+  assert.equal(summary.getCell('B9').value, closingDate.slice(0, 7) === date.slice(0, 7) ? -345 : -25);
 });
 
 test('forecast distinguishes break-even, cash-positive, depleted, and insufficient history', () => {
@@ -223,9 +235,11 @@ test('PDF and Excel exports support each period and Excel includes the complete 
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(Buffer.from(await excel.arrayBuffer()));
     const summary = workbook.getWorksheet('Summary');
-    assert.equal(summary.getCell('B10').value, start);
-    assert.equal(summary.getCell('B11').value, date);
-    assert.equal(summary.getCell('B14').value, net);
+    assert.equal(summary.getCell('B8').value, 'Not recorded');
+    assert.equal(summary.getCell('B9').value, 0);
+    assert.equal(summary.getCell('B12').value, start);
+    assert.equal(summary.getCell('B13').value, date);
+    assert.equal(summary.getCell('B16').value, net);
     const ledger = workbook.getWorksheet('Transactions');
     assert.equal(ledger.rowCount, count + 1);
     assert.deepEqual(ledger.getColumn(2).values.slice(2), rows.slice(-count).map((row) => row.description));

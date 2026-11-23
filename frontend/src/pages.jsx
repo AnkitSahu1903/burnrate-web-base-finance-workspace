@@ -1,7 +1,7 @@
 import { AlertTriangle, ArrowDownToLine, ArrowRight, Bell, CalendarDays, CheckCircle2, FileSpreadsheet, FileText, Hourglass, ShieldCheck, SlidersHorizontal, Trash2, UserPlus, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { roles } from '../../shared/constants.js';
-import { api, cashFlowLabel, dateLabel, money, runwayLabel, today, useData } from './api.js';
+import { api, cashFlowLabel, dateLabel, money, runwayLabel, signedMoney, today, useData } from './api.js';
 import { Categories, Trends } from './dashboard.jsx';
 import { Empty, ErrorBox, Forward, Modal, PageTitle } from './ui.jsx';
 
@@ -39,7 +39,7 @@ export function Runway({ stats, company }) {
     <section className="panel forecast-summary">
       <span className="feature-icon orange"><Hourglass size={22} /></span>
       <div><h2>{runwayLabel(forecast)}</h2><p>{forecast.depletion ? `Estimated cash depletion on ${dateLabel(forecast.depletion)}.` : forecast.status === 'cash-positive' ? 'Projected income exceeds expenses.' : forecast.status === 'balanced' ? 'Projected income covers expenses exactly.' : forecast.months !== null ? 'Projected depletion is over 100 years away.' : 'Record transactions in a completed month to start forecasting.'}</p></div>
-      <div className="forecast-cash"><span>Estimated cash balance</span><strong>{money(cash.balance, currency)}</strong><small>As of {dateLabel(stats.asOf)}</small></div>
+      <div className="forecast-cash"><span>Estimated cash reserve</span><strong data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, currency)}</strong><small>As of {dateLabel(stats.asOf)}</small></div>
     </section>
     <div className="forecast-details">
       <section className="panel explanatory">
@@ -71,7 +71,7 @@ export function Runway({ stats, company }) {
     </section>)}</div>
     {current.net > 0 && <section className="panel explanatory burn-breakdown">
       <h2>What drove this month’s cash burn</h2>
-      <p>{money(current.expense, currency)} in expenses and {money(current.income, currency)} in income resulted in {money(current.net, currency)} of net cash burn.</p>
+      <p>{money(current.expense, currency)} in expenses and {money(current.income, currency)} in income resulted in <b data-flow="-1">{signedMoney(-current.net, currency)}</b> in net cash flow this month.</p>
       <dl>{categories.map(({ name, cents }) => <div key={name}><dt>{name}</dt><dd>{money(cents, currency)}</dd></div>)}</dl>
     </section>}
     <section className="panel explanatory"><h2>How the forecast works</h2><p>Runway divides estimated cash by projected net cash burn. The forecast uses up to three completed months, with more weight on recent months. Spending scenarios hold income constant.</p><p>Completed months used <strong>{forecast.historyMonths}</strong></p></section>
@@ -197,9 +197,11 @@ export function Settings({ session, cash, replace, refreshed, notice }) {
       <section className="panel settings-card">
         <div className="settings-heading"><span className="feature-icon orange"><Wallet size={21} /></span><div><h2>Cash balance</h2><p>Reconcile cash against an account statement.</p></div></div>
         {cash && <div className="cash-balance-detail">
-          <span>Estimated cash balance</span><strong>{money(cash.balance, company.currency)}</strong>
+          <span>Last reconciled bank reserve</span>
+          <strong data-flow={cash.reconciledAsOf ? Math.sign(cash.reconciled) : undefined}>{cash.reconciledAsOf ? signedMoney(cash.reconciled, company.currency) : 'Not recorded'}</strong>
+          {cash.reconciledAsOf && <span>Recorded on {dateLabel(cash.reconciledAsOf)}</span>}
           <dl>
-            <div><dt>{cash.reconciledAsOf ? `Closing balance on ${dateLabel(cash.reconciledAsOf)}` : 'Opening balance'}</dt><dd>{money(cash.reconciled, company.currency)}</dd></div>
+            <div><dt>Estimated current reserve</dt><dd data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, company.currency)}</dd></div>
             <div><dt>{cash.reconciledAsOf ? 'Net cash flow after closing date' : 'Net cash flow from recorded transactions'}</dt><dd data-flow={Math.sign(cash.netChange)}>{money(cash.netChange, company.currency)}</dd></div>
           </dl>
         </div>}

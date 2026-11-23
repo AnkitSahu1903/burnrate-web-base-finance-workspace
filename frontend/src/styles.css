@@ -179,6 +179,7 @@ small { font-size: .82em; }
 .metric > strong { font: 820 clamp(21px, 2.2vw, 30px)/1.2 var(--heading); letter-spacing: -.045em; display: block; margin: 5px 0 6px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .metric-foot { color: var(--muted); font-size: 10px; }
 .metric-link { color: var(--accent-dark); text-decoration: underline; text-underline-offset: 2px; }
+.metric-cash-detail { display: grid; gap: 3px; }
 .delta-line { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; line-height: 1.35; }
 .delta { display: inline-flex; align-items: center; gap: 2px; font-size: 10px; font-weight: 750; white-space: nowrap; }
 .delta.good { color: #217351; } .delta.bad { color: #a73626; }

@@ -1,7 +1,7 @@
 import { ArrowDownToLine, ArrowRight, CalendarDays, CircleDollarSign, Flame, Hourglass, Plus, TrendingDown, Wallet } from 'lucide-react';
 import { useSyncExternalStore } from 'react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { cashFlowLabel, dateLabel, money, runwayLabel, shortMoney } from './api.js';
+import { cashFlowLabel, dateLabel, money, runwayLabel, shortMoney, signedMoney } from './api.js';
 import { Delta, Empty, Forward, PageTitle } from './ui.jsx';
 import { Ledger } from './transactions.jsx';
 
@@ -133,6 +133,7 @@ export function Categories({ stats, currency, bar = false }) {
 
 export function Dashboard({ stats, company, months, setMonths, recent, canEdit, open, edit }) {
   const { currency } = company;
+  const { cash } = stats;
   const currentFlow = -stats.current.net;
   return <>
     <PageTitle title="Financial overview" description="Track spending, monitor cash, and plan your runway.">
@@ -143,9 +144,16 @@ export function Dashboard({ stats, company, months, setMonths, recent, canEdit, 
     <section className="snapshot">
       <div className="snapshot-heading"><h2>Monthly snapshot</h2><span><CalendarDays size={14} />{dateLabel(stats.current.month, { month: 'long', year: 'numeric' })}</span></div>
       <div className="metrics-grid">
-        <Metric icon={Wallet} color="purple" title="Estimated cash balance" value={money(stats.cash.balance, currency)}><a className="metric-detail metric-link" href="#settings">{stats.cash.reconciledAsOf ? `Reconciled ${dateLabel(stats.cash.reconciledAsOf, { month: 'short', day: 'numeric' })}` : 'Set a closing balance'}</a></Metric>
+        <Metric icon={Wallet} color="purple" title="Bank cash reserve" value={cash.reconciledAsOf ? <span data-flow={Math.sign(cash.reconciled)}>{signedMoney(cash.reconciled, currency)}</span> : 'Not recorded'}>
+          <div className="metric-cash-detail">
+            <a className="metric-link" href="#settings">{cash.reconciledAsOf ? `Reconciled ${dateLabel(cash.reconciledAsOf, { month: 'short', day: 'numeric' })}` : 'Set a closing balance'}</a>
+            <span>Estimated now <b data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, currency)}</b></span>
+          </div>
+        </Metric>
         <Metric icon={Flame} color="orange" title="Expenses" value={money(stats.current.expense, currency)}><Delta current={stats.current.expense} previous={stats.previous.expense} /></Metric>
-        <Metric icon={TrendingDown} color="blue" title="Net cash flow" value={<span data-flow={Math.sign(currentFlow)}>{money(currentFlow, currency)}</span>}><span className="metric-detail">{stats.current.count ? cashFlowLabel(currentFlow) : 'No activity this month'}</span></Metric>
+        <Metric icon={TrendingDown} color="blue" title={currentFlow < 0 ? 'Net cash burn' : 'Net cash flow'} value={<span data-flow={Math.sign(currentFlow)}>{signedMoney(currentFlow, currency)}</span>}>
+          <span className="metric-detail">{currentFlow < 0 ? 'Month to date' : stats.current.count ? cashFlowLabel(currentFlow) : 'No activity this month'}</span>
+        </Metric>
         <Metric icon={CircleDollarSign} color="green" title="Income" value={money(stats.current.income, currency)}><Delta current={stats.current.income} previous={stats.previous.income} goodWhenUp /></Metric>
       </div>
     </section>

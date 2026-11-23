@@ -10,6 +10,8 @@ const number = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFr
 const date = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const month = new Intl.DateTimeFormat('en', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 const money = (cents) => number.format(cents / 100);
+const signedMoney = (cents) => `${cents > 0 ? '+' : ''}${money(cents)}`;
+const amountColor = (cents) => cents > 0 ? palette.forest : cents < 0 ? palette.red : palette.ink;
 const dayLabel = (value) => value ? date.format(new Date(value)) : 'Unavailable';
 const pdfText = (value) => String(value).normalize('NFC').replace(/\s+/g, ' ').trim()
   .replace(/[–—−]/g, '-').replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[^\x20-\x7e\u00a0-\u00ff]/gu, '?');
@@ -29,7 +31,7 @@ export function sendPdf(res, company, report) {
   const width = right - left;
   const bottom = doc.page.height - 69;
   const companyName = pdfText(company.name);
-  const { cash, forecast, period, totals } = report;
+  const { cash, currentBurn, forecast, period, totals } = report;
   const periodLabel = period.start ? `${dayLabel(period.start)} - ${dayLabel(period.end)}` : `Through ${dayLabel(period.end)}`;
   let page = 1;
   let cursor = 0;
@@ -130,26 +132,30 @@ export function sendPdf(res, company, report) {
   metric('NET CASH FLOW', totals.net, left + (cardWidth + 10) * 2, cardWidth,
     totals.net < 0 ? palette.rose : palette.pale, totals.net < 0 ? palette.red : palette.ink);
 
-  section('Cash and runway', 340);
+  section('Cash reserve, burn, and runway', 340);
   write(`Workspace snapshot as of ${dayLabel(report.asOf)}`, left, 361, { size: 9, color: palette.muted });
-  doc.roundedRect(left, 380, width, 123, 9).lineWidth(0.8).stroke(palette.line);
+  doc.roundedRect(left, 380, width, 136, 9).lineWidth(0.8).stroke(palette.line);
   const inner = left + 13;
   const mid = left + width / 2;
-  doc.moveTo(mid, 392).lineTo(mid, 491).lineWidth(0.7).stroke(palette.line);
-  label('ESTIMATED CASH BALANCE', inner, 393);
-  write(money(cash.balance), inner, 409, { font: 'Helvetica-Bold', size: 17, width: width / 2 - 25 });
-  label('PROJECTED RUNWAY', mid + 13, 393);
+  doc.moveTo(mid, 392).lineTo(mid, 504).lineWidth(0.7).stroke(palette.line);
+  label('LAST RECONCILED BANK RESERVE', inner, 393);
+  write(cash.reconciledAsOf ? signedMoney(cash.reconciled) : 'Not recorded', inner, 409,
+    { font: 'Helvetica-Bold', size: 17, width: width / 2 - 25, color: cash.reconciledAsOf ? amountColor(cash.reconciled) : palette.muted });
+  label('NET CASH BURN THIS MONTH', mid + 13, 393);
+  write(signedMoney(currentBurn), mid + 13, 409,
+    { font: 'Helvetica-Bold', size: 17, width: width / 2 - 25, color: amountColor(currentBurn) });
   const runway = reportRunway(forecast);
-  write(typeof runway === 'number' ? `${runway} months` : runway, mid + 13, 409, { font: 'Helvetica-Bold', size: 17 });
-  const caption = (key, value, x, y) => {
+  const caption = (key, value, x, y, color) => {
     write(key, x, y, { size: 9, color: palette.muted });
-    write(value, x + 128, y, { size: 9, font: 'Helvetica-Bold', width: width / 2 - 154, align: 'right' });
+    write(value, x + 128, y, { size: 9, font: 'Helvetica-Bold', color, width: width / 2 - 154, align: 'right' });
   };
   caption('Last reconciled date', dayLabel(cash.reconciledAsOf), inner, 438);
-  caption(cash.reconciledAsOf ? 'Cash movement since then' : 'Recorded cash movement', money(cash.netChange), inner, 455);
-  caption('Alert threshold', `${forecast.target.months} months`, mid + 13, 438);
-  caption('Projected monthly cash flow', forecast.net === null ? 'Unavailable' : money(-forecast.net), mid + 13, 455);
-  caption('Estimated depletion', dayLabel(forecast.depletion), mid + 13, 472);
+  caption('Estimated current reserve', signedMoney(cash.balance), inner, 455, amountColor(cash.balance));
+  caption(cash.reconciledAsOf ? 'Cash movement since then' : 'Recorded cash movement', money(cash.netChange), inner, 472);
+  caption('Projected runway', typeof runway === 'number' ? `${runway} months` : runway, mid + 13, 438);
+  caption('Alert threshold', `${forecast.target.months} months`, mid + 13, 455);
+  caption('Projected monthly cash flow', forecast.net === null ? 'Unavailable' : money(-forecast.net), mid + 13, 472);
+  caption('Estimated depletion', dayLabel(forecast.depletion), mid + 13, 489);
 
   section('Expense breakdown', 529);
   const visibleCategories = report.categories.slice(0, 7);

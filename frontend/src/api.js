@@ -46,6 +46,8 @@ export function shortMoney(value, currency) {
   }).format(value / 100);
 }
 
+export const signedMoney = (value, currency) => `${value > 0 ? '+' : ''}${money(value === 0 ? 0 : value, currency)}`;
+
 export const cashFlowLabel = (value) => value > 0 ? 'Cash profit' : value < 0 ? 'Cash loss' : 'Break-even';
 
 export function runwayLabel(forecast) {

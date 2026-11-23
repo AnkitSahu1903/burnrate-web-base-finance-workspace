@@ -41,6 +41,8 @@ Net cash flow is recorded income minus expenses. A positive result shows a cash 
 
 Without a closing balance, the estimate starts at zero and includes all recorded transactions through today. Once a closing balance is saved, only later dates affect the current cash estimate. Earlier entries still appear in historical reports.
 
+The bank cash reserve shows the last reconciled closing balance and its date. The estimated current reserve adds later ledger activity. Month-to-date net cash burn is shown as a negative amount when recorded expenses exceed income in the current UTC month.
+
 Forecasts use up to three completed calendar months. The latest month receives the most weight. Estimated runway is the current cash estimate divided by projected monthly net cash burn when expenses exceed income. Equal income and expenses project break-even. Income above expenses projects positive cash flow. The runway alert compares the estimated months with the workspace’s threshold. The projected depletion date assumes cash flow continues at a constant rate.
 
 ## API
