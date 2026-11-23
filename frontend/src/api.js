@@ -51,6 +51,11 @@ export const signedMoney = (value, currency) => `${value > 0 ? '+' : ''}${money(
 
 export const cashFlowLabel = (value) => value > 0 ? 'Cash profit' : value < 0 ? 'Cash loss' : 'Break-even';
 
+export function projectedMonthlyCashLabel(value, currency) {
+  const measure = value > 0 ? 'cash profit' : value < 0 ? 'net cash burn' : 'cash flow';
+  return `${money(Math.abs(value), currency)} projected monthly ${measure}`;
+}
+
 export function runwayLabel(forecast) {
   if (forecast.months !== null) return `${forecast.months.toFixed(1)} months`;
   return { 'cash-positive': 'Cash-positive', balanced: 'Break-even', insufficient: 'Insufficient history' }[forecast.status];

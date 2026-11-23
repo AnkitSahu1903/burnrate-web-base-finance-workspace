@@ -1,11 +1,12 @@
 import { ArrowDownToLine, ArrowRight, CalendarDays, CircleDollarSign, Flame, Hourglass, Plus, TrendingDown, Wallet } from 'lucide-react';
 import { useSyncExternalStore } from 'react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { cashFlowLabel, dateLabel, money, runwayLabel, shortMoney, signedMoney } from './api.js';
+import { cashFlowLabel, dateLabel, money, projectedMonthlyCashLabel, runwayLabel, shortMoney, signedMoney } from './api.js';
 import { Delta, Empty, Forward, PageTitle } from './ui.jsx';
 import { Ledger } from './transactions.jsx';
 
 const scenarioLabels = { 15: 'Higher costs', 0: 'Current plan', '-15': 'Reduced costs' };
+const scenarioTones = { 'cash-positive': 'positive', balanced: 'balanced', depleted: 'alert', insufficient: 'unknown' };
 const motionPreference = window.matchMedia('(prefers-reduced-motion: no-preference)');
 
 function subscribeToMotion(callback) {
@@ -17,16 +18,22 @@ function useChartMotion() {
   return useSyncExternalStore(subscribeToMotion, () => motionPreference.matches);
 }
 
-function ScenarioPreview({ scenarios }) {
+function ScenarioPreview({ scenarios, target }) {
   const scale = Math.max(1, ...scenarios.map(({ months }) => months ?? 0));
   return <div className="scenario-preview">
     <h3>Runway by scenario</h3>
     <ul>
-      {scenarios.map((scenario) => <li key={scenario.change} data-change={scenario.change}>
-        <span>{scenarioLabels[scenario.change]}</span>
-        <span className="scenario-track" aria-hidden="true"><i style={{ width: `${(scenario.months ?? 0) / scale * 100}%` }} /></span>
-        <strong>{scenario.months === null ? runwayLabel(scenario) : `${scenario.months.toFixed(1)} mo`}</strong>
-      </li>)}
+      {scenarios.map((scenario) => {
+        const { change, months, net, status } = scenario;
+        const belowTarget = months !== null && months < target;
+        const tone = scenarioTones[status] ?? (belowTarget ? 'alert' : 'burn');
+        const width = months === null ? (net === null ? 0 : 100) : months / scale * 100;
+        return <li key={change} data-change={change} data-tone={tone} data-status={status}>
+          <span>{scenarioLabels[change]}</span>
+          <span className="scenario-track" aria-hidden="true"><i style={{ width: `${width}%` }} /></span>
+          <strong>{months === null ? runwayLabel(scenario) : <>{months.toFixed(1)} mo<span className="sr-only"> of runway with cash burn{belowTarget ? ', below the alert threshold' : ''}</span></>}</strong>
+        </li>;
+      })}
     </ul>
   </div>;
 }
@@ -36,9 +43,8 @@ function ForecastBanner({ stats, company }) {
   const { gap, months: target } = forecast.target;
   const cashFlow = forecast.net === null ? null : -forecast.net;
   const thresholdLabel = gap < 0 ? 'Below threshold' : gap === 0 ? 'At threshold' : 'Above threshold';
-  const message = forecast.status === 'insufficient' ? 'Record operating transactions for a forecast.' :
-    cashFlow === 0 ? 'Projected monthly income and expenses are equal.' :
-    `${money(Math.abs(cashFlow), company.currency)} projected monthly ${cashFlow < 0 ? 'net cash burn' : 'cash profit'}.`;
+  const message = cashFlow === null ? 'Record operating transactions for a forecast.' :
+    `${projectedMonthlyCashLabel(cashFlow, company.currency)}.`;
   return <section className="runway-banner">
     <div className="runway-content">
       <div className="runway-label"><span className="runway-icon"><Hourglass size={15} /></span><h2>Cash runway</h2>
@@ -48,7 +54,7 @@ function ForecastBanner({ stats, company }) {
       <p>{message}{forecast.provisional && ' Based on this month’s pace.'}{gap !== null && ` Alert threshold ${target} months.`}</p>
       <a className="button runway-button" href="#runway">View forecast <ArrowRight size={16} /></a>
     </div>
-    {forecast.net !== null && <ScenarioPreview scenarios={stats.scenarios} />}
+    {forecast.net !== null && <ScenarioPreview scenarios={stats.scenarios} target={target} />}
   </section>;
 }
 

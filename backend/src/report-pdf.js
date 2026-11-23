@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import { randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { brandAccent, emberPath, flamePath } from '../../shared/brand.js';
 import { moneyLocale } from '../../shared/finance.js';
@@ -16,17 +17,22 @@ const pdfText = (value) => String(value).normalize('NFC').replace(/\s+/g, ' ').t
   .replace(/[–—−]/g, '-').replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[^\x20-\x7e\u00a0-\u00ff\u0900-\u097f\u200c\u200d₹]/gu, '?');
 const needsNoto = /[\p{Script=Devanagari}₹]/u;
 const fontFor = (value, fallback = 'Helvetica') => needsNoto.test(String(value)) ? 'NotoDevanagari' : fallback;
+const passwordCharacters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
-export function sendPdf(res, company, report) {
+export function sendPdf(res, company, report, { encrypted = false } = {}) {
+  const userPassword = encrypted ? Array.from({ length: 8 }, () => passwordCharacters[randomInt(passwordCharacters.length)]).join('') : undefined;
   const doc = new PDFDocument({
     autoFirstPage: false, margin: 0, size: 'A4',
     info: { Title: `${company.name} | BurnRate Financial Report`, Author: 'BurnRate' },
+    ...(userPassword && { pdfVersion: '1.7ext3', userPassword }),
   });
   doc.registerFont('NotoDevanagari', fileURLToPath(new URL('../assets/fonts/NotoSansDevanagari-Regular.ttf', import.meta.url)));
   const number = new Intl.NumberFormat(moneyLocale(company.currency), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const money = (cents) => number.format(cents / 100);
   const signedMoney = (cents) => `${cents > 0 ? '+' : ''}${money(cents)}`;
-  res.attachment(reportFilename(report, 'pdf'));
+  const filename = reportFilename(report, 'pdf');
+  res.attachment(userPassword ? filename.replace(/\.pdf$/, '-protected.pdf') : filename);
+  if (userPassword) res.set('X-Report-Password', userPassword);
   doc.pipe(res);
   res.once('close', () => { if (!res.writableFinished) doc.destroy(); });
   doc.addPage();

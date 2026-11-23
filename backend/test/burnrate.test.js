@@ -437,7 +437,10 @@ test('PDF and Excel exports support each period and Excel includes the complete 
     const suffix = range === 'all' ? 'all' : `${range}m`;
     const pdf = await workspace.request(`/reports/pdf?months=${range}`, 200);
     assert.match(pdf.headers.get('content-disposition'), new RegExp(`-${suffix}-${date}\\.pdf`));
-    assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+    assert.equal(pdf.headers.has('x-report-password'), false);
+    const pdfContent = Buffer.from(await pdf.arrayBuffer()).toString('latin1');
+    assert.ok(pdfContent.startsWith('%PDF-'));
+    assert.doesNotMatch(pdfContent, /\/Encrypt \d+ 0 R/);
 
     const excel = await workspace.request(`/reports/xlsx?months=${range}`, 200);
     assert.match(excel.headers.get('content-disposition'), new RegExp(`-${suffix}-${date}\\.xlsx`));
@@ -455,6 +458,16 @@ test('PDF and Excel exports support each period and Excel includes the complete 
     assert.equal(ledger.getCell(`F${count + 1}`).value, 'Paid in full');
     assert.equal(workbook.getWorksheet('Monthly trend').rowCount, count + 1);
   }
+  const encrypted = await workspace.request('/reports/pdf?months=2&encrypted=true', 200);
+  assert.match(encrypted.headers.get('content-disposition'), new RegExp(`-2m-${date}-protected\\.pdf`));
+  assert.match(encrypted.headers.get('x-report-password'), /^[A-Za-z0-9]{8}$/);
+  assert.equal(encrypted.headers.get('cache-control'), 'no-store');
+  const encryptedContent = Buffer.from(await encrypted.arrayBuffer()).toString('latin1');
+  assert.match(encryptedContent, /\/Encrypt \d+ 0 R/);
+  assert.match(encryptedContent, /\/CFM \/AESV3/);
+  await new Client().request('/reports/pdf?encrypted=true', 401);
   await workspace.request('/reports/pdf?months=0', 400);
+  await workspace.request('/reports/pdf?encrypted=unknown', 400);
+  await workspace.request('/reports/xlsx?encrypted=true', 400);
   await workspace.request('/reports/xlsx?months=everything', 400);
 });

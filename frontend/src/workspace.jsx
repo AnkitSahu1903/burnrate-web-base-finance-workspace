@@ -95,7 +95,7 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   const complete = (message) => { setModal(null); changed(); setToast(message); };
   let content;
   if (route === 'transactions') content = <Transactions company={company} version={version} canEdit={canEdit} open={setModal} />;
-  else if (route === 'reports') content = <Reports />;
+  else if (route === 'reports') content = <Reports company={company} />;
   else if (route === 'settings') content = <Settings session={session} cash={stats.data?.cash} replace={replace} refreshed={changed} notice={setToast} />;
   else if (route === 'profile') content = <Profile session={session} replace={replace} notice={setToast} googleEnabled={options.googleEnabled} result={token} />;
   else if (stats.error) content = <div className="panel panel-padding"><ErrorBox>{stats.error}</ErrorBox><button className="button secondary" onClick={changed}>Retry</button></div>;

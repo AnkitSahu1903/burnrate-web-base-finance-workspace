@@ -1,8 +1,8 @@
-import { AlertTriangle, ArrowDownToLine, ArrowRight, Bell, CalendarDays, CheckCircle2, FileSpreadsheet, FileText, Hourglass, ShieldCheck, SlidersHorizontal, Trash2, UserPlus, Wallet } from 'lucide-react';
-import { useState } from 'react';
+import { AlertTriangle, ArrowDownToLine, ArrowRight, Bell, CalendarDays, ChartNoAxesCombined, ChartPie, CheckCircle2, FileSpreadsheet, FileText, Hourglass, ListOrdered, ShieldCheck, SlidersHorizontal, Trash2, UserPlus, Wallet } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { roles } from '../../shared/constants.js';
-import { project } from '../../shared/finance.js';
-import { api, cashFlowLabel, dateLabel, money, runwayLabel, signedMoney, today, useData } from './api.js';
+import { businessDay, project } from '../../shared/finance.js';
+import { api, cashFlowLabel, dateLabel, money, projectedMonthlyCashLabel, runwayLabel, signedMoney, today, useData } from './api.js';
 import { Categories, Trends } from './dashboard.jsx';
 import { Empty, ErrorBox, Forward, Modal, PageTitle } from './ui.jsx';
 
@@ -25,22 +25,45 @@ export function Analytics({ stats, company, months, setMonths }) {
   </>;
 }
 
+function ProjectedMonthlyCash({ net, currency }) {
+  if (net === null) return <p>Monthly cash flow unavailable</p>;
+  return <p className="forecast-flow" data-flow={Math.sign(-net)}>{projectedMonthlyCashLabel(-net, currency)}</p>;
+}
+
+function depletionLabel({ depletion, net }) {
+  if (depletion) return dateLabel(depletion);
+  if (net === null) return 'Unavailable';
+  return net <= 0 ? 'None projected' : 'More than 100 years';
+}
+
 export function Runway({ stats, company }) {
   const { cash, forecast, current, categories } = stats;
   const { currency } = company;
   const { months: target, gap } = forecast.target;
+  const bankReserve = cash.ledger.balance;
   const projected = forecast.net === null ? null : -forecast.net;
   const thresholdScale = Math.max(target, forecast.months ?? 0) * 1.15;
-  const thresholdText = gap === null ? 'No runway estimate to compare with this threshold.' : gap === 0 ?
-    'Projected runway is at the alert threshold.' : `${Math.abs(gap).toFixed(1)} months ${gap < 0 ? 'below' : 'above'} the alert threshold.`;
+  const thresholdText = gap === null
+    ? projected === null ? 'No runway estimate to compare with this threshold.' : 'The runway alert threshold applies when projected expenses exceed income.'
+    : gap === 0 ? 'Projected runway is at the alert threshold.' : `${Math.abs(gap).toFixed(1)} months ${gap < 0 ? 'below' : 'above'} the alert threshold.`;
   return <>
     <PageTitle title="Runway forecast" description="Estimate how long your cash will last and what changes when expenses rise or fall.">
       <a className="button secondary" href="#settings"><SlidersHorizontal size={16} /> Workspace settings</a>
     </PageTitle>
     <section className="panel forecast-summary">
       <span className="feature-icon orange"><Hourglass size={22} /></span>
-      <div><h2>{runwayLabel(forecast)}</h2><p>{forecast.depletion ? `Estimated cash depletion on ${dateLabel(forecast.depletion)}.` : forecast.status === 'cash-positive' ? 'Projected income exceeds expenses.' : forecast.status === 'balanced' ? 'Projected income covers expenses exactly.' : forecast.months !== null ? 'Projected depletion is over 100 years away.' : 'Record an operating transaction to start forecasting.'}</p></div>
-      <div className="forecast-cash"><span>{cash.reconciledAsOf ? 'Statement-adjusted cash estimate' : 'Estimated cash reserve'}</span><strong data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, currency)}</strong><small>As of {dateLabel(stats.asOf)}</small></div>
+      <div>
+        <h2>{runwayLabel(forecast)}</h2>
+        {projected === null ? <p>Record an operating transaction to start forecasting.</p> : <ProjectedMonthlyCash net={forecast.net} currency={currency} />}
+        {forecast.months !== null && <p>{forecast.depletion ? `Estimated cash depletion on ${depletionLabel(forecast)}.` : 'Projected depletion is more than 100 years away.'}</p>}
+      </div>
+      <div className="forecast-cash">
+        <dl>
+          <div><dt>Bank cash reserve</dt><dd data-flow={Math.sign(bankReserve)}>{signedMoney(bankReserve, currency)}</dd></div>
+          {cash.balance !== bankReserve && <div><dt>Cash used for runway</dt><dd data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, currency)}</dd></div>}
+        </dl>
+        <small>As of {dateLabel(stats.asOf)}</small>
+      </div>
     </section>
     <div className="forecast-details">
       <section className="panel explanatory">
@@ -49,7 +72,7 @@ export function Runway({ stats, company }) {
         {projected === null ? <p>Waiting for operating transactions.</p> : <dl>
           <div><dt>Income</dt><dd>{money(forecast.income, currency)}</dd></div>
           <div><dt>Expenses</dt><dd>{money(forecast.expense, currency)}</dd></div>
-          <div><dt>{cashFlowLabel(projected)}</dt><dd data-flow={Math.sign(projected)}>{money(projected, currency)}</dd></div>
+          <div><dt>{cashFlowLabel(projected)}</dt><dd data-flow={Math.sign(projected)}>{signedMoney(projected, currency)}</dd></div>
         </dl>}
       </section>
       <section className="panel explanatory">
@@ -68,8 +91,9 @@ export function Runway({ stats, company }) {
     <div className="scenario-grid">{stats.scenarios.map((scenario) => <section className={`panel scenario ${scenario.change === 0 ? 'scenario-base' : ''}`} key={scenario.change}>
       <h2>{scenario.change === 0 ? 'Current plan' : scenario.change > 0 ? 'Higher costs' : 'Reduced costs'}</h2>
       <p>{scenario.change > 0 ? '+15% expenses' : scenario.change < 0 ? '−15% expenses' : 'Recent spending and income'}</p>
-      <strong>{runwayLabel(scenario)}</strong>
-      <dl><div><dt>Monthly cash flow</dt><dd data-flow={Math.sign(-scenario.net)}>{scenario.net === null ? '—' : money(-scenario.net, currency)}</dd></div><div><dt>Estimated depletion</dt><dd>{scenario.depletion ? dateLabel(scenario.depletion) : '—'}</dd></div></dl>
+      <strong className="scenario-status">{runwayLabel(scenario)}</strong>
+      <ProjectedMonthlyCash net={scenario.net} currency={currency} />
+      <dl><div><dt>Estimated depletion</dt><dd>{depletionLabel(scenario)}</dd></div></dl>
     </section>)}</div>
     {forecast.net !== null && <CustomScenario stats={stats} currency={currency} />}
     {current.net > 0 && <section className="panel explanatory burn-breakdown">
@@ -77,7 +101,12 @@ export function Runway({ stats, company }) {
       <p>{money(current.expense, currency)} in expenses and {money(current.income, currency)} in income resulted in <b data-flow="-1">{signedMoney(-current.net, currency)}</b> in net cash flow this month.</p>
       <dl>{categories.map(({ name, cents }) => <div key={name}><dt>{name}</dt><dd>{money(cents, currency)}</dd></div>)}</dl>
     </section>}
-    <section className="panel explanatory"><h2>How the forecast works</h2><p>Runway divides estimated cash by projected operating cash burn. The forecast uses up to three completed months and gives more weight to recent months. Before the first month closes, it uses the current month’s pace.</p><p>Completed months used <strong>{forecast.historyMonths}</strong></p></section>
+    <section className="panel explanatory">
+      <h2>How the forecast works</h2>
+      <p>Runway divides available cash by projected operating cash burn. It uses the bank cash reserve from recorded transactions, or the closing balance from Settings adjusted for cash in and out after the closing date.</p>
+      <p>The forecast uses up to three completed months and gives more weight to recent months. Before the first month closes, it uses the current month’s pace.</p>
+      <p>Completed months used <strong>{forecast.historyMonths}</strong></p>
+    </section>
   </>;
 }
 
@@ -98,11 +127,14 @@ function CustomScenario({ stats, currency }) {
       <label>Monthly expense change ({currency})<input type="number" step="0.01" placeholder="0.00" value={cost} onChange={(event) => setCost(event.target.value)} /></label>
       <label>Monthly income change (%)<input type="number" min="-100" max="1000" step="0.1" placeholder="0" value={price} onChange={(event) => setPrice(event.target.value)} /></label>
     </div></div>
-    {scenario ? <dl>
-      <div><dt>Projected runway</dt><dd>{runwayLabel(scenario)}</dd></div>
-      <div><dt>Projected monthly cash flow</dt><dd data-flow={Math.sign(-scenario.net)}>{signedMoney(-scenario.net, currency)}</dd></div>
-      <div><dt>Projected depletion</dt><dd>{scenario.depletion ? dateLabel(scenario.depletion) : '—'}</dd></div>
-    </dl> : <ErrorBox>Enter a valid expense change and an income change from −100% to 1,000%.</ErrorBox>}
+    {scenario ? <>
+      <div className="custom-scenario-result" aria-live="polite">
+        <span>Projected runway</span>
+        <strong className="scenario-status">{runwayLabel(scenario)}</strong>
+        <ProjectedMonthlyCash net={scenario.net} currency={currency} />
+      </div>
+      <dl><div><dt>Projected depletion</dt><dd>{depletionLabel(scenario)}</dd></div></dl>
+    </> : <ErrorBox>Enter a valid expense change and an income change from −100% to 1,000%.</ErrorBox>}
   </section>;
 }
 
@@ -119,41 +151,121 @@ export function Alerts({ stats, company }) {
   </>;
 }
 
-export function Reports() {
+export function Reports({ company }) {
   const [months, setMonths] = useState('3');
+  const [encryptPdf, setEncryptPdf] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [protectedReport, setProtectedReport] = useState(null);
+  const pendingDownload = useRef(null);
+  const end = businessDay(company);
+  const endDate = end.toISOString().slice(0, 10);
+  const startDate = months === 'all' ? null : new Date(Date.UTC(
+    end.getUTCFullYear(), end.getUTCMonth() + 1 - Number(months), 1,
+  )).toISOString().slice(0, 10);
+
+  useEffect(() => () => pendingDownload.current?.abort(), []);
 
   async function download(format) {
+    if (pendingDownload.current) return;
+    const controller = new AbortController();
+    pendingDownload.current = controller;
+    const { signal } = controller;
+    const encrypted = format === 'pdf' && encryptPdf;
+    const query = new URLSearchParams({ months });
+    if (encrypted) query.set('encrypted', 'true');
     setError('');
     setBusy(format);
     try {
-      const res = await fetch(`/api/reports/${format}?months=${months}`);
+      const res = await fetch(`/api/reports/${format}?${query}`, { signal });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
         throw new Error(data?.message || 'Could not download the report.');
       }
-      const url = URL.createObjectURL(await res.blob());
+      const password = res.headers.get('X-Report-Password');
+      if (encrypted && (!/^[A-Za-z0-9]{8}$/.test(password || '') || !res.headers.get('content-type')?.startsWith('application/pdf'))) {
+        throw new Error('Could not download a password-protected PDF. Try again.');
+      }
+      const filename = res.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] || `burnrate-financial-report.${format}`;
+      const blob = await res.blob();
+      if (signal.aborted) return;
+      const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = res.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] || `burnrate-financial-report.${format}`;
+      anchor.download = filename;
+      anchor.hidden = true;
+      document.body.append(anchor);
       anchor.click();
+      anchor.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (encrypted) setProtectedReport({ filename, password });
     } catch (failure) {
-      setError(failure.message);
+      if (!signal.aborted) setError(failure.message);
     } finally {
-      setBusy('');
+      pendingDownload.current = null;
+      if (!signal.aborted) setBusy('');
     }
   }
   return <>
-    <PageTitle title="Reports" description="Export a financial report and its transactions. Monthly ranges include the current month to date.">
-      <label className="range-select"><CalendarDays size={15} /><select aria-label="Report period" value={months} onChange={(e) => setMonths(e.target.value)} disabled={Boolean(busy)}><option value="1">1 month</option><option value="2">2 months</option><option value="3">3 months</option><option value="all">All records</option></select></label>
-    </PageTitle>
-    <ErrorBox>{error}</ErrorBox>
-    <div className="report-grid">{[
-      { Icon: FileText, title: 'PDF financial report', format: 'pdf', color: 'purple', content: 'BurnRate letterhead, period totals, an expense breakdown, and the transaction ledger.' },
-      { Icon: FileSpreadsheet, title: 'Excel workbook', format: 'xlsx', color: 'green', content: 'Editable worksheets for the summary, monthly trend, expense categories, and transactions.' },
-    ].map(({ Icon, title, format, color, content }) => <section className="panel report-card" key={format}><span className={`feature-icon ${color}`}><Icon size={23} /></span><h2>{title}</h2><p>{content}</p><button className="button secondary" disabled={Boolean(busy)} onClick={() => download(format)}><ArrowDownToLine size={16} />{busy === format ? 'Preparing…' : `Download ${format === 'pdf' ? 'PDF' : 'Excel'}`}</button></section>)}</div>
+    <PageTitle title="Reports" description="Export your workspace finances as a PDF report or an Excel workbook." />
+    <div className="reports-layout">
+      <section className="panel report-card" aria-labelledby="report-export-title" aria-busy={Boolean(busy)}>
+        <h2 id="report-export-title">Export financial report</h2>
+        <div className="report-period">
+          <span className="feature-icon purple" aria-hidden="true"><CalendarDays size={21} /></span>
+          <div className="report-period-copy">
+            <label htmlFor="report-duration">Report duration</label>
+            <p id="report-coverage" aria-live="polite">
+              {!startDate && 'All records through '}
+              {startDate && startDate !== endDate && <><time dateTime={startDate}>{dateLabel(startDate)}</time> to </>}
+              <time dateTime={endDate}>{dateLabel(endDate)}</time>
+            </p>
+          </div>
+          <select id="report-duration" aria-describedby="report-coverage" value={months} onChange={(event) => setMonths(event.target.value)} disabled={Boolean(busy)}>
+            <option value="1">1 month</option>
+            <option value="2">2 months</option>
+            <option value="3">3 months</option>
+            <option value="all">All records</option>
+          </select>
+        </div>
+        <div className="report-formats">
+          <section className="report-format report-format-pdf" aria-labelledby="report-pdf-title">
+            <span className="feature-icon purple" aria-hidden="true"><FileText size={21} /></span>
+            <h3 id="report-pdf-title">PDF report</h3>
+            <p>A formatted report for sharing or printing, with optional password protection.</p>
+            <fieldset className="report-protection" disabled={Boolean(busy)}>
+              <legend>PDF protection</legend>
+              <div className="report-protection-options">
+                <label><input type="radio" name="pdf-protection" checked={!encryptPdf} onChange={() => setEncryptPdf(false)} /> No password</label>
+                <label><input type="radio" name="pdf-protection" checked={encryptPdf} onChange={() => setEncryptPdf(true)} /> Encrypted</label>
+              </div>
+            </fieldset>
+            <button type="button" className="button primary" disabled={Boolean(busy)} onClick={() => download('pdf')}><ArrowDownToLine size={16} aria-hidden="true" />{busy === 'pdf' ? 'Preparing PDF…' : 'Download PDF'}</button>
+          </section>
+          {protectedReport && <div className="report-password" role="status">
+            <div><strong>PDF password</strong><p>Enter this password to open {protectedReport.filename}.</p></div>
+            <code>{protectedReport.password}</code>
+          </div>}
+          <section className="report-format report-format-excel" aria-labelledby="report-excel-title">
+            <span className="feature-icon green" aria-hidden="true"><FileSpreadsheet size={21} /></span>
+            <h3 id="report-excel-title">Excel workbook</h3>
+            <p>An editable workbook for filtering records, comparing months, and analyzing expenses.</p>
+            <button type="button" className="button secondary" disabled={Boolean(busy)} onClick={() => download('xlsx')}><ArrowDownToLine size={16} aria-hidden="true" />{busy === 'xlsx' ? 'Preparing Excel…' : 'Download Excel'}</button>
+          </section>
+        </div>
+        <ErrorBox>{error}</ErrorBox>
+      </section>
+      <aside className="report-guide" aria-labelledby="report-guide-title">
+        <h2 id="report-guide-title">What’s inside</h2>
+        <p>Included in both formats</p>
+        <ul>
+          <li><span className="report-guide-icon" aria-hidden="true"><Wallet size={18} /></span><div><h3>Cash and runway</h3><p>Estimated cash reserve, current burn, and projected runway as of the report date.</p></div></li>
+          <li><span className="report-guide-icon" aria-hidden="true"><ChartNoAxesCombined size={18} /></span><div><h3>Cash flow</h3><p>Operating income, expenses, and net cash flow by month for the selected period.</p></div></li>
+          <li><span className="report-guide-icon" aria-hidden="true"><ChartPie size={18} /></span><div><h3>Expense breakdown</h3><p>Operating expenses grouped by category.</p></div></li>
+          <li><span className="report-guide-icon" aria-hidden="true"><ListOrdered size={18} /></span><div><h3>Transaction ledger</h3><p>Income and expense records in the selected period.</p></div></li>
+        </ul>
+      </aside>
+    </div>
   </>;
 }
 

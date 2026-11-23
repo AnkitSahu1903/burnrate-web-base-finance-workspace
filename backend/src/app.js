@@ -488,8 +488,11 @@ export function createApp() {
   api.get('/reports/:format', auth, wrap(async (req, res) => {
     const format = choice(req.params.format, ['pdf', 'xlsx'], 'report format');
     const months = req.query.months === 'all' ? 'all' : monthCount(req.query.months, 1);
+    const encrypted = choice(req.query.encrypted ?? 'false', ['true', 'false'], 'report encryption') === 'true';
+    if (encrypted && format !== 'pdf') deny(400, 'Password protection is available for PDF reports.');
     const report = await buildReport(req.company, months);
-    if (format === 'pdf') sendPdf(res, req.company, report);
+    if (res.destroyed) return;
+    if (format === 'pdf') sendPdf(res, req.company, report, { encrypted });
     else await sendExcel(res, req.company, report, req.user);
   }));
 
