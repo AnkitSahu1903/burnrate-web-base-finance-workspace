@@ -7,6 +7,13 @@ export function Brand() {
   return <div className="brand"><span className="brand-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d={flamePath} /><path fill="#ffab8c" d={emberPath} /></svg></span><span>Burn<span>Rate</span></span></div>;
 }
 
+export function CornerOrbits() {
+  return <>
+    <div className="auth-orbit auth-orbit-violet"><i /><i /></div>
+    <div className="auth-orbit auth-orbit-mint"><i /><i /></div>
+  </>;
+}
+
 export function Avatar({ user, src = user.photoUpdatedAt ? `/api/auth/profile/photo?v=${encodeURIComponent(user.photoUpdatedAt)}` : null, large }) {
   const [failed, setFailed] = useState(null);
   const initials = user.name?.trim().split(/\s+/).slice(0, 2).map((name) => [...name][0]).join('').toUpperCase() || 'U';

@@ -1,9 +1,9 @@
 import { ArrowRight, ArrowUpRight, Check, Eye, EyeOff, Hourglass, ReceiptText, Wallet } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { currencies } from '../../shared/constants.js';
 import { api, useData } from './api.js';
 import { GoogleButton, googleMessages } from './google.jsx';
-import { Brand, ErrorBox } from './ui.jsx';
+import { Brand, CornerOrbits, ErrorBox } from './ui.jsx';
 
 const sampleCashFlow = [
   { month: 'Apr', income: 32, expenses: 47 },
@@ -46,8 +46,7 @@ function CashFlowPreview() {
 
 function AuthAmbientGraphics() {
   return <div className="auth-ambient" aria-hidden="true">
-    <div className="auth-orbit auth-orbit-violet"><i /><i /></div>
-    <div className="auth-orbit auth-orbit-mint"><i /><i /></div>
+    <CornerOrbits />
     <div className="auth-ambient-widget auth-ambient-allocation">
       <div className="auth-allocation-ring" />
       <div className="auth-allocation-legend"><i /><i /><i /></div>
@@ -62,6 +61,7 @@ function AuthAmbientGraphics() {
 }
 
 export function AuthScreen({ route, token, options, onSession, initialError }) {
+  const heading = useRef(null);
   const [error, setError] = useState(initialError || (route === 'login' && Object.hasOwn(googleMessages, token) ? googleMessages[token] : ''));
   const [busy, setBusy] = useState(false);
   const [openingGoogle, setOpeningGoogle] = useState(false);
@@ -78,6 +78,11 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
   const forgot = route === 'forgot';
   const reset = route === 'reset';
   const registrationDisabled = register && options?.registrationEnabled === false;
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    heading.current?.focus({ preventScroll: true });
+  }, []);
 
   async function perform(action, body) {
     setError('');
@@ -121,7 +126,7 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
     verification ? 'Choose a password to confirm your email address and activate the account.' : 'Open your company’s finance workspace.';
   return <div className="auth-layout">
     <section className="auth-intro" aria-labelledby="product-heading">
-      <a href="#login" aria-label="BurnRate sign in"><Brand /></a>
+      <a href="/" aria-label="BurnRate home"><Brand /></a>
       <div className="auth-intro-copy">
         <h1 id="product-heading">
           {register ? 'Know your ' : 'Know where your '}
@@ -143,7 +148,7 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
     <main className={`auth-main${register ? ' auth-main-register' : ''}`}>
       <AuthAmbientGraphics />
       <div className="auth-card">
-      <h2>{title}</h2>
+      <h2 ref={heading} tabIndex={-1}>{title}</h2>
       <p>{description}</p>
       <ErrorBox>{error || setup.error || (registrationDisabled ? 'Registration by email is temporarily unavailable.' : '')}</ErrorBox>
       {verified ? <a className="button primary auth-submit" href="#login"><Check size={17} /> Continue to sign in</a> :

@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open [BurnRate](http://127.0.0.1:5173/). The first visit opens a private sample workspace backed by MongoDB. Use **Create workspace** to set up a new company. Copy `.env.example` to `.env` to change the defaults or connect a MongoDB Atlas database. Keep `APP_URL` aligned with the address you open in your browser.
+Open [BurnRate](http://127.0.0.1:5173/). The home page includes the product overview, a runway calculator, and common questions. The navigation links to detailed Features, Runway calculator, and FAQ pages, plus Contact. Use **Sign up** to create a workspace, or choose **Sign in** and **Explore sample workspace** to open a private demo backed by MongoDB. Copy `.env.example` to `.env` to change the defaults or connect a MongoDB Atlas database. Keep `APP_URL` aligned with the address you open in your browser.
 
 Run commands from the project root. To run the two parts in separate terminals, use `npm run dev:backend` for Express and `npm run dev:frontend` for Vite. Vite forwards `/api` requests to Express on port 4000 by default.
 
@@ -20,6 +20,7 @@ Run commands from the project root. To run the two parts in separate terminals, 
 | Path | Contents |
 | --- | --- |
 | `frontend/` | React screens and styles, Vite configuration, and the downloadable CSV template |
+| `frontend/src/marketing/` | Home, Features, Runway calculator, FAQ, and Contact pages with their shared layout and styles |
 | `backend/src/` | Express API, MongoDB models, authentication, analytics, and report generation |
 | `backend/test/` | API integration and forecast tests |
 | `shared/` | Categories, currencies, and roles used by both sides |
