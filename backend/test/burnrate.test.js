@@ -474,8 +474,9 @@ test('PDF and Excel exports support each period and Excel includes the complete 
 
 test('Integration connections protect credentials and isolate the workspace and signed-in Google account', async (t) => {
   const endpoint = 'https://tools.example.test/mcp';
+  const encryptionKey = Buffer.alloc(32, 0xad);
   const config = {
-    APP_URL: origin, INTEGRATION_ENCRYPTION_KEY: 'ad'.repeat(32), MCP_SERVER_URLS: endpoint,
+    APP_URL: origin, INTEGRATION_ENCRYPTION_KEY: encryptionKey.toString('base64'), MCP_SERVER_URLS: endpoint,
     GOOGLE_WORKSPACE_CLIENT_ID: 'workspace-client', GOOGLE_WORKSPACE_CLIENT_SECRET: 'workspace-client-secret',
   };
   const previous = Object.fromEntries(Object.keys(config).map((key) => [key, process.env[key]]));
@@ -551,7 +552,9 @@ test('Integration connections protect credentials and isolate the workspace and 
   await viewer.request('/integrations/ai/openai', 403, 'PUT', { key: apiKey });
   assert.deepEqual((await admin.request('/integrations/ai/openai', 200, 'PUT', { key: apiKey })).models, ['mock-gpt']);
   await admin.request('/integrations/ai/openai', 400, 'PUT', { key: 'invalid-key' });
+  process.env.INTEGRATION_ENCRYPTION_KEY = encryptionKey.toString('hex');
   assert.deepEqual((await admin.request('/integrations/ai/openai/check', 200, 'POST')).models, ['mock-gpt']);
+  process.env.INTEGRATION_ENCRYPTION_KEY = config.INTEGRATION_ENCRYPTION_KEY;
   await outsider.request('/integrations/ai/openai/check', 404, 'POST');
 
   const settings = { endpoint, name: 'Docs server', token: mcpToken };

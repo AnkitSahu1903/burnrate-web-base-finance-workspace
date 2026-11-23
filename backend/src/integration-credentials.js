@@ -1,13 +1,24 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { HttpError, string } from './validation.js';
 
+function configuredKey() {
+  const value = process.env.INTEGRATION_ENCRYPTION_KEY || '';
+  if (/^[a-f\d]{64}$/i.test(value)) return Buffer.from(value, 'hex');
+  if (/^[a-z\d+/]{43}=$/i.test(value)) {
+    const key = Buffer.from(value, 'base64');
+    if (key.toString('base64') === value) return key;
+  }
+  return null;
+}
+
 export function credentialsEnabled() {
-  return /^[a-f\d]{64}$/i.test(process.env.INTEGRATION_ENCRYPTION_KEY || '');
+  return Boolean(configuredKey());
 }
 
 export function requireCredentials() {
-  if (!credentialsEnabled()) throw new HttpError(503, 'Integration credential storage needs server setup.');
-  return Buffer.from(process.env.INTEGRATION_ENCRYPTION_KEY, 'hex');
+  const key = configuredKey();
+  if (!key) throw new HttpError(503, 'Integration credential storage needs server setup.');
+  return key;
 }
 
 export function seal(value, context) {
