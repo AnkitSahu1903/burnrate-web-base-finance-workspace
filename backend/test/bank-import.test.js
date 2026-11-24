@@ -8,6 +8,7 @@ import { pdfTables } from '../../frontend/src/bank-pdf.js';
 
 const company = { currency: 'INR' };
 const movements = ({ records }) => records.map(({ date, description, type, amount, notes }) => [date, description, type, amount, notes]);
+const readWorkbook = async (workbook) => readBankFile(new File([await workbook.xlsx.writeBuffer()], 'statement.xlsx'));
 
 test('a bank spreadsheet imports dated debits and credits and skips its balances and totals', async () => {
   const workbook = new ExcelJS.Workbook();
@@ -23,8 +24,8 @@ test('a bank spreadsheet imports dated debits and credits and skips its balances
     ['04/07/2024', '', 'Memo only', '', '0.00', '', 125960.25],
     ['', '', 'Totals', '', 40.50, 125000.75, 125960.25],
   ]);
-  const tables = await readBankFile(new File([await workbook.xlsx.writeBuffer()], 'balance-sheet.xlsx'));
-  const result = bankTransactions(tables, company, 'dmy');
+  const result = bankTransactions(await readWorkbook(workbook), company);
+  assert.deepEqual(result.issues, []);
   assert.equal(result.skipped, 1);
   assert.deepEqual(movements(result), [
     ['2024-07-02', 'Bank charge', 'expense', '40.50', 'Reference 0012'],
@@ -32,25 +33,97 @@ test('a bank spreadsheet imports dated debits and credits and skips its balances
   ]);
 });
 
-test('bank CSV supports signed amounts, debit and credit labels, and the chosen date order', async () => {
+test('bank CSV supports signed amounts and infers date order from the transaction rows', async () => {
   const csv = [
     'Transactions for July', 'Date;Description;Amount;DR/CR;Currency',
     '07/02/2024;Service fee;-12.75;;INR', '07/03/2024;Refund;45.50 CR;;INR',
     '07/04/2024;Transfer;25;Debit;INR', '07/05/2024;Cash back;25;Credit;INR',
+    '07/15/2024;Month-end fee;-10;;INR',
   ].join('\n');
   const tables = await readBankFile(new File([csv], 'bank.csv'));
-  assert.deepEqual(movements(bankTransactions(tables, company, 'mdy')), [
+  const result = bankTransactions(tables, company);
+  assert.equal(result.assumedDateOrder, null);
+  assert.deepEqual(movements(result), [
     ['2024-07-02', 'Service fee', 'expense', '12.75', ''],
     ['2024-07-03', 'Refund', 'income', '45.50', ''],
     ['2024-07-04', 'Transfer', 'expense', '25.00', ''],
     ['2024-07-05', 'Cash back', 'income', '25.00', ''],
+    ['2024-07-15', 'Month-end fee', 'expense', '10.00', ''],
   ]);
-  assert.equal(bankTransactions(tables, company, 'dmy').records[0].date, '2024-02-07');
-  assert.throws(() => bankTransactions(tables, { currency: 'USD' }, 'mdy'), /CSV line 3.*workspace currency/);
+  const invalidCurrency = bankTransactions(tables, { currency: 'USD' });
+  assert.deepEqual(invalidCurrency.records, []);
+  assert.deepEqual(invalidCurrency.issues[0], { location: 'CSV line 3', field: 'Currency', message: 'Use the workspace currency (USD).' });
   const foreign = await readBankFile(new File(['Date,Description,Debit (USD)\n2024-07-02,Service fee,12.75'], 'bank.csv'));
-  assert.throws(() => bankTransactions(foreign, company, 'dmy'), /CSV line 2.*workspace currency/);
+  assert.equal(bankTransactions(foreign, company).issues[0].field, 'Currency');
   const summary = new File(['Assets,Amount\nCash,1200\nLiabilities,400'], 'summary.csv');
   await assert.rejects(readBankFile(summary), /No transaction details found/);
+});
+
+test('Excel uses date hints and sheet evidence before falling back to the workspace convention', async () => {
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet('Day first').addRows([
+    ['Transaction Date (DD/MM/YYYY)', 'Description', 'Amount'],
+    ['02/07/2024', 'Service fee', -10],
+  ]);
+  workbook.addWorksheet('Month first').addRows([
+    ['Date', 'Description', 'Amount'],
+    ['07/02/2024', 'Refund', 10],
+    ['07/15/2024', 'Payment', 20],
+  ]);
+  const result = bankTransactions(await readWorkbook(workbook), company);
+  assert.deepEqual(result.issues, []);
+  assert.equal(result.assumedDateOrder, null);
+  assert.deepEqual(result.records.map(({ date }) => date), ['2024-07-02', '2024-07-02', '2024-07-15']);
+
+  const ambiguous = new ExcelJS.Workbook();
+  ambiguous.addWorksheet('Transactions').addRows([['Date', 'Description', 'Amount'], ['02/07/2024', 'Service fee', -10]]);
+  const tables = await readWorkbook(ambiguous);
+  const dayFirst = bankTransactions(tables, company);
+  const monthFirst = bankTransactions(tables, { currency: 'USD' });
+  assert.equal(dayFirst.records[0].date, '2024-07-02');
+  assert.equal(dayFirst.assumedDateOrder, 'dmy');
+  assert.equal(monthFirst.records[0].date, '2024-02-07');
+  assert.equal(monthFirst.assumedDateOrder, 'mdy');
+});
+
+test('Excel reports errors by worksheet, row, and field and prevents partial imports', async () => {
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet('Bank details').addRows([
+    ['Date', 'Narration', 'Debit', 'Credit'],
+    ['31/02/2024', '', 'wrong', 'bad amount'],
+    ['', 'Bank fee', '', ''],
+    ['2024-07-03', 'Two movements', '10', '20'],
+    ['2024-07-04', 'Valid expense', '15', ''],
+    ['2999-01-01', 'Future movement', '15', ''],
+  ]);
+  workbook.addWorksheet('Other transactions').addRows([['Date', 'Debit'], ['2024-07-03', '15']]);
+  const result = bankTransactions(await readWorkbook(workbook), company);
+  assert.deepEqual(result.records, []);
+  assert.deepEqual(result.issues.map(({ location, field }) => [location, field]), [
+    ['Bank details, row 2', 'Date'], ['Bank details, row 2', 'Description'], ['Bank details, row 2', 'Debit'], ['Bank details, row 2', 'Credit'],
+    ['Bank details, row 3', 'Date'], ['Bank details, row 3', 'Amount'], ['Bank details, row 4', 'Debit and credit'],
+    ['Bank details, row 6', 'Date'], ['Other transactions, row 1', 'Columns'],
+  ]);
+  assert.match(result.issues[0].message, /31\/02\/2024/);
+  assert.match(result.issues[7].message, /today or earlier/);
+  assert.match(result.issues[8].message, /description column/);
+});
+
+test('mixed date formats report the ambiguous row while unambiguous dates can still be read', async () => {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Transactions');
+  sheet.addRows([
+    ['Date', 'Description', 'Amount'], ['15/07/2024', 'Day first', 12], ['07/16/2024', 'Month first', 15], ['08/07/2024', 'Ambiguous', 20],
+  ]);
+  const mixed = bankTransactions(await readWorkbook(workbook), company);
+  assert.equal(mixed.issues.length, 1);
+  assert.equal(mixed.issues[0].location, 'Transactions, row 4');
+  assert.match(mixed.issues[0].message, /both date formats/);
+  assert.deepEqual(mixed.records, []);
+  sheet.getCell('A4').value = '2024-07-17';
+  const fixed = bankTransactions(await readWorkbook(workbook), company);
+  assert.deepEqual(fixed.issues, []);
+  assert.deepEqual(fixed.records.map(({ date }) => date), ['2024-07-15', '2024-07-16', '2024-07-17']);
 });
 
 async function statementPdf(password) {
@@ -92,7 +165,7 @@ test('a password-protected bank PDF keeps the debit and credit columns aligned a
   await assert.rejects(pdfTables(new Uint8Array(data), getDocument), { name: 'BankPdfPasswordError' });
   await assert.rejects(pdfTables(new Uint8Array(data), getDocument, 'wrong-password'), { name: 'BankPdfPasswordError' });
   const tables = await pdfTables(new Uint8Array(data), getDocument, 'opening-password');
-  assert.deepEqual(movements(bankTransactions(tables, company, 'dmy')), [
+  assert.deepEqual(movements(bankTransactions(tables, company)), [
     ['2024-07-02', 'Office supplies second line', 'expense', '1234.00', ''],
     ['2024-07-03', 'Client payment', 'income', '225000.00', ''],
     ['2024-07-04', 'Bank charge', 'expense', '40.50', ''],

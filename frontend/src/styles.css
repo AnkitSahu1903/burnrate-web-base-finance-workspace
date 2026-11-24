@@ -418,9 +418,15 @@ dialog::backdrop { background: #26253f66; }
 .modal-actions { display: flex; flex-wrap: wrap; gap: 7px; justify-content: flex-end; margin-top: 3px; }
 .modal-actions .text-danger { margin-right: auto; }
 .template-link { justify-self: start; }
-.bank-file-fields[hidden] { display: none; }
 .bank-import-preview { width: min(100% - 26px, 730px); }
 .bank-import-preview .modal-title p, .bank-preview-table .table-description { overflow-wrap: anywhere; }
+.bank-validation-status:empty { display: none; }
+.bank-approval { display: flex; align-items: flex-start; gap: 8px; padding: 10px 11px; border: 1px solid #cce9db; border-radius: 8px; background: #edf8f2; color: #17634a; font-size: 12px; line-height: 1.5; }
+.bank-approval p { margin-top: 2px; }
+.bank-file-issues { display: grid; gap: 8px; }
+.bank-file-issues .text-link { justify-self: start; }
+.bank-issue-list { display: grid; gap: 8px; max-height: 35vh; overflow: auto; margin: 0; padding: 10px 12px 10px 29px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.bank-issue-list strong { display: block; color: var(--ink); }
 .bank-preview-table { max-height: 42vh; overflow: auto; border: 1px solid #f0f0f5; border-radius: 8px; }
 .bank-preview-table .table-description { min-width: 0; }
 .bank-preview-table th { position: sticky; top: 0; }

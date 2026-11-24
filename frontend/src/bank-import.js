@@ -17,23 +17,34 @@ const headings = {
   currency: ['currency', 'currency code', 'ccy'],
 };
 
-const normalizeHeading = (value) => String(value ?? '').toLowerCase()
-  .replace(/[^a-z0-9]+/g, ' ').trim().replace(/ (in )?(usd|inr|eur|gbp|cad|aud|rs)$/, '');
+const headingText = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const dateOrderInHeading = / (d{1,2} m{1,2}|m{1,2} d{1,2}) y{2,4}$/;
+const normalizeHeading = (value) => headingText(value)
+  .replace(dateOrderInHeading, '').replace(/ y{2,4} m{1,2} d{1,2}$/, '')
+  .replace(/ (in )?(usd|inr|eur|gbp|cad|aud|rs)$/, '');
 
-export function bankColumns(cells) {
+function identifyColumns(cells) {
   const names = cells.map(normalizeHeading);
-  const columns = Object.fromEntries(Object.entries(headings).map(([field, aliases]) => [
+  return Object.fromEntries(Object.entries(headings).map(([field, aliases]) => [
     field, aliases.map((name) => names.indexOf(name)).find((index) => index !== -1) ?? -1,
   ]));
-  return columns.date >= 0 && columns.description >= 0 &&
-    (columns.debit >= 0 || columns.credit >= 0 || columns.amount >= 0) ? columns : null;
+}
+
+function missingColumns(columns) {
+  return [columns.date < 0 && 'date', columns.description < 0 && 'description',
+    columns.debit < 0 && columns.credit < 0 && columns.amount < 0 && 'debit, credit, or amount'].filter(Boolean);
+}
+
+export function bankColumns(cells) {
+  const columns = identifyColumns(cells);
+  return missingColumns(columns).length ? null : columns;
 }
 
 const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const isoDate = (year, month, day) => [year, month, day].map((part) => String(part).padStart(2, '0')).join('-');
 
 function readDate(value, order, excel1904) {
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  if (value instanceof Date) return Number.isNaN(+value) ? '' : value.toISOString().slice(0, 10);
   if (typeof value === 'number' && excel1904 !== undefined && value >= (excel1904 ? 0 : 1) && value < 3_000_000) {
     if (!excel1904 && Math.floor(value) === 60) return '';
     const offset = excel1904 ? 24107 : value < 60 ? 25568 : 25569;
@@ -53,6 +64,12 @@ function readDate(value, order, excel1904) {
   if (secondMonth && /^\d{1,2}$/.test(first)) return isoDate(year, secondMonth, Number(first));
   if (!/^\d{1,2}$/.test(first) || !/^\d{1,2}$/.test(second)) return '';
   return order === 'mdy' ? isoDate(year, Number(first), Number(second)) : isoDate(year, Number(second), Number(first));
+}
+
+function calendarDate(value) {
+  if (value < '1900-01-01') return '';
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(+date) && date.toISOString().slice(0, 10) === value ? value : '';
 }
 
 const directions = {
@@ -88,75 +105,131 @@ function readAmount(value, currency) {
   return { cents: cents * sign, direction: directions[marker?.[1].toLowerCase()] };
 }
 
-function movement(cells, columns, currency) {
-  if (columns.debit >= 0 || columns.credit >= 0) {
-    const debit = readAmount(cells[columns.debit], currency);
-    const credit = readAmount(cells[columns.credit], currency);
-    if (debit.cents && credit.cents) throw new Error('A transaction row must have a debit or a credit.');
-    if (debit.direction === 'income' || credit.direction === 'expense' || credit.cents < 0) {
-      throw new Error('The amount direction conflicts with its column.');
+function movement(cells, columns, currency, problem) {
+  const amountIn = (field) => {
+    try {
+      return readAmount(cells[columns[field.toLowerCase()]], currency);
+    } catch (error) {
+      problem(field, error.message);
+      return null;
     }
+  };
+  if (columns.debit >= 0 || columns.credit >= 0) {
+    const debit = amountIn('Debit');
+    const credit = amountIn('Credit');
+    if (debit?.direction === 'income') problem('Debit', 'The debit column contains a credit amount.');
+    if (credit?.direction === 'expense' || credit?.cents < 0) problem('Credit', 'The credit column contains a debit amount.');
+    if (!debit || !credit) return null;
+    if (debit.cents && credit.cents) problem('Debit and credit', 'Enter an amount in only one of these columns.');
     return credit.cents ? { type: 'income', cents: Math.abs(credit.cents) } : { type: 'expense', cents: Math.abs(debit.cents) };
   }
-  const amount = readAmount(cells[columns.amount], currency);
+  const amount = amountIn('Amount');
   const label = String(cells[columns.direction] ?? '').trim().toLowerCase();
   const direction = Object.hasOwn(directions, label) ? directions[label] : undefined;
-  if ((label && !direction) || (amount.direction && direction && amount.direction !== direction) ||
-      (amount.cents < 0 && (amount.direction ?? direction) === 'income')) {
-    throw new Error('Check the transaction direction. Use debit, credit, or signed amounts.');
+  if (label && !direction) problem('Direction', 'Use a debit or credit label such as DR or CR.');
+  if (!amount) return null;
+  if ((amount.direction && direction && amount.direction !== direction) || (amount.cents < 0 && (amount.direction ?? direction) === 'income')) {
+    problem('Direction', 'The transaction direction conflicts with the amount.');
   }
   return { type: amount.direction ?? direction ?? (amount.cents < 0 ? 'expense' : 'income'), cents: Math.abs(amount.cents) };
 }
 
 const isSummary = (value) => /^(?:(?:opening|closing|beginning|ending|starting|previous|brought forward|carried forward) balance|balance (?:brought forward|carried forward|b\/f|c\/f)|brought forward|carried forward|b\/f|c\/f|(?:grand |sub\s*)?totals?|total (?:debits?|credits?|withdrawals?|deposits?|movement|balance)(?: amount)?)(?:$|\s*[:–—]|\s+as (?:of|on)\b)/i.test(String(value ?? '').trim());
+const cellText = (value) => String(value ?? '').trim();
+const amountFields = (columns) => columns.debit >= 0 || columns.credit >= 0 ? ['debit', 'credit'] : ['amount'];
 
-export function bankTransactions(tables, company, order) {
+function transactionRows(table) {
+  let columns;
+  let incompleteHeader;
+  let dateHint;
+  let currencyMarksInHeader;
+  const rows = [];
+  const orders = new Set();
+
+  for (const { cells, location } of table.rows) {
+    const header = identifyColumns(cells);
+    const missing = missingColumns(header);
+    if (!missing.length) {
+      columns = header;
+      const hint = dateOrderInHeading.exec(headingText(cells[columns.date]));
+      dateHint = hint ? (hint[1].startsWith('d') ? 'dmy' : 'mdy') : null;
+      if (dateHint) orders.add(dateHint);
+      currencyMarksInHeader = amountFields(columns).flatMap((field) =>
+        cellText(cells[columns[field]]).match(/\b(?:usd|inr|eur|gbp|cad|aud|rs)\b|[₹€£$]/gi) ?? []);
+      continue;
+    }
+    if (!columns) {
+      if (missing.length === 1) incompleteHeader ??= { location, field: 'Columns', message: `Missing a ${missing[0]} column.` };
+      continue;
+    }
+    const value = cells[columns.date];
+    const description = cellText(cells[columns.description]);
+    if (isSummary(value) || (isSummary(description) && (!value || !/^totals?$/i.test(description)))) continue;
+    const hasAmount = amountFields(columns).some((field) => {
+      const text = cellText(cells[columns[field]]);
+      return text && !/^[-−–—]+$/.test(text);
+    });
+    const dayFirst = readDate(value, 'dmy', table.excel1904);
+    const monthFirst = readDate(value, 'mdy', table.excel1904);
+    if (!dayFirst && !monthFirst && (table.pdf ? !value || !description || !hasAmount : !description && !hasAmount)) continue;
+    const dmy = calendarDate(dayFirst);
+    const mdy = calendarDate(monthFirst);
+    if (!dateHint && Boolean(dmy) !== Boolean(mdy)) orders.add(dmy ? 'dmy' : 'mdy');
+    rows.push({ cells, columns, location, value, description, hasAmount, dmy, mdy, dateHint, currencyMarksInHeader });
+  }
+  return { rows, orders, incompleteHeader: columns ? null : incompleteHeader, name: table.name };
+}
+
+function transactionDate(row, orders, fallback, problem) {
+  const { dmy, mdy, value, dateHint } = row;
+  if (!cellText(value)) return problem('Date', 'A transaction date is required.');
+  if (!dmy && !mdy) return problem('Date', `“${cellText(value).slice(0, 80)}” is not a valid transaction date. Use a date such as 2024-07-15.`);
+  if (dateHint) return row[dateHint] || problem('Date', 'Use the date format stated in this column header.');
+  if (!dmy || !mdy || dmy === mdy) return dmy || mdy;
+  if (orders.size > 1) return problem('Date', `“${cellText(value)}” could be read in two ways because the file uses both date formats. Use YYYY-MM-DD for this date.`);
+  return row[orders.values().next().value ?? fallback];
+}
+
+export function bankTransactions(tables, company) {
   const records = [];
+  const issues = [];
   const latestDate = businessDay(company).toISOString().slice(0, 10);
+  const fallback = company.currency === 'USD' ? 'mdy' : 'dmy';
+  const sheets = tables.map(transactionRows);
+  const fileOrders = new Set(sheets.flatMap(({ orders }) => [...orders]));
+  let usedFallback = false;
   let skipped = 0;
-  for (const table of tables) {
-    let columns = null;
-    let currencyMarksInHeader = [];
-    for (const { cells, location } of table.rows) {
-      const header = bankColumns(cells);
-      if (header) {
-        columns = header;
-        currencyMarksInHeader = [header.amount, header.debit, header.credit].flatMap((index) =>
-          String(cells[index] ?? '').match(/\b(?:usd|inr|eur|gbp|cad|aud|rs)\b|[₹€£$]/gi) ?? []);
-        continue;
+  for (const sheet of sheets) {
+    const orders = sheet.orders.size ? sheet.orders : fileOrders;
+    for (const row of sheet.rows) {
+      const start = issues.length;
+      const problem = (field, message) => { issues.push({ location: row.location, field, message }); };
+      const { cells, columns, description, hasAmount, currencyMarksInHeader } = row;
+      const date = transactionDate(row, orders, fallback, problem);
+      if (date && date > latestDate) problem('Date', 'Transactions must be dated today or earlier.');
+      if (!description) problem('Description', 'A transaction description is required.');
+      const currency = cellText(cells[columns.currency]).toUpperCase();
+      if ((currency && currency !== company.currency) || currencyMarksInHeader.some((mark) => !allowedCurrencies(mark).includes(company.currency))) {
+        problem('Currency', `Use the workspace currency (${company.currency}).`);
       }
-      if (!columns) continue;
-      const value = cells[columns.date];
-      const description = String(cells[columns.description] ?? '').trim();
-      if (isSummary(value) || (isSummary(description) && (!value || !/^totals?$/i.test(description)))) continue;
-      const hasAmount = [columns.amount, columns.debit, columns.credit].some((index) => String(cells[index] ?? '').trim());
-      const date = readDate(value, order, table.excel1904);
-      if (!date && (!description || !hasAmount || (!value && table.pdf))) continue;
-      try {
-        const decoded = new Date(`${date}T00:00:00.000Z`);
-        if (Number.isNaN(+decoded) || decoded.toISOString().slice(0, 10) !== date || date < '1900-01-01' || date > latestDate) {
-          throw new Error('Check the date and the selected date format. Transactions must be dated today or earlier.');
-        }
-        if (!description) throw new Error('The transaction description is missing.');
-        const currency = String(cells[columns.currency] ?? '').trim().toUpperCase();
-        if ((currency && currency !== company.currency) || currencyMarksInHeader.some((mark) => !allowedCurrencies(mark).includes(company.currency))) {
-          throw new Error(`Use a file in the workspace currency (${company.currency}).`);
-        }
-        if (!hasAmount) throw new Error('The transaction amount is missing.');
-        const { type, cents } = movement(cells, columns, company.currency);
-        if (!cents) { skipped++; continue; }
-        const reference = String(cells[columns.reference] ?? '').trim();
-        const notes = [description.slice(120).trim(), reference && `Reference ${reference}`].filter(Boolean).join('\n');
-        if (notes.length > 500) throw new Error('The description and reference are too long to import.');
-        records.push({ date, description: description.slice(0, 120).trim(), type, amount: (cents / 100).toFixed(2), notes });
-      } catch (error) {
-        throw new Error(`${location} — ${error.message}`);
-      }
-      if (records.length > transactionLimit) throw new Error('Import up to 1,000 transactions at a time. Export a shorter date range and try again.');
+      if (!hasAmount) problem('Amount', 'Enter a debit, credit, or signed amount.');
+      const amount = hasAmount ? movement(cells, columns, company.currency, problem) : null;
+      const reference = cellText(cells[columns.reference]);
+      const notes = [description.slice(120).trim(), reference && `Reference ${reference}`].filter(Boolean).join('\n');
+      if (notes.length > 500) problem('Description and reference', 'Shorten these fields so the generated notes are at most 500 characters.');
+      if (issues.length !== start) continue;
+      if (!amount.cents) { skipped++; continue; }
+      usedFallback ||= !orders.size && row.dmy && row.mdy && row.dmy !== row.mdy;
+      records.push({ date, description: description.slice(0, 120).trim(), type: amount.type, amount: (amount.cents / 100).toFixed(2), notes });
     }
   }
-  if (!records.length) throw new Error(missingDetails);
-  return { records, skipped };
+  const hasTransactions = sheets.some(({ rows }) => rows.length);
+  for (const { incompleteHeader, name } of sheets) {
+    if (incompleteHeader && (!hasTransactions || /\b(?:transactions?|account activity)\b/i.test(name ?? ''))) issues.push(incompleteHeader);
+  }
+  if (records.length > transactionLimit) issues.push({ message: 'Import up to 1,000 transactions at a time. Export a shorter date range and try again.' });
+  if (!records.length && !issues.length) issues.push({ message: skipped ? 'All transaction amounts are zero.' : missingDetails });
+  return { records: issues.length ? [] : records, issues, skipped, assumedDateOrder: usedFallback ? fallback : null };
 }
 
 async function csvTables(file) {
@@ -204,7 +277,7 @@ async function workbookTables(file) {
       });
       rows.push({ cells, location: `${sheet.name}, row ${row.number}` });
     });
-    return { rows, excel1904: Boolean(workbook.properties.date1904) };
+    return { rows, name: sheet.name, excel1904: Boolean(workbook.properties.date1904) };
   });
 }
 
