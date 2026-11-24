@@ -25,10 +25,15 @@ const aiProviders = [
 ];
 
 const oauthErrors = {
-  'google-failed': 'Google could not connect. Try again from the app you want to use.',
+  'google-failed': 'Google could not connect. Try again.',
   'google-cancelled': 'Google authorization was cancelled.',
-  'google-permission': 'Google did not grant access to this app. Try again and select its permission.',
+  'google-permission': 'Google did not grant the requested app access. Select the permissions for the apps you want to connect.',
   'google-account': 'Choose your connected Google account, or disconnect it before switching accounts.',
+};
+const oauthNotices = {
+  'google-connected': 'Google Workspace app connected.',
+  'google-all-connected': 'All eight Google Workspace apps connected.',
+  'google-partial': 'Google Workspace connected with the permissions you selected.',
 };
 
 function useIntegrationAction() {
@@ -89,7 +94,7 @@ function GooglePreview({ item, close, authorize, refreshed }) {
   return <Modal title={item.name} description={item.description} close={() => !busy && close()}>
     <div className="form-stack">
       {code === 'GOOGLE_RECONNECT'
-        ? <div><button type="button" className="button secondary" disabled={busy} onClick={() => run(() => authorize(item))}>Reconnect</button></div>
+        ? <div><button type="button" className="button secondary" disabled={busy} onClick={() => run(() => authorize(item.key))}>Reconnect</button></div>
         : <form className="form-stack" onSubmit={(event) => { event.preventDefault(); void load(); }}>
           {item.file && <label>{item.file}<input value={file} onChange={(event) => setFile(event.target.value)} required maxLength={2048} /></label>}
           <div><button className="button primary" disabled={busy}>{busy ? 'Loading…' : data ? 'Refresh preview' : 'Load preview'}</button></div>
@@ -248,12 +253,16 @@ export function IntegrationPage({ session, result, notice }) {
   const demo = session.company.demo;
   const administrator = session.user.role === 'admin';
   const storage = data?.storageEnabled && !demo;
+  const googleEnabled = storage && data?.google.available;
+  const connectedGoogleApps = data?.google.apps.length ?? 0;
+  const allGoogleAppsConnected = connectedGoogleApps === googleApps.length && !data?.google.expired;
+  const googleAction = data?.google.expired ? 'Reconnect all apps' : connectedGoogleApps ? 'Connect remaining apps' : 'Connect all apps';
 
   useEffect(() => {
     if (!result) return;
-    if (result === 'google-connected') {
+    if (Object.hasOwn(oauthNotices, result)) {
       setOauthError('');
-      notice('Google Workspace app connected.');
+      notice(oauthNotices[result]);
       setVersion((previous) => previous + 1);
     } else {
       setOauthError(Object.hasOwn(oauthErrors, result) ? oauthErrors[result] : '');
@@ -261,9 +270,14 @@ export function IntegrationPage({ session, result, notice }) {
     window.location.hash = 'integration';
   }, [result, notice]);
 
-  async function authorize(item) {
-    const { url } = await api(`/integrations/google/${item.key}/start`, { method: 'POST' });
+  async function authorize(key) {
+    const { url } = await api(`/integrations/google/${key}/start`, { method: 'POST' });
     window.location.assign(url);
+  }
+
+  function connectGoogle(key) {
+    setOauthError('');
+    void run(() => authorize(key));
   }
 
   return <>
@@ -294,24 +308,30 @@ export function IntegrationPage({ session, result, notice }) {
         </div>
       </IntegrationSection>
       <IntegrationSection id="google-workspace" title="Google Workspace"
-        description="Authorize each app you need. Read-only previews are visible to your BurnRate account."
-        action={data.google.email && <button className="button secondary" onClick={() => setDialog({ kind: 'remove', item: {
-          name: 'Google Workspace', path: '/integrations/google', description: 'This removes access to all Google apps connected to your BurnRate account.',
-        } })}>Disconnect Google</button>}>
-        {data.google.email && <p className="integration-account"><strong>Google account</strong> {data.google.email}</p>}
+        description="Connect all eight apps on one Google consent screen, or connect them individually. Previews are read-only."
+        action={<div className="integration-inline-actions">
+          {!allGoogleAppsConnected && <button className="button primary" disabled={!googleEnabled || busy}
+            onClick={() => connectGoogle('all')}><Plug size={14} aria-hidden="true" />{googleAction}</button>}
+          {data.google.email && <button className="button secondary" disabled={busy} onClick={() => setDialog({ kind: 'remove', item: {
+            name: 'Google Workspace', path: '/integrations/google', description: 'This removes access to all Google apps connected to your BurnRate account.',
+          } })}>Disconnect Google</button>}
+        </div>}>
+        {data.google.email && <p className="integration-account">
+          <strong>Google account</strong> {data.google.email} · {data.google.expired ? 'Access expired' : `${connectedGoogleApps} of ${googleApps.length} apps connected`}
+        </p>}
         {storage && !data.google.available && <p className="integration-help">Google Workspace authorization requires server setup.</p>}
         <div className="integration-grid google-grid">
           {googleApps.map((item) => {
             const connected = data.google.apps.includes(item.key);
             const expired = connected && data.google.expired;
-            const enabled = storage && data.google.available;
             return <ServiceCard key={item.key} item={item} status={expired ? 'Reconnect' : connected ? 'Connected' : 'Disconnected'}>
               <button className="button secondary" aria-label={`${connected && !expired ? 'Preview' : expired ? 'Reconnect' : 'Connect'} ${item.name}`}
-                disabled={!enabled || busy} onClick={() => {
-                setOauthError('');
-                if (connected && !expired) setDialog({ kind: 'google', item });
-                else void run(() => authorize(item));
-              }}>{connected && !expired ? 'Preview' : expired ? 'Reconnect' : 'Connect'}</button>
+                disabled={!googleEnabled || busy} onClick={() => {
+                  if (connected && !expired) {
+                    setOauthError('');
+                    setDialog({ kind: 'google', item });
+                  } else connectGoogle(item.key);
+                }}>{connected && !expired ? 'Preview' : expired ? 'Reconnect' : 'Connect'}</button>
             </ServiceCard>;
           })}
         </div>

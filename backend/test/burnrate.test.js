@@ -502,6 +502,19 @@ test('Integration connections protect credentials and isolate the workspace and 
   const mcpMethods = [];
   let authorization;
   let expired = false;
+  let selectedScopes;
+  let issueRefreshToken = true;
+  let refreshScope;
+  const googlePreviews = {
+    'gmail.googleapis.com/gmail/v1/users/me/profile': { emailAddress: 'connected@example.test', messagesTotal: 80, threadsTotal: 35 },
+    'sheets.googleapis.com/v4/spreadsheets/example-file-id': { properties: { title: 'Budget' }, sheets: [{ properties: { title: 'Summary' } }] },
+    'www.googleapis.com/calendar/v3/calendars/primary/events': { items: [{ summary: 'Finance review', start: { date: '2026-11-24' } }] },
+    'www.googleapis.com/drive/v3/files': { files: [{ name: 'Balance sheet', modifiedTime: '2026-11-24T03:00:00Z' }] },
+    'docs.googleapis.com/v1/documents/example-file-id': { title: 'Budget notes', tabs: [{ tabProperties: { title: 'Notes' } }] },
+    'slides.googleapis.com/v1/presentations/example-file-id': { title: 'Quarterly update', slides: [{ objectId: 'overview' }] },
+    'forms.googleapis.com/v1/forms/example-file-id': { info: { title: 'Expense form' }, items: [{ questionItem: {} }] },
+    'people.googleapis.com/v1/people/me/connections': { connections: [{ names: [{ displayName: 'Sample contact' }] }] },
+  };
   const realFetch = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url.startsWith(origin)) return realFetch(url, options);
@@ -530,22 +543,25 @@ test('Integration connections protect credentials and isolate the workspace and 
       if (options.body.get('grant_type') === 'refresh_token') {
         assert.equal(options.body.get('refresh_token'), refreshToken);
         if (expired) return Response.json({ error: 'invalid_grant' }, { status: 400 });
-        return Response.json({ access_token: 'mock-access' });
+        return Response.json({ access_token: 'mock-access', scope: refreshScope });
       }
       assert.equal(options.body.get('redirect_uri'), `${origin}/api/integrations/google/callback`);
       assert.equal(createHash('sha256').update(options.body.get('code_verifier')).digest('base64url'), authorization.searchParams.get('code_challenge'));
-      return Response.json({ access_token: 'mock-access', refresh_token: refreshToken, scope: authorization.searchParams.get('scope') });
+      return Response.json({ access_token: 'mock-access', refresh_token: issueRefreshToken ? refreshToken : undefined,
+        scope: selectedScopes ?? authorization.searchParams.get('scope') });
     }
     if (url === 'https://openidconnect.googleapis.com/v1/userinfo') {
       return Response.json({ sub: 'connected-google-account', email: 'connected@example.test', email_verified: true });
     }
-    if (url === 'https://gmail.googleapis.com/gmail/v1/users/me/profile') {
-      assert.equal(options.headers.Authorization, 'Bearer mock-access');
-      return Response.json({ emailAddress: 'connected@example.test', messagesTotal: 80, threadsTotal: 35 });
-    }
     if (url === 'https://oauth2.googleapis.com/revoke') {
       assert.equal(options.body.get('token'), refreshToken);
       return new Response(null, { status: 200 });
+    }
+    const { hostname, pathname } = new URL(url);
+    const payload = googlePreviews[hostname + pathname];
+    if (payload) {
+      assert.equal(options.headers.Authorization, 'Bearer mock-access');
+      return Response.json(payload);
     }
     assert.fail(`Unexpected upstream request to ${url}`);
   });
@@ -573,9 +589,12 @@ test('Integration connections protect credentials and isolate the workspace and 
   const stored = JSON.stringify(await Integration.find({}).select('+secret').lean());
   assert.ok(!stored.includes(apiKey) && !stored.includes(mcpToken));
 
-  authorization = new URL((await admin.request('/integrations/google/gmail/start', 200, 'POST')).url);
+  const start = async (app) => {
+    authorization = new URL((await admin.request(`/integrations/google/${app}/start`, 200, 'POST')).url);
+    return `/integrations/google/callback?code=test-code&state=${authorization.searchParams.get('state')}`;
+  };
+  const callback = await start('gmail');
   assert.equal(authorization.searchParams.get('scope'), 'openid email https://www.googleapis.com/auth/gmail.metadata');
-  const callback = `/integrations/google/callback?code=test-code&state=${authorization.searchParams.get('state')}`;
   const follow = async (client, path, result) => {
     assert.equal((await client.request(path, 303)).headers.get('location'), `/#integration=${result}`);
   };
@@ -590,9 +609,47 @@ test('Integration connections protect credentials and isolate the workspace and 
   assert.deepEqual((await viewer.request('/integrations', 200)).ai, ['openai']);
   await viewer.request('/integrations/google/gmail/preview', 409, 'POST');
   assert.equal((await admin.request('/integrations/google/gmail/preview', 200, 'POST')).rows[0].detail, '80');
+
+  const all = await start('all');
+  const expectedScopes = ['gmail.metadata', 'spreadsheets.readonly', 'calendar.events.owned.readonly', 'drive.metadata.readonly',
+    'documents.readonly', 'presentations.readonly', 'forms.body.readonly', 'contacts.readonly'];
+  const scopeString = (...scopes) => ['openid', 'email', ...scopes.map((scope) => `https://www.googleapis.com/auth/${scope}`)].join(' ');
+  assert.equal(authorization.searchParams.get('scope'), scopeString(...expectedScopes));
+  assert.equal(authorization.searchParams.get('login_hint'), 'connected-google-account');
+  selectedScopes = scopeString(expectedScopes[0], expectedScopes[2]);
+  await follow(admin, all, 'google-partial');
+  assert.deepEqual((await admin.request('/integrations', 200)).google.apps, ['gmail', 'calendar']);
+  await admin.request('/integrations/google/drive/preview', 409, 'POST');
+
+  selectedScopes = scopeString();
+  await follow(admin, await start('all'), 'google-permission');
+  assert.deepEqual((await admin.request('/integrations', 200)).google.apps, ['gmail', 'calendar']);
+  await follow(admin, (await start('all')).replace('code=test-code', 'error=access_denied'), 'google-cancelled');
+
+  selectedScopes = undefined;
+  issueRefreshToken = false;
+  refreshScope = scopeString(expectedScopes[0], expectedScopes[2]);
+  await follow(admin, await start('all'), 'google-partial');
+  assert.deepEqual((await admin.request('/integrations', 200)).google.apps, ['gmail', 'calendar']);
+  refreshScope = scopeString(...expectedScopes);
+  await follow(admin, await start('all'), 'google-all-connected');
+  const apps = ['gmail', 'sheets', 'calendar', 'drive', 'docs', 'slides', 'forms', 'contacts'];
+  assert.deepEqual((await admin.request('/integrations', 200)).google.apps, apps);
+  assert.deepEqual((await viewer.request('/integrations', 200)).google.apps, []);
+  const expectedLabels = ['Messages', 'Summary', 'Finance review', 'Balance sheet', 'Notes', 'Slides', 'Questions', 'Sample contact'];
+  for (const [index, app] of apps.entries()) {
+    const file = ['sheets', 'docs', 'slides', 'forms'].includes(app) ? { file: 'example-file-id' } : undefined;
+    const result = await admin.request(`/integrations/google/${app}/preview`, 200, 'POST', file);
+    assert.equal(result.rows[0].label, expectedLabels[index]);
+  }
   expired = true;
   assert.equal((await admin.request('/integrations/google/gmail/preview', 409, 'POST')).code, 'GOOGLE_RECONNECT');
   assert.equal((await admin.request('/integrations', 200)).google.expired, true);
+  await follow(admin, await start('all'), 'google-failed');
+  expired = false;
+  issueRefreshToken = true;
+  await follow(admin, await start('all'), 'google-all-connected');
+  assert.equal((await admin.request('/integrations', 200)).google.expired, false);
 
   assert.equal((await admin.request('/integrations/google', 200, 'DELETE')).revoked, true);
   await admin.request(`/integrations/mcp/${server.id}`, 204, 'DELETE');
@@ -604,10 +661,10 @@ test('Integration connections protect credentials and isolate the workspace and 
 
   delete process.env.INTEGRATION_ENCRYPTION_KEY;
   expectedMcpToken = '';
-  await admin.request('/integrations/mcp', 503, 'PUT', settings);
-  assert.deepEqual(await admin.request('/integrations/mcp', 200, 'PUT', { name: settings.name, endpoint }), mcp);
-  const [publicServer] = (await admin.request('/integrations', 200)).mcp;
-  assert.deepEqual(await admin.request(`/integrations/mcp/${publicServer.id}/check`, 200, 'POST'), mcp);
+  await outsider.request('/integrations/mcp', 503, 'PUT', settings);
+  assert.deepEqual(await outsider.request('/integrations/mcp', 200, 'PUT', { name: settings.name, endpoint }), mcp);
+  const [publicServer] = (await outsider.request('/integrations', 200)).mcp;
+  assert.deepEqual(await outsider.request(`/integrations/mcp/${publicServer.id}/check`, 200, 'POST'), mcp);
 });
 
 test('BurnRate MCP tokens authenticate read-only tools for the issuing workspace and provider', async () => {

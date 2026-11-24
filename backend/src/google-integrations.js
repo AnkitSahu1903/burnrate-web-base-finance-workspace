@@ -66,6 +66,8 @@ const apps = {
       row(person.names?.[0]?.displayName || 'Unnamed contact', person.emailAddresses?.[0]?.value || ''))),
   },
 };
+const allApps = 'all';
+const appScopes = Object.values(apps).map(({ scope }) => scopeBase + scope);
 
 function config() {
   const { GOOGLE_WORKSPACE_CLIENT_ID, GOOGLE_WORKSPACE_CLIENT_SECRET, APP_URL } = process.env;
@@ -79,6 +81,15 @@ function config() {
 function getApp(key) {
   if (!Object.hasOwn(apps, key)) throw new HttpError(404, 'Google app not found.');
   return apps[key];
+}
+
+function requestedScopes(key) {
+  return key === allApps ? appScopes : [scopeBase + getApp(key).scope];
+}
+
+function grantedScopes(grant) {
+  const returned = String(grant.scope || '').split(/\s+/);
+  return appScopes.filter((scope) => returned.includes(scope));
 }
 
 const context = (user) => `google:${user.company}:${user._id}`;
@@ -100,21 +111,23 @@ export function googleIntegrationState(user) {
 export async function startGoogleIntegration(req, res) {
   const google = config();
   if (!google) throw new HttpError(503, 'Google Workspace integrations need server setup.');
-  const app = getApp(req.params.app);
+  const app = req.params.app;
+  const scopes = requestedScopes(app);
+  const subject = req.user.googleWorkspace?.subject;
   const state = token();
   const verifier = token();
   await GoogleFlow.create({
-    digest: digest(state), verifier, session: req.sessionId, integrationApp: req.params.app,
+    digest: digest(state), verifier, session: req.sessionId, integrationApp: app,
     expiresAt: new Date(Date.now() + 10 * 60_000),
   });
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search = new URLSearchParams({
     client_id: google.client, redirect_uri: google.redirectUri, response_type: 'code',
-    scope: `openid email ${scopeBase}${app.scope}`, access_type: 'offline', prompt: 'consent',
+    scope: ['openid', 'email', ...scopes].join(' '), access_type: 'offline', prompt: subject ? 'consent' : 'consent select_account',
     state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
     include_granted_scopes: 'true',
   });
-  if (req.user.googleWorkspace?.subject) url.searchParams.set('login_hint', req.user.googleWorkspace.subject);
+  if (subject) url.searchParams.set('login_hint', subject);
   res.json({ url: url.href });
 }
 
@@ -123,6 +136,10 @@ async function tokenRequest(google, params) {
     method: 'POST',
     body: new URLSearchParams({ client_id: google.client, client_secret: google.secret, ...params }),
   });
+}
+
+function refreshAuthorization(google, secret, user) {
+  return tokenRequest(google, { grant_type: 'refresh_token', refresh_token: unseal(secret, context(user)) });
 }
 
 export async function finishGoogleIntegration(req, res) {
@@ -138,7 +155,7 @@ export async function finishGoogleIntegration(req, res) {
     }).lean();
     if (!flow) return finish('google-failed');
     if (error === 'access_denied') return finish('google-cancelled');
-    const expectedScope = scopeBase + getApp(flow.integrationApp).scope;
+    const requested = requestedScopes(flow.integrationApp);
     const previous = (await withSecret(req))?.googleWorkspace;
     const exchange = await tokenRequest(google, {
       grant_type: 'authorization_code', code: string(code, 'Google code', 2048),
@@ -146,9 +163,8 @@ export async function finishGoogleIntegration(req, res) {
     });
     if (!exchange.ok) return finish('google-failed');
     const grant = await integrationJson('Google', exchange);
-    const scopes = String(grant.scope || '').split(/\s+/).filter((scope) =>
-      Object.values(apps).some((app) => scopeBase + app.scope === scope));
-    if (!scopes.includes(expectedScope)) return finish('google-permission');
+    let scopes = grantedScopes(grant);
+    if (!requested.some((scope) => scopes.includes(scope))) return finish('google-permission');
     const userInfo = await googleApi('https://openidconnect.googleapis.com/v1/userinfo', grant.access_token);
     if (!userInfo.ok) return finish('google-failed');
     const account = await integrationJson('Google', userInfo);
@@ -156,10 +172,22 @@ export async function finishGoogleIntegration(req, res) {
     if (previous?.subject && previous.subject !== account.sub) return finish('google-account');
     const secret = grant.refresh_token ? seal(grant.refresh_token, context(req.user)) : (!previous?.expired ? previous?.secret : null);
     if (!secret) return finish('google-failed');
+    if (!grant.refresh_token && scopes.some((scope) => !previous.scopes?.includes(scope))) {
+      // An older refresh token may not carry the scopes granted to the new access token.
+      const refresh = await refreshAuthorization(google, secret, req.user);
+      if (!refresh.ok) return finish('google-failed');
+      const refreshed = await integrationJson('Google', refresh);
+      const durable = refreshed.scope ? grantedScopes(refreshed) : previous.scopes ?? [];
+      scopes = scopes.filter((scope) => durable.includes(scope));
+      if (!requested.some((scope) => scopes.includes(scope))) return finish('google-permission');
+    }
     const saved = await User.updateOne({
       ...accountQuery(req), 'googleWorkspace.secret': previous?.secret ?? { $exists: false },
+      'googleWorkspace.scopes': previous?.scopes ?? { $exists: false },
     }, { $set: { googleWorkspace: { subject: account.sub, email: account.email, scopes, secret, expired: false } } });
-    return finish(saved.matchedCount ? 'google-connected' : 'google-failed');
+    if (!saved.matchedCount) return finish('google-failed');
+    if (flow.integrationApp === allApps) return finish(scopes.length === appScopes.length ? 'google-all-connected' : 'google-partial');
+    return finish('google-connected');
   } catch {
     return finish('google-failed');
   }
@@ -208,7 +236,7 @@ export async function previewGoogleIntegration(req, res) {
   const address = app.url(app.file ? fileId(req.body?.file, app.file) : undefined);
   const reconnect = new HttpError(409, 'Google access expired. Reconnect this app to continue.', 'GOOGLE_RECONNECT');
   if (account.expired) throw reconnect;
-  const refresh = await tokenRequest(google, { grant_type: 'refresh_token', refresh_token: unseal(account.secret, context(req.user)) });
+  const refresh = await refreshAuthorization(google, account.secret, req.user);
   if (!refresh.ok) {
     if (refresh.status === 400 && (await integrationJson('Google', refresh)).error === 'invalid_grant') {
       await User.updateOne({ ...accountQuery(req), 'googleWorkspace.secret': account.secret }, { $set: { 'googleWorkspace.expired': true } });
