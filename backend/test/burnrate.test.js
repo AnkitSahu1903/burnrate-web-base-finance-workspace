@@ -342,6 +342,29 @@ test('an email owner can reclaim an unverified registration and reset their pass
   await person.request('/auth/login', 200, 'POST', { email, password: newPass });
 });
 
+test('a signup sets its password once at verification and can sign in again from a fresh session', async () => {
+  const signupClient = new Client();
+  const email = 'returning@example.test';
+  const { link } = await signupClient.request('/auth/register', 201, 'POST', { email, name: 'Returning user', company: 'Returning workspace' });
+  const pending = await PendingSignup.findOne({ email }).lean();
+  assert.ok(pending);
+  assert.equal(pending.password, undefined);
+  await requestLogin(signupClient, email, 401);
+
+  const verification = { token: linkToken(link), password };
+  await signupClient.request('/auth/verify', 200, 'POST', verification);
+  const saved = await User.findOne({ email }).lean();
+  assert.match(saved.password, /^[a-f0-9]{32}:[a-f0-9]{128}$/);
+  const original = await requestLogin(signupClient, email);
+  await signupClient.request('/auth/logout', 204, 'POST');
+  await signupClient.request('/auth/me', 401);
+
+  const returning = new Client();
+  const session = await requestLogin(returning, email.toUpperCase());
+  assert.deepEqual(session, original);
+  assert.deepEqual(await returning.request('/auth/me', 200), original);
+});
+
 test('funding and exclusions adjust cash, repeated CSV rows survive, and edits and deletions are audited', async () => {
   const owner = await register('AuditFunding');
   const funding = await owner.request('/transactions', 201, 'POST', { date, type: 'income', description: 'Investor funds', category: fundingCategory, amount: '10000' });

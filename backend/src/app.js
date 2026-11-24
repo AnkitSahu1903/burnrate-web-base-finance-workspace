@@ -176,7 +176,8 @@ export function createApp() {
     const name = string(input.name, 'Name', 80);
     const companyName = string(input.company, 'Company name', 80);
     const currency = choice(input.currency || 'USD', currencies, 'currency');
-    const password = await hashPassword(passwordValue(input.password));
+    // Older clients still supply a password for their pending verification request.
+    const password = input.password === undefined ? undefined : await hashPassword(passwordValue(input.password));
     if (isProd() && !mailState().mail) deny(503, 'Email verification is unavailable.');
     const value = token();
     if (await User.exists({ email, verified: true })) return res.status(201).json({ delivered: true });
@@ -187,7 +188,7 @@ export function createApp() {
   api.post('/auth/resend', loginLimit, deliveryLimit, wrap(async (req, res) => {
     const email = emailAddress(req.body.email);
     const password = passwordValue(req.body.password);
-    const candidate = await PendingSignup.findOne({ email, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1, _id: -1 });
+    const candidate = await PendingSignup.findOne({ email, password: { $exists: true }, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1, _id: -1 });
     const user = candidate ?? await User.findOne({ email, verified: false, password: { $exists: true } });
     if (!(await matchPassword(password, user?.password))) deny(401, 'Check your email and password.');
     const value = token();
@@ -267,7 +268,7 @@ export function createApp() {
     const email = emailAddress(req.body.email);
     const password = passwordValue(req.body.password);
     const user = await User.findOne({ email });
-    const candidate = user?.verified ? null : await PendingSignup.findOne({ email, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1, _id: -1 }).select('password');
+    const candidate = user?.verified ? null : await PendingSignup.findOne({ email, password: { $exists: true }, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1, _id: -1 }).select('password');
     if (!(await matchPassword(password, candidate?.password ?? user?.password))) deny(401, 'Check your email and password.');
     if (!user?.verified) deny(403, 'Verify your email to continue.', 'UNVERIFIED');
     const company = await Company.findById(user.company);
