@@ -1,7 +1,9 @@
 import mongoose from 'mongoose';
+import { digest, token } from './auth.js';
 import { finishGoogleIntegration, googleIntegrationState, disconnectGoogleIntegration, previewGoogleIntegration, startGoogleIntegration } from './google-integrations.js';
 import { credential, credentialsEnabled, integrationFetch, integrationJson, requireCredentials, seal, unseal } from './integration-credentials.js';
 import { inspectMcp, mcpEndpoints } from './mcp-integration.js';
+import { serveWorkspaceMcp, workspaceMcpPath } from './workspace-mcp.js';
 import { Integration } from './models.js';
 import { HttpError, string } from './validation.js';
 
@@ -23,10 +25,10 @@ const providers = {
 const query = (req, kind, key) => ({ company: req.company._id, kind, key });
 const context = ({ company, kind, key }) => `${company}:${kind}:${key}`;
 
-function aiTarget(req) {
+function aiTarget(req, kind = 'ai') {
   const { provider } = req.params;
   if (!Object.hasOwn(providers, provider)) throw new HttpError(404, 'AI provider not found.');
-  return query(req, 'ai', provider);
+  return query(req, kind, provider);
 }
 
 async function modelsFor(provider, key) {
@@ -55,18 +57,35 @@ async function saveConnection(target, fields) {
   }
 }
 
-async function getConnections(req, res) {
+const mcpUrl = (base, provider) => new URL(workspaceMcpPath(provider), base).href;
+
+async function getConnections(req, res, base) {
   const records = req.company.demo ? [] : await Integration.find({ company: req.company._id }).sort({ createdAt: 1 }).lean();
   const endpoints = mcpEndpoints();
   res.json({
     storageEnabled: credentialsEnabled(),
     google: googleIntegrationState(req.user),
     ai: records.filter(({ kind }) => kind === 'ai').map(({ key }) => key),
+    mcpAccess: req.user.role === 'admin' ? Object.fromEntries(
+      records.filter(({ kind }) => kind === 'mcp-access').map(({ key }) => [key, mcpUrl(base, key)]),
+    ) : {},
     mcp: records.filter(({ kind }) => kind === 'mcp').map(({ _id, key, name }) => ({
       id: String(_id), name, endpoint: key, available: endpoints.includes(key),
     })),
     mcpEndpoints: req.user.role === 'admin' ? endpoints : [],
   });
+}
+
+async function createMcpAccess(req, res, base) {
+  const target = aiTarget(req, 'mcp-access');
+  const value = `br_mcp_${token()}`;
+  try {
+    await Integration.create({ ...target, tokenHash: digest(value) });
+  } catch (error) {
+    if (error.code === 11000) throw new HttpError(409, 'MCP access is already active for this provider. Revoke it to generate a new token.');
+    throw error;
+  }
+  res.status(201).json({ url: mcpUrl(base, target.key), token: value });
 }
 
 async function saveAi(req, res) {
@@ -114,7 +133,7 @@ async function checkMcp(req, res) {
   res.json(await inspectMcp(record.key, bearer));
 }
 
-export function registerIntegrationRoutes(api, { auth, admin, limit, wrap }) {
+export function registerIntegrationRoutes(api, { auth, admin, limit, origin, wrap }) {
   const activeWorkspace = (req, _res, next) => {
     if (req.company.demo) return next(new HttpError(403, 'Sign in to a workspace to connect integrations.'));
     next();
@@ -123,7 +142,7 @@ export function registerIntegrationRoutes(api, { auth, admin, limit, wrap }) {
   const personal = [auth, activeWorkspace, external];
   const workspaceAdmin = [auth, activeWorkspace, admin, external];
 
-  api.get('/integrations', auth, wrap(getConnections));
+  api.get('/integrations', auth, wrap((req, res) => getConnections(req, res, origin(req))));
   api.get('/integrations/google/callback', limit(60_000, 30), wrap(finishGoogleIntegration));
   api.post('/integrations/google/:app/start', personal, wrap(startGoogleIntegration));
   api.post('/integrations/google/:app/preview', personal, wrap(previewGoogleIntegration));
@@ -135,6 +154,13 @@ export function registerIntegrationRoutes(api, { auth, admin, limit, wrap }) {
     await Integration.deleteOne(aiTarget(req));
     res.status(204).end();
   }));
+
+  api.post('/integrations/ai/:provider/mcp', workspaceAdmin, wrap((req, res) => createMcpAccess(req, res, origin(req))));
+  api.delete('/integrations/ai/:provider/mcp', workspaceAdmin, wrap(async (req, res) => {
+    await Integration.deleteOne(aiTarget(req, 'mcp-access'));
+    res.status(204).end();
+  }));
+  api.all('/mcp/:provider', limit(60_000, 120), wrap((req, res) => serveWorkspaceMcp(req, res, origin(req))));
 
   api.put('/integrations/mcp', workspaceAdmin, wrap(saveMcp));
   api.post('/integrations/mcp/:id/check', workspaceAdmin, wrap(checkMcp));

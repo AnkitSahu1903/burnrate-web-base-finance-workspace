@@ -1,5 +1,5 @@
-import { ArrowUpRight, Bot, CalendarDays, Contact, FileSpreadsheet, FileText, HardDrive, KeyRound, ListChecks, Mail, Plug, Plus, Presentation, ShieldCheck, Sparkles } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowUpRight, Bot, CalendarDays, Contact, Copy, FileSpreadsheet, FileText, HardDrive, KeyRound, ListChecks, Mail, Plug, Presentation, ShieldCheck, Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { api, useData } from './api.js';
 import { Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
 import './integrations.css';
@@ -16,9 +16,12 @@ const googleApps = [
 ];
 
 const aiProviders = [
-  { key: 'openai', name: 'OpenAI', description: 'GPT models', Icon: Bot, color: 'green' },
-  { key: 'anthropic', name: 'Anthropic', description: 'Claude models', Icon: Sparkles, color: 'gold' },
-  { key: 'gemini', name: 'Google Gemini', description: 'Gemini models', Icon: Sparkles, color: 'blue' },
+  { key: 'openai', name: 'OpenAI', description: 'GPT models via Codex', Icon: Bot, color: 'green', client: 'Codex', tokenVariable: 'BURNRATE_CODEX_TOKEN',
+    command: (url, variable) => `codex mcp add burnrate --url '${url}' --bearer-token-env-var ${variable}` },
+  { key: 'anthropic', name: 'Anthropic', description: 'Claude models via Claude Code', Icon: Sparkles, color: 'gold', client: 'Claude Code', tokenVariable: 'BURNRATE_CLAUDE_TOKEN',
+    command: (url, variable) => `claude mcp add --scope user --transport http burnrate '${url}' --header "Authorization: Bearer $${variable}"` },
+  { key: 'gemini', name: 'Google Gemini', description: 'Gemini models via Gemini CLI', Icon: Sparkles, color: 'blue', client: 'Gemini CLI', tokenVariable: 'BURNRATE_GEMINI_TOKEN',
+    command: (url, variable) => `gemini mcp add --scope user --transport http --header "Authorization: Bearer $${variable}" burnrate '${url}'` },
 ];
 
 const oauthErrors = {
@@ -52,7 +55,7 @@ function ServiceCard({ item, status, children }) {
   return <article className="integration-card">
     <div className="integration-card-top">
       <span className={`integration-icon ${item.color}`}><item.Icon size={19} aria-hidden="true" /></span>
-      <span className={`integration-status ${['Connected', 'Configured'].includes(status) ? 'is-connected' : ''}`}>{status}</span>
+      <span className={`integration-status ${['Connected', 'MCP active'].includes(status) ? 'is-connected' : ''}`}>{status}</span>
     </div>
     <h3>{item.name}</h3>
     <p>{item.description}</p>
@@ -102,65 +105,115 @@ function GooglePreview({ item, close, authorize, refreshed }) {
   </Modal>;
 }
 
-function ConnectionDialog({ kind, item, connected, initial, endpoints, storage, close, refreshed, notice, remove }) {
-  const mcp = kind === 'mcp';
-  const editing = Boolean(mcp ? initial : connected);
+function ApiKeyDialog({ item, connected, storage, close, refreshed, notice, remove }) {
   const [secret, setSecret] = useState('');
-  const [name, setName] = useState(initial?.name || '');
-  const [endpoint, setEndpoint] = useState(initial?.endpoint || '');
   const [result, setResult] = useState(null);
   const { busy, error, run } = useIntegrationAction();
-  const path = mcp ? '/integrations/mcp' : `/integrations/ai/${item.key}`;
+  const path = `/integrations/ai/${item.key}`;
 
   const check = () => run(async () => {
     setResult(null);
-    setResult(await api(`${path}${mcp ? `/${initial.id}` : ''}/check`, { method: 'POST' }));
+    setResult(await api(`${path}/check`, { method: 'POST' }));
   });
   const save = (event) => {
     event.preventDefault();
     void run(async () => {
       setResult(null);
-      const body = mcp ? { endpoint, name, token: secret } : { key: secret };
-      setResult(await api(path, { method: 'PUT', body }));
+      setResult(await api(path, { method: 'PUT', body: { key: secret } }));
       setSecret('');
       refreshed();
-      notice(mcp ? 'MCP server connected.' : `${item.name} API key verified and saved.`);
+      notice(`${item.name} API key verified and saved.`);
     });
   };
-  const values = result ? mcp ? result.tools : result.models : [];
-  const more = result && (mcp ? result.moreTools : result.moreModels);
-  const added = mcp && !initial && Boolean(result);
-  return <Modal title={mcp ? initial?.name || 'Add MCP server' : item.name}
-    description={mcp ? 'Connect over Streamable HTTP and discover available tools.' : 'Verify your API key by listing the models it can access.'}
+  return <Modal title={item.name} description="Verify your API key by listing the models it can access."
     close={() => !busy && close()}>
     <div className="form-stack">
-      {editing && <div className="integration-inline-actions">
-        <button className="button secondary" disabled={busy || (mcp ? !initial.available : !storage)} onClick={check}>{mcp ? 'Discover tools' : 'List models'}</button>
+      {connected && <div className="integration-inline-actions">
+        <button className="button secondary" disabled={busy || !storage} onClick={check}>List models</button>
         <button className="button text-danger" disabled={busy} onClick={remove}>Disconnect</button>
       </div>}
-      {(storage || mcp) && !added && (!initial || initial.available) && <form className="form-stack" onSubmit={save}>
-        {mcp && <>
-          <label>Server URL<select value={endpoint} onChange={(event) => setEndpoint(event.target.value)} required disabled={Boolean(initial)}>
-            <option value="">Choose a server</option>
-            {endpoints.map((url) => <option key={url} value={url}>{url}</option>)}
-          </select></label>
-          <label>Display name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required placeholder="OpenAI Docs" /></label>
-        </>}
-        {storage ? <label>{mcp ? 'Bearer token (optional)' : editing ? 'New API key' : 'API key'}
-          <input type="password" autoComplete="off" value={secret} onChange={(event) => setSecret(event.target.value)} maxLength={4096} required={!mcp} />
-        </label> : <p className="integration-help">Public access is available. Bearer tokens require encrypted storage on the server.</p>}
-        {storage && initial && <p className="integration-help">Leave the token blank to save this server with public access.</p>}
-        <div><button className="button primary" disabled={busy}>{busy ? 'Checking…' : editing ? 'Verify and update' : 'Verify and connect'}</button></div>
+      {storage && <form className="form-stack" onSubmit={save}>
+        <label>{connected ? 'New API key' : 'API key'}
+          <input type="password" autoComplete="off" value={secret} onChange={(event) => setSecret(event.target.value)} maxLength={4096} required />
+        </label>
+        <div><button className="button primary" disabled={busy}>{busy ? 'Checking…' : connected ? 'Verify and update' : 'Verify and connect'}</button></div>
       </form>}
-      {initial && !initial.available && <p className="integration-help">This server URL is no longer configured for this deployment.</p>}
       <ErrorBox>{error}</ErrorBox>
       {result && <div className="integration-result" role="status">
-        <h3>{mcp ? 'Discovered tools' : 'Available models'}</h3>
-        {mcp && <p>MCP protocol {result.protocolVersion}</p>}
-        {values.length ? <ul>{values.map((value, index) => <li key={index}>{value}</li>)}</ul> : <p>{mcp ? 'This server did not advertise any tools.' : 'This key returned an empty model list.'}</p>}
-        {more && <p>Showing the first {values.length} results.</p>}
+        <h3>Available models</h3>
+        {result.models.length ? <ul>{result.models.map((value, index) => <li key={index}>{value}</li>)}</ul> : <p>This key returned an empty model list.</p>}
+        {result.moreModels && <p>Showing the first {result.models.length} results.</p>}
       </div>}
-      {added && <div><button className="button primary" onClick={close}>Done</button></div>}
+    </div>
+  </Modal>;
+}
+
+function CopyField({ title, value, multiline }) {
+  const field = useRef(null);
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+    } catch {
+      field.current?.focus();
+      field.current?.select();
+    }
+  }
+  return <div className="integration-copy-field">
+    <label>{title}{multiline
+      ? <textarea ref={field} readOnly spellCheck={false} rows={3} value={value} />
+      : <input ref={field} readOnly spellCheck={false} value={value} />}
+    </label>
+    <button type="button" className="button secondary" aria-label={`Copy ${title.toLowerCase()}`} onClick={copy}>
+      <Copy size={14} aria-hidden="true" /> <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+    </button>
+  </div>;
+}
+
+function McpAccessDialog({ item, activeUrl, close, refreshed, notice }) {
+  const [issued, setIssued] = useState(null);
+  const [confirming, setConfirming] = useState(false);
+  const { busy, error, run } = useIntegrationAction();
+  const path = `/integrations/ai/${item.key}/mcp`;
+  const url = issued?.url || activeUrl;
+
+  const generate = () => run(async () => {
+    try {
+      setIssued(await api(path, { method: 'POST' }));
+    } finally {
+      refreshed();
+    }
+  });
+  const revoke = () => run(async () => {
+    await api(path, { method: 'DELETE' });
+    refreshed();
+    notice(`BurnRate MCP access for ${item.client} revoked.`);
+    close();
+  });
+
+  return <Modal title={confirming ? `Revoke access for ${item.client}?` : `BurnRate MCP for ${item.client}`}
+    description={confirming ? 'This immediately disables the current token.' : 'Give this client read-only access to this workspace’s cash, burn, and runway summary.'}
+    close={() => !busy && close()}>
+    <div className="form-stack">
+      <ErrorBox>{error}</ErrorBox>
+      {confirming ? <div className="modal-actions">
+        <button className="button secondary" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
+        <button className="button danger" disabled={busy} onClick={revoke}>{busy ? 'Revoking…' : 'Revoke access'}</button>
+      </div> : url ? <>
+        <CopyField title="MCP URL" value={url} />
+        {issued && <>
+          <CopyField title="Access token" value={issued.token} />
+          <p>Copy the token before closing this window. BurnRate displays it once.</p>
+        </>}
+        <p>Export <code>{item.tokenVariable}</code> with your token in the terminal, then run this command.</p>
+        <CopyField title="Setup command" value={item.command(url, item.tokenVariable)} multiline />
+        <p>Start {item.client} from that terminal and try “What is my current runway in BurnRate?”</p>
+        <div className="modal-actions">
+          <button className="button text-danger" onClick={() => setConfirming(true)}>Revoke access</button>
+          <button className="button primary" onClick={close}>Done</button>
+        </div>
+      </> : <div><button className="button primary" disabled={busy} onClick={generate}>{busy ? 'Generating…' : 'Generate token'}</button></div>}
     </div>
   </Modal>;
 }
@@ -184,7 +237,7 @@ function DisconnectDialog({ item, close, refreshed, notice }) {
   </Modal>;
 }
 
-export function IntegrationPage({ session, options, result, notice }) {
+export function IntegrationPage({ session, result, notice }) {
   const [version, setVersion] = useState(0);
   const [dialog, setDialog] = useState(null);
   const [oauthError, setOauthError] = useState('');
@@ -195,10 +248,6 @@ export function IntegrationPage({ session, options, result, notice }) {
   const demo = session.company.demo;
   const administrator = session.user.role === 'admin';
   const storage = data?.storageEnabled && !demo;
-  const builtInServices = [
-    { name: 'Google sign-in', description: 'Sign in and link BurnRate profiles.', Icon: ShieldCheck, color: 'blue', configured: options.googleEnabled },
-    { name: 'Resend', description: 'Send account emails and runway alerts.', Icon: Mail, color: 'violet', configured: options.mail },
-  ];
 
   useEffect(() => {
     if (!result) return;
@@ -218,13 +267,32 @@ export function IntegrationPage({ session, options, result, notice }) {
   }
 
   return <>
-    <PageTitle title="Integration" description="Connect Google Workspace apps, AI model providers, and MCP servers." />
+    <PageTitle title="Integration" description="Connect AI assistants and Google Workspace apps to BurnRate." />
     <ErrorBox>{loadError || oauthError || error}</ErrorBox>
     {loadError && <button className="button secondary" onClick={refreshed}>Retry</button>}
     {loading && !data && <div className="panel"><Empty title="Loading integrations…" /></div>}
     {data && <div className="integration-sections">
-      {demo ? <div className="integration-notice"><ShieldCheck size={19} /><span>Use your own workspace to connect accounts and API keys.</span><a href="#register" className="text-link">Create workspace <ArrowUpRight size={14} /></a></div>
-        : !storage && <div className="integration-notice"><ShieldCheck size={19} /><span>Integration credential storage requires server setup.</span></div>}
+      {demo ? <div className="integration-notice"><ShieldCheck size={19} /><span>Use your own workspace to connect integrations.</span><a href="#register" className="text-link">Create workspace <ArrowUpRight size={14} /></a></div>
+        : !storage && <div className="integration-notice"><ShieldCheck size={19} /><span>API key storage and Google Workspace authorization require server setup.</span></div>}
+      <IntegrationSection id="ai-providers" title="AI model providers"
+        description={administrator ? 'Generate MCP access to share read-only financial summaries with your AI client.' : 'Workspace admins can configure MCP access for AI clients.'}>
+        <div className="integration-grid">
+          {aiProviders.map((item) => {
+            const connected = data.ai.includes(item.key);
+            const active = Boolean(data.mcpAccess[item.key]);
+            return <ServiceCard key={item.key} item={item} status={administrator ? active ? 'MCP active' : 'MCP inactive' : connected ? 'Connected' : 'Disconnected'}>
+              {administrator && <>
+                <button className={`button ${active ? 'secondary' : 'primary'}`} disabled={demo}
+                  aria-label={`${active ? 'Manage' : 'Generate'} MCP for ${item.client}`} onClick={() => setDialog({ kind: 'mcp', item })}>
+                  <Plug size={14} aria-hidden="true" />{active ? 'Manage MCP' : 'Generate MCP'}</button>
+                <button className="button secondary" disabled={!storage && !connected}
+                  aria-label={`${connected ? 'Manage API key for' : 'Add API key for'} ${item.name}`} onClick={() => setDialog({ kind: 'ai', item })}>
+                  <KeyRound size={14} aria-hidden="true" />{connected ? 'Manage key' : 'Add API key'}</button>
+              </>}
+            </ServiceCard>;
+          })}
+        </div>
+      </IntegrationSection>
       <IntegrationSection id="google-workspace" title="Google Workspace"
         description="Authorize each app you need. Read-only previews are visible to your BurnRate account."
         action={data.google.email && <button className="button secondary" onClick={() => setDialog({ kind: 'remove', item: {
@@ -248,44 +316,11 @@ export function IntegrationPage({ session, options, result, notice }) {
           })}
         </div>
       </IntegrationSection>
-      <IntegrationSection id="ai-providers" title="AI model providers" description="Workspace admins can manage API keys and verify which models they can access.">
-        <div className="integration-grid">
-          {aiProviders.map((item) => {
-            const connected = data.ai.includes(item.key);
-            return <ServiceCard key={item.key} item={item} status={connected ? 'Connected' : 'Disconnected'}>
-              {administrator && <button className="button secondary" disabled={!storage && !connected}
-                aria-label={`${connected ? 'Manage API key for' : 'Add API key for'} ${item.name}`} onClick={() => setDialog({ kind: 'ai', item })}>
-                <KeyRound size={14} />{connected ? 'Manage key' : 'Add API key'}</button>}
-            </ServiceCard>;
-          })}
-        </div>
-      </IntegrationSection>
-      <IntegrationSection id="mcp-servers" title="MCP servers" description="Connect a remote Model Context Protocol server and check which tools it offers."
-        action={administrator && <button className="button primary" disabled={demo || data.mcpEndpoints.every((url) => data.mcp.some((server) => server.endpoint === url))}
-          onClick={() => setDialog({ kind: 'mcp' })}><Plus size={16} /> Add server</button>}>
-        <div className="integration-server-list">
-          {data.mcp.length ? data.mcp.map((server) => <article className="integration-server" key={server.id}>
-            <span className="integration-icon violet"><Plug size={19} aria-hidden="true" /></span>
-            <div><h3>{server.name}</h3><p>{server.endpoint}</p></div>
-            <span className={`integration-status ${server.available ? 'is-connected' : ''}`}>{server.available ? 'Connected' : 'Setup needed'}</span>
-            {administrator && <button className="button secondary" aria-label={`Manage ${server.name}`} onClick={() => setDialog({ kind: 'mcp', server })}>Manage</button>}
-          </article>) : <div className="integration-server"><span className="integration-icon violet"><Plug size={19} aria-hidden="true" /></span>
-            <div><h3>No servers connected</h3><p>{administrator ? 'Choose a configured HTTPS endpoint to add a server.' : 'A workspace admin can add a server.'}</p></div></div>}
-        </div>
-      </IntegrationSection>
-      <IntegrationSection id="built-in-services" title="Built-in services" description="These services use BurnRate’s server configuration.">
-        <div className="integration-grid">
-          {builtInServices.map((item) => <ServiceCard key={item.name} item={item} status={item.configured ? 'Configured' : 'Setup needed'} />)}
-        </div>
-      </IntegrationSection>
     </div>}
     {dialog?.kind === 'google' && <GooglePreview item={dialog.item} {...{ close, authorize, refreshed }} />}
-    {data && (dialog?.kind === 'ai' || dialog?.kind === 'mcp') && <ConnectionDialog kind={dialog.kind} item={dialog.item} storage={storage}
-      connected={data.ai.includes(dialog.item?.key)} initial={dialog.server}
-      endpoints={dialog.server ? [dialog.server.endpoint] : data.mcpEndpoints.filter((url) => !data.mcp.some((server) => server.endpoint === url))}
-      remove={() => setDialog({ kind: 'remove', item: dialog.server ? {
-        name: dialog.server.name, path: `/integrations/mcp/${dialog.server.id}`, description: 'This removes the server and its saved token from your workspace.',
-      } : {
+    {data && dialog?.kind === 'mcp' && <McpAccessDialog item={dialog.item} activeUrl={data.mcpAccess[dialog.item.key]} {...{ close, refreshed, notice }} />}
+    {data && dialog?.kind === 'ai' && <ApiKeyDialog item={dialog.item} storage={storage} connected={data.ai.includes(dialog.item.key)}
+      remove={() => setDialog({ kind: 'remove', item: {
         name: dialog.item.name, path: `/integrations/ai/${dialog.item.key}`, description: 'This removes the saved API key from your workspace.',
       } })} {...{ close, refreshed, notice }} />}
     {dialog?.kind === 'remove' && <DisconnectDialog item={dialog.item} {...{ close, refreshed, notice }} />}

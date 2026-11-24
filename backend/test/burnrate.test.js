@@ -7,7 +7,7 @@ import mongoose from 'mongoose';
 import { createApp } from '../src/app.js';
 import { monthStart, project, summarize } from '../src/analytics.js';
 import { Company, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from '../src/models.js';
-import { hashPassword } from '../src/auth.js';
+import { digest, hashPassword, token } from '../src/auth.js';
 import { checkRunwayEmail } from '../src/notifications.js';
 import { businessDay, fundingCategory, moneyLocale } from '../../shared/finance.js';
 
@@ -80,6 +80,7 @@ async function register(name) {
 test('isolated demo returns historical runway and a seeded ledger', async () => {
   const demo = new Client();
   await demo.request('/auth/demo', 201, 'POST', {});
+  await demo.request('/integrations/ai/openai/mcp', 403, 'POST');
   const summary = await demo.request('/analytics', 200);
   assert.equal(summary.current.expense, 4825000);
   assert.equal(summary.cash.balance, 28450000);
@@ -607,4 +608,74 @@ test('Integration connections protect credentials and isolate the workspace and 
   assert.deepEqual(await admin.request('/integrations/mcp', 200, 'PUT', { name: settings.name, endpoint }), mcp);
   const [publicServer] = (await admin.request('/integrations', 200)).mcp;
   assert.deepEqual(await admin.request(`/integrations/mcp/${publicServer.id}/check`, 200, 'POST'), mcp);
+});
+
+test('BurnRate MCP tokens authenticate read-only tools for the issuing workspace and provider', async () => {
+  const first = await Company.create({ name: 'MCP first workspace', cashCents: 123456 });
+  const second = await Company.create({ name: 'MCP second workspace', cashCents: 900000 });
+  async function clientFor(company, name, role) {
+    const user = await User.create({ company: company._id, name, email: `${name}@example.test`, role, verified: true });
+    const value = token();
+    await Session.create({ user: user._id, digest: digest(value), expiresAt: new Date(Date.now() + 60_000) });
+    const client = new Client();
+    client.cookie = `burnrate_session=${value}`;
+    return client;
+  }
+  const admin = await clientFor(first, 'mcp-admin', 'admin');
+  const otherAdmin = await clientFor(second, 'mcp-other', 'admin');
+  const viewer = await clientFor(first, 'mcp-viewer', 'viewer');
+
+  const path = '/integrations/ai/openai/mcp';
+  await viewer.request(path, 403, 'POST');
+  await admin.request('/integrations/ai/unknown/mcp', 404, 'POST');
+
+  const openai = await admin.request(path, 201, 'POST');
+  assert.equal(openai.url, `${origin}/api/mcp/openai`);
+  await admin.request(path, 409, 'POST');
+  const anthropic = await admin.request('/integrations/ai/anthropic/mcp', 201, 'POST');
+  const gemini = await admin.request('/integrations/ai/gemini/mcp', 201, 'POST');
+  const status = await admin.request('/integrations', 200);
+  assert.deepEqual(status.mcpAccess, { openai: openai.url, anthropic: anthropic.url, gemini: gemini.url });
+  assert.deepEqual((await viewer.request('/integrations', 200)).mcpAccess, {});
+  assert.deepEqual(status.ai, []);
+  assert.ok(!JSON.stringify(status).includes(openai.token));
+  assert.ok(await Integration.exists({ kind: 'mcp-access', tokenHash: digest(openai.token) }));
+
+  const otherOpenai = await otherAdmin.request(path, 201, 'POST');
+  const post = (url, token, body, headers) => fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+      ...(token && { Authorization: `Bearer ${token}` }), ...headers },
+    body: JSON.stringify({ jsonrpc: '2.0', ...body }),
+  });
+  const call = { id: 3, method: 'tools/call', params: { name: 'get_finance_summary' } };
+  assert.equal((await post(openai.url, null, call, { Cookie: admin.cookie })).status, 401);
+  assert.equal((await post(openai.url, anthropic.token, call)).status, 401);
+  assert.equal((await post(openai.url, openai.token, call, { Origin: 'https://other.example.test' })).status, 403);
+  const handshake = await post(openai.url, openai.token, { id: 1, method: 'initialize', params: {
+    protocolVersion: '2025-06-18', clientInfo: { name: 'test-client', version: '1.0.0' }, capabilities: {},
+  } });
+  assert.equal((await handshake.json()).result.protocolVersion, '2025-06-18');
+  const protocol = { 'MCP-Protocol-Version': '2025-06-18' };
+  assert.equal((await post(openai.url, openai.token, { method: 'notifications/initialized' }, protocol)).status, 202);
+  const advertised = await post(openai.url, openai.token, { id: 2, method: 'tools/list' }, protocol);
+  const { result: { tools } } = await advertised.json();
+  assert.deepEqual(tools.map((tool) => tool.name), ['get_finance_summary']);
+  assert.equal(tools[0].annotations.readOnlyHint, true);
+
+  for (const [connection, cashBalanceCents] of [[openai, 123456], [anthropic, 123456], [gemini, 123456], [otherOpenai, 900000]]) {
+    const response = await post(connection.url, connection.token, call, protocol);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const { result } = await response.json();
+    assert.equal(result.structuredContent.cashBalanceCents, cashBalanceCents);
+    assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+  }
+  await viewer.request(path, 403, 'DELETE');
+  await admin.request(path, 204, 'DELETE');
+  assert.equal((await admin.request('/integrations', 200)).mcpAccess.openai, undefined);
+  assert.equal((await post(openai.url, openai.token, call)).status, 401);
+  assert.equal((await post(otherOpenai.url, otherOpenai.token, call)).status, 200);
+  assert.equal((await post(anthropic.url, anthropic.token, call)).status, 200);
+  assert.notEqual((await admin.request(path, 201, 'POST')).token, openai.token);
 });

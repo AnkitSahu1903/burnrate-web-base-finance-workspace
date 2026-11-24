@@ -96,12 +96,14 @@ entry.index({ company: 1, importKey: 1 }, { unique: true, partialFilterExpressio
 
 const integration = new Schema({
   company: reference,
-  kind: { type: String, enum: ['ai', 'mcp'], required: true },
+  kind: { type: String, enum: ['ai', 'mcp', 'mcp-access'], required: true },
   key: { type: String, required: true },
   name: String,
   secret: { type: String, select: false },
+  tokenHash: { type: String, select: false },
 }, { timestamps: true });
 integration.index({ company: 1, kind: 1, key: 1 }, { unique: true });
+integration.index({ tokenHash: 1 }, { unique: true, partialFilterExpression: { tokenHash: { $type: 'string' } } });
 
 export const Company = model('Company', company);
 export const User = model('User', user);

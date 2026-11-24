@@ -142,7 +142,7 @@ export function createApp() {
   api.get('/auth/google/callback', loginLimit, wrap(completeGoogle));
   api.get('/auth/google/setup', loginLimit, wrap(getGoogleSetup));
   api.post('/auth/google/setup', loginLimit, wrap(finishGoogleSetup));
-  registerIntegrationRoutes(api, { auth, admin, limit, wrap });
+  registerIntegrationRoutes(api, { auth, admin, limit, origin, wrap });
 
   api.patch('/auth/profile', auth, wrap(async (req, res) => {
     const { name, photo } = req.body;
