@@ -1,4 +1,4 @@
-import { ArrowDownToLine, ChevronLeft, ChevronRight, Edit3, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { ArrowDownToLine, ChevronLeft, ChevronRight, Edit3, FileUp, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { expenseCategories, incomeCategories } from '../../shared/constants.js';
 import { fundingCategory } from '../../shared/finance.js';
@@ -48,6 +48,7 @@ export function Transactions({ company, version, canEdit, open }) {
       <button className="button secondary" onClick={() => setShowActivity(true)}>Activity</button>
       {canEdit && <>
         <button className="button secondary" onClick={() => open({ kind: 'import' })}><Upload size={16} /> Import CSV</button>
+        <button className="button secondary bank-import-button" onClick={() => open({ kind: 'bank-import' })}><FileUp size={16} /> Import bank file</button>
         <button className="button primary" onClick={() => open({ kind: 'entry' })}><Plus size={18} /> Add transaction</button>
       </>}
     </PageTitle>
@@ -164,6 +165,91 @@ export function ImportModal({ close, complete }) {
       <label className="checkbox-label"><input type="checkbox" checked={newBatch} onChange={(event) => setNewBatch(event.target.checked)} /> Import as a new batch if this file represents separate payments</label>
       <ErrorBox>{error}</ErrorBox>
       <div className="modal-actions"><button type="button" className="button secondary" onClick={close}>Cancel</button><button className="button primary" disabled={busy}>{busy ? 'Importing…' : 'Import CSV'}</button></div>
+    </form>
+  </Modal>;
+}
+
+export function BankImportModal({ company, close, complete }) {
+  const [file, setFile] = useState(null);
+  const [order, setOrder] = useState(company.currency === 'USD' ? 'mdy' : 'dmy');
+  const [password, setPassword] = useState('');
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [tables, setTables] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function review(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const { bankTransactions, readBankFile } = await import('./bank-import.js');
+      const source = tables ?? await readBankFile(file, password);
+      setTables(source);
+      setNeedsPassword(false);
+      setPassword('');
+      setPreview(bankTransactions(source, company, order));
+    } catch (failure) {
+      setNeedsPassword(failure.name === 'BankPdfPasswordError');
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const { imported, skipped } = await api('/transactions/import/bank', { method: 'POST', body: { records: preview.records } });
+      complete(`Imported ${imported} transaction${imported === 1 ? '' : 's'}.${skipped ? ` Skipped ${skipped} already imported.` : ''}`);
+    } catch (failure) {
+      setError(failure.status === 413 ? 'These transactions are too large for one import. Export a shorter date range and try again.' : failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Modal title={preview ? 'Review bank transactions' : 'Import bank file'}
+    description={preview ? file.name : `Upload a bank statement, transaction sheet, or balance sheet with transaction details in ${company.currency}.`}
+    className={preview ? 'bank-import-preview' : undefined} close={() => { if (!busy) close(); }}>
+    <form className="form-stack" onSubmit={preview ? save : review} aria-busy={busy}>
+      {preview && <>
+        <p>{preview.records.length} transaction{preview.records.length === 1 ? '' : 's'} to import.{preview.skipped ? ` Skipped ${preview.skipped} zero-amount rows.` : ''}</p>
+        <div className="table-scroll bank-preview-table" tabIndex={0} role="region" aria-label="Extracted transactions">
+          <table><thead><tr><th>Transaction</th><th className="numeric">Amount</th></tr></thead>
+            <tbody>{preview.records.map(({ date, description, notes, type, amount }, index) => <tr key={index}>
+              <td><div className="table-description"><span>{description}<small>{dateLabel(date)}{notes && ` · ${notes}`}</small></span></div></td>
+              <td className={`numeric amount ${type === 'income' ? 'positive' : ''}`}>{type === 'income' ? '+' : '−'}{money(Math.round(Number(amount) * 100), company.currency, 2)}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <p>Check the dates and amounts against your file. You can edit categories after import.</p>
+      </>}
+      <div className="form-stack bank-file-fields" hidden={Boolean(preview)}>
+        <label>Bank file<input type="file" accept=".csv,.xlsx,.pdf,text/csv,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          disabled={busy} onChange={(event) => {
+            setFile(event.target.files?.[0] ?? null);
+            setTables(null);
+            setNeedsPassword(false);
+            setPassword('');
+            setError('');
+          }} /><small>PDF, Excel (.xlsx), or CSV · Up to 5 MB and 1,000 transactions</small></label>
+        <label>Date order in file<select value={order} disabled={busy} onChange={(event) => { setOrder(event.target.value); setError(''); }}>
+          <option value="dmy">Day / month / year</option><option value="mdy">Month / day / year</option>
+        </select></label>
+        {needsPassword && <label>PDF password<input type="password" autoComplete="off" required value={password} disabled={busy}
+          onChange={(event) => setPassword(event.target.value)} /><small>The password is used in your browser to open the file.</small></label>}
+        <p>Opening balances, closing balances, and totals are skipped. For scanned PDFs, use the bank’s Excel or CSV export.</p>
+      </div>
+      <ErrorBox>{error}</ErrorBox>
+      <div className="modal-actions">
+        {preview && <button type="button" className="button secondary" disabled={busy} onClick={() => { setPreview(null); setError(''); }}>Back</button>}
+        <button type="button" className="button secondary" disabled={busy} onClick={close}>Cancel</button>
+        <button className="button primary" disabled={busy || !file}>{preview ? (busy ? 'Importing…' : 'Import transactions') : (busy ? 'Reading file…' : 'Review transactions')}</button>
+      </div>
     </form>
   </Modal>;
 }

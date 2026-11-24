@@ -5,7 +5,7 @@ import { Dashboard } from './dashboard.jsx';
 import { IntegrationPage } from './integrations.jsx';
 import { Alerts, Analytics, Reports, Runway, Settings } from './pages.jsx';
 import { Profile } from './profile.jsx';
-import { EntryModal, ImportModal, Transactions } from './transactions.jsx';
+import { BankImportModal, EntryModal, ImportModal, Transactions } from './transactions.jsx';
 import { Avatar, Brand, Empty, ErrorBox } from './ui.jsx';
 
 const workspacePages = {
@@ -119,6 +119,7 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     </div>
     {modal?.kind === 'entry' && <EntryModal record={modal.record} company={company} close={() => setModal(null)} complete={complete} />}
     {modal?.kind === 'import' && <ImportModal close={() => setModal(null)} complete={complete} />}
+    {modal?.kind === 'bank-import' && <BankImportModal company={company} close={() => setModal(null)} complete={complete} />}
     {toast && <div className="toast" role="status">{toast}<button className="icon-button" onClick={() => setToast('')} aria-label="Dismiss message"><X size={16} /></button></div>}
   </div>;
 }

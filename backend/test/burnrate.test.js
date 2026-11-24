@@ -133,6 +133,7 @@ test('verification, tenant boundaries, roles, ledger, CSV, runway, alerts and ex
   const joined = await viewer.request('/auth/invitation', 200, 'POST', { token: linkToken(invitation.link), name: 'Viewer', password });
   assert.equal(joined.user.role, 'viewer');
   await viewer.request('/transactions', 403, 'POST', expense);
+  await viewer.request('/transactions/import/bank', 403, 'POST', { records: [] });
   await viewer.request('/company', 403, 'PATCH', { threshold: 8 });
   await viewer.request('/team', 403);
   assert.equal((await viewer.request('/transactions', 200)).total, 4);
@@ -158,6 +159,27 @@ test('verification, tenant boundaries, roles, ledger, CSV, runway, alerts and ex
   await viewer.request('/auth/me', 401);
   await admin.request('/auth/logout', 204, 'POST');
   await admin.request('/auth/me', 401);
+});
+
+test('reviewed bank transactions are validated together, imported once and recorded in the ledger activity', async () => {
+  const owner = await register('BankImport');
+  const endpoint = '/transactions/import/bank';
+  const fee = { type: 'expense', description: 'Statement fee', amount: '15.25', date };
+  const payment = { type: 'income', description: 'Statement deposit', amount: '200.00', date, notes: 'Reference 0012' };
+  await owner.request(endpoint, 400, 'POST', { records: [fee, { ...payment, amount: '-200.00' }] });
+  assert.equal((await owner.request('/transactions', 200)).total, 0);
+  const results = await Promise.all([1, 2].map(() => owner.request(endpoint, 200, 'POST', { records: [fee, payment, fee] })));
+  assert.equal(results.reduce((count, result) => count + result.imported, 0), 3);
+  assert.equal(results.reduce((count, result) => count + result.skipped, 0), 3);
+  const ledger = await owner.request('/transactions', 200);
+  assert.deepEqual(ledger.totals, { income: 20000, expense: 3050, netChange: 16950 });
+  assert.equal(ledger.records.filter(({ category }) => category === 'Other').length, 2);
+  const deposit = ledger.records.find(({ type }) => type === 'income');
+  assert.equal(deposit.category, 'Other income');
+  assert.equal(deposit.notes, payment.notes);
+  const { activity } = await owner.request('/transactions/activity', 200);
+  assert.equal(activity.length, 3);
+  assert.ok(activity.every(({ action, by }) => action === 'imported' && by.name === 'BankImport'));
 });
 
 test('cash reflects ledger changes after a closing date and totals span filtered pages', async () => {

@@ -108,6 +108,7 @@ small { font-size: .82em; }
 .page-title h1 { font-size: clamp(28px, 3.3vw, 42px); font-weight: 820; letter-spacing: -.05em; line-height: 1.14; }
 .page-title p { color: var(--muted); margin-top: 7px; font-size: 13px; line-height: 1.55; }
 .page-actions { flex-shrink: 0; display: flex; gap: 9px; align-items: center; }
+.page-actions:has(.bank-import-button) { flex-shrink: 1; flex-wrap: wrap; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 39px; border: 1px solid transparent; border-radius: 9px; padding: 0 14px; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .button.primary { background: var(--accent); color: #fff; }
 .button.primary:hover:not(:disabled) { background: var(--accent-dark); }
@@ -417,6 +418,12 @@ dialog::backdrop { background: #26253f66; }
 .modal-actions { display: flex; flex-wrap: wrap; gap: 7px; justify-content: flex-end; margin-top: 3px; }
 .modal-actions .text-danger { margin-right: auto; }
 .template-link { justify-self: start; }
+.bank-file-fields[hidden] { display: none; }
+.bank-import-preview { width: min(100% - 26px, 730px); }
+.bank-import-preview .modal-title p, .bank-preview-table .table-description { overflow-wrap: anywhere; }
+.bank-preview-table { max-height: 42vh; overflow: auto; border: 1px solid #f0f0f5; border-radius: 8px; }
+.bank-preview-table .table-description { min-width: 0; }
+.bank-preview-table th { position: sticky; top: 0; }
 .toast { position: fixed; z-index: 25; bottom: 16px; right: 16px; display: flex; align-items: center; gap: 9px; background: #2c2b43; color: white; font-size: 12px; border-radius: 9px; padding: 3px 4px 3px 12px; box-shadow: 0 5px 18px #2922403d; max-width: calc(100% - 32px); }
 .toast .icon-button { color: white; }
 .toast .icon-button:hover { color: var(--ink); }

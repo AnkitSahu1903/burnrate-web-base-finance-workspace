@@ -101,6 +101,22 @@ function csvHeaders(headings) {
   return headers;
 }
 
+async function saveImportedEntries(req, entries, batchId = '') {
+  const batch = digest(JSON.stringify([batchId, entries]));
+  const importedAt = new Date();
+  const result = await Entry.bulkWrite(entries.map((entry, index) => ({
+    updateOne: {
+      filter: { company: req.company._id, importKey: `${batch}:${index}` },
+      update: { $setOnInsert: { ...entry, createdAt: importedAt, updatedAt: importedAt, expiresAt: req.company.expiresAt,
+        createdBy: actorOf(req.user), revision: 0, activity: [eventFor(req.user, 'imported')] } },
+      upsert: true,
+      timestamps: false,
+    },
+  })), { ordered: false });
+  if (req.company.runwayEmail && result.upsertedCount) queueRunwayEmail(req.company._id);
+  return { imported: result.upsertedCount, skipped: entries.length - result.upsertedCount };
+}
+
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
@@ -380,19 +396,25 @@ export function createApp() {
       }
     }
     const batchId = req.body.batchId === undefined ? '' : string(req.body.batchId, 'Import batch', 64);
-    const batch = digest(JSON.stringify([batchId, entries]));
-    const importedAt = new Date();
-    const result = await Entry.bulkWrite(entries.map((entry, index) => ({
-      updateOne: {
-        filter: { company: req.company._id, importKey: `${batch}:${index}` },
-        update: { $setOnInsert: { ...entry, createdAt: importedAt, updatedAt: importedAt, expiresAt: req.company.expiresAt,
-          createdBy: actorOf(req.user), revision: 0, activity: [eventFor(req.user, 'imported')] } },
-        upsert: true,
-        timestamps: false,
-      },
-    })), { ordered: false });
-    if (req.company.runwayEmail && result.upsertedCount) queueRunwayEmail(req.company._id);
-    res.json({ imported: result.upsertedCount, skipped: records.length - result.upsertedCount });
+    res.json(await saveImportedEntries(req, entries, batchId));
+  }));
+
+  api.post('/transactions/import/bank', auth, editor, wrap(async (req, res) => {
+    const { records } = req.body;
+    if (!Array.isArray(records) || !records.length || records.length > 1000) {
+      deny(400, 'Include 1–1,000 transactions per bank import.');
+    }
+    const entries = records.map((record, index) => {
+      try {
+        const type = choice(record?.type, ['income', 'expense'], 'transaction type');
+        return entryFields({ date: record.date, description: record.description, amount: record.amount, notes: record.notes,
+          type, category: type === 'income' ? 'Other income' : 'Other' }, req.company);
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error;
+        deny(400, `Bank transaction ${index + 1}: ${error.message}`);
+      }
+    });
+    res.json(await saveImportedEntries(req, entries));
   }));
 
   api.patch('/company', auth, admin, wrap(async (req, res) => {

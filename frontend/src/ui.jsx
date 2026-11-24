@@ -38,7 +38,7 @@ export function Empty({ title, children }) {
   return <div className="empty"><strong>{title}</strong>{children && <p>{children}</p>}</div>;
 }
 
-export function Modal({ title, description, close, children }) {
+export function Modal({ title, description, close, children, className }) {
   const ref = useRef(null);
   const headingId = useId();
   useEffect(() => {
@@ -50,7 +50,7 @@ export function Modal({ title, description, close, children }) {
       previous?.focus();
     };
   }, []);
-  return <dialog ref={ref} aria-labelledby={headingId} onCancel={(event) => { event.preventDefault(); close(); }} onClick={(event) => {
+  return <dialog ref={ref} className={className} aria-labelledby={headingId} onCancel={(event) => { event.preventDefault(); close(); }} onClick={(event) => {
     if (event.target === ref.current) close();
   }}>
     <div className="modal-body">
