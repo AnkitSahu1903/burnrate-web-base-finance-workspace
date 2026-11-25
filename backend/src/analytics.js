@@ -1,10 +1,10 @@
 import { Entry } from './models.js';
 import { categories } from '../../shared/constants.js';
-import { businessDay, fundingCategory, project } from '../../shared/finance.js';
+import { businessDay, nonOperatingCategories, project } from '../../shared/finance.js';
 
 export { project } from '../../shared/finance.js';
 export const activeEntries = { deletedAt: null };
-export const operatingEntries = { ...activeEntries, excludeFromBurn: { $ne: true }, category: { $ne: fundingCategory } };
+export const operatingEntries = { ...activeEntries, excludeFromBurn: { $ne: true }, category: { $nin: nonOperatingCategories } };
 
 const DAY = 86_400_000;
 export const monthStart = (date, offset = 0) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1));
@@ -25,20 +25,23 @@ async function cashPosition(company, cutoff) {
   const afterClosing = company.cashAsOf ? { $gte: ['$date', nextUtcDay(company.cashAsOf)] } : true;
   const totals = await Entry.aggregate([
     { $match: { company: company._id, ...activeEntries, date: { $lt: cutoff } } },
-    { $group: { _id: '$type', all: { $sum: '$cents' }, later: { $sum: { $cond: [afterClosing, '$cents', 0] } } } },
+    { $group: { _id: { type: '$type', name: '$category' }, cents: { $sum: '$cents' }, count: { $sum: 1 },
+      later: { $sum: { $cond: [afterClosing, '$cents', 0] } } } },
   ]);
   const ledger = blank();
   const sinceClosing = blank();
-  for (const { _id, all, later } of totals) {
-    ledger[_id] = all;
-    sinceClosing[_id] = later;
-  }
+  const transactionCategories = totals.map(({ _id, cents, count, later }) => {
+    ledger[_id.type] += cents;
+    sinceClosing[_id.type] += later;
+    return { ..._id, cents, count };
+  });
   const { income, expense } = sinceClosing;
   const netChange = income - expense;
   const reconciled = company.cashCents ?? 0;
   return {
-    balance: reconciled + netChange, reconciled, reconciledAsOf, income, expense, netChange,
-    ledger: { ...ledger, balance: ledger.income - ledger.expense },
+    cash: { balance: reconciled + netChange, reconciled, reconciledAsOf, income, expense, netChange,
+      ledger: { ...ledger, balance: ledger.income - ledger.expense } },
+    transactionCategories,
   };
 }
 
@@ -70,7 +73,7 @@ export async function summarize(company, months = 6, now = new Date()) {
   const previousStart = monthStart(now, -1);
   const priorCutoff = new Date(Math.min(+currentStart, +previousStart + now.getUTCDate() * DAY));
 
-  const [[stats], cash, hadEarlierActivity] = await Promise.all([Entry.aggregate([
+  const [[stats], { cash, transactionCategories }, hadEarlierActivity] = await Promise.all([Entry.aggregate([
     { $match: { company: company._id, ...operatingEntries, date: { $gte: earliest, $lt: nextDay } } },
     { $facet: {
       monthly: [
@@ -117,6 +120,7 @@ export async function summarize(company, months = 6, now = new Date()) {
   return {
     asOf: now.toISOString().slice(0, 10),
     cash,
+    transactionCategories,
     current,
     previous,
     trend: Array.from({ length: months }, (_, index) => monthAt(index - months + 1)),

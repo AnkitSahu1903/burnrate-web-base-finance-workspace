@@ -1,8 +1,9 @@
 import { ArrowDownToLine, ChevronLeft, ChevronRight, CircleCheck, Edit3, FileUp, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { expenseCategories, incomeCategories } from '../../shared/constants.js';
-import { fundingCategory } from '../../shared/finance.js';
-import { api, cashFlowLabel, dateLabel, money, today, useData } from './api.js';
+import { nonOperatingCategories } from '../../shared/finance.js';
+import { fallbackCategory } from '../../shared/transaction-category.js';
+import { api, cashFlowLabel, dateLabel, money, signedMoney, today, useData } from './api.js';
 import { CategoryIcon, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
 
 export function Ledger({ records, currency, canEdit, open }) {
@@ -16,6 +17,30 @@ export function Ledger({ records, currency, canEdit, open }) {
       {canEdit && <td className="table-action"><button className="icon-button" title="Edit transaction" aria-label={`Edit ${item.description}`} onClick={() => open(item)}><Edit3 size={16} /></button></td>}
     </tr>)}</tbody>
   </table></div>;
+}
+
+export function TransactionBreakdown({ rows, currency, title, description }) {
+  if (!rows?.length) return null;
+  const groups = ['income', 'expense'].map((type) => {
+    const categories = rows.filter((row) => row.type === type).sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name));
+    return { type, categories, total: categories.reduce((sum, category) => sum + category.cents, 0) };
+  });
+  const net = groups[0].total - groups[1].total;
+  return <section className="panel transaction-breakdown">
+    <div className="panel-heading">
+      <div><h2>{title}</h2><p>{description}</p></div>
+      <div className="breakdown-net"><span>Net cash movement</span><strong data-flow={Math.sign(net)}>{signedMoney(net, currency)}</strong></div>
+    </div>
+    <div className="breakdown-columns">
+      {groups.map(({ type, categories, total }) => <div className="breakdown-group" key={type}>
+        <h3>{type === 'income' ? 'Money in' : 'Money out'} <span>{money(total, currency)}</span></h3>
+        {categories.length ? <ul>{categories.map(({ name, cents, count }) => <li key={name}>
+          <span>{name}<small>{count} {count === 1 ? 'transaction' : 'transactions'}{nonOperatingCategories.includes(name) && ' · Excluded from burn'}</small></span>
+          <strong>{money(cents, currency)}</strong>
+        </li>)}</ul> : <p>No {type === 'income' ? 'inflows' : 'outflows'}</p>}
+      </div>)}
+    </div>
+  </section>;
 }
 
 export function Transactions({ company, version, canEdit, open }) {
@@ -88,11 +113,12 @@ export function EntryModal({ record, company, close, complete }) {
   const [type, setType] = useState(record?.type || 'expense');
   const [category, setCategory] = useState(record?.category || '');
   const [date, setDate] = useState(record?.date ?? today(company));
-  const [excludeFromBurn, setExcludeFromBurn] = useState(Boolean(record?.excludeFromBurn) && record?.category !== fundingCategory);
+  const [excludeFromBurn, setExcludeFromBurn] = useState(Boolean(record?.excludeFromBurn) && !nonOperatingCategories.includes(record?.category));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState(false);
   const options = type === 'expense' ? expenseCategories : incomeCategories;
+  const automaticExclusion = nonOperatingCategories.includes(category);
   const closingDate = company.cashAsOf?.slice(0, 10);
   const cashImpact = closingDate && date <= closingDate ?
     `This transaction updates the bank cash reserve. The statement-adjusted estimate uses the closing balance from ${dateLabel(closingDate)} for this date.` :
@@ -124,8 +150,8 @@ export function EntryModal({ record, company, close, complete }) {
           <label>Date<input type="date" name="date" min="1900-01-01" max={today(company)} value={date} onChange={(event) => setDate(event.target.value)} required /></label>
         </div>
         {date && <p>{cashImpact}</p>}
-        <label className="checkbox-label"><input type="checkbox" checked={excludeFromBurn || category === fundingCategory} disabled={category === fundingCategory} onChange={(event) => setExcludeFromBurn(event.target.checked)} /> Exclude from operating burn and runway</label>
-        {category === fundingCategory && <p>Funding and loan transactions affect cash reserves and are automatically excluded from operating results.</p>}
+        <label className="checkbox-label"><input type="checkbox" checked={excludeFromBurn || automaticExclusion} disabled={automaticExclusion} onChange={(event) => setExcludeFromBurn(event.target.checked)} /> Exclude from operating burn and runway</label>
+        {automaticExclusion && <p>This category counts toward cash movement and is excluded from operating burn and runway.</p>}
         {record?.createdBy && <p>Added by {record.createdBy.name}{record.updatedBy ? ` · Last changed by ${record.updatedBy.name}` : ''}</p>}
         <label>Notes (optional)<textarea name="notes" rows="3" maxLength={500} defaultValue={record?.notes} /></label>
         <ErrorBox>{error}</ErrorBox>
@@ -178,7 +204,22 @@ export function BankImportModal({ company, close, complete }) {
   const [error, setError] = useState('');
   const [working, setWorking] = useState('');
   const issues = validation?.issues ?? [];
-  const approved = Boolean(validation?.records.length);
+  const records = validation?.records ?? [];
+  const approved = records.length > 0;
+  const categories = new Map();
+  let reviewCount = 0;
+  for (const { type, category, amount } of records) {
+    const key = `${type}:${category}`;
+    const group = categories.get(key) ?? { type, name: category, cents: 0, count: 0 };
+    group.cents += Math.round(Number(amount) * 100);
+    group.count++;
+    categories.set(key, group);
+    if (category === fallbackCategory(type)) reviewCount++;
+  }
+
+  function changeCategory(index, category) {
+    setValidation((current) => ({ ...current, records: current.records.map((record, row) => row === index ? { ...record, category } : record) }));
+  }
 
   async function checkFile(selectedFile, pdfPassword) {
     setWorking('checking');
@@ -216,7 +257,7 @@ export function BankImportModal({ company, close, complete }) {
     setWorking('saving');
     setError('');
     try {
-      const { imported, skipped } = await api('/transactions/import/bank', { method: 'POST', body: { records: validation.records } });
+      const { imported, skipped } = await api('/transactions/import/bank', { method: 'POST', body: { records } });
       complete(`Imported ${imported} transaction${imported === 1 ? '' : 's'}.${skipped ? ` Skipped ${skipped} already imported.` : ''}`);
     } catch (failure) {
       setError(failure.status === 413 ? 'These transactions are too large for one import. Export a shorter date range and try again.' : failure.message);
@@ -234,10 +275,10 @@ export function BankImportModal({ company, close, complete }) {
       {needsPassword && <label>PDF password<input type="password" autoComplete="off" required value={password} disabled={Boolean(working)}
         onChange={(event) => setPassword(event.target.value)} /><small>The password is used in your browser to open the file.</small></label>}
       <div className="bank-validation-status" role="status">
-        {working === 'checking' && <p className="form-note">Checking file…</p>}
+        {working === 'checking' && <p className="form-note">Analyzing transactions…</p>}
         {approved && <div className="bank-approval"><CircleCheck size={18} aria-hidden="true" /><div>
-          <strong>File approved</strong>
-          <p>{validation.records.length} transaction{validation.records.length === 1 ? '' : 's'} ready to import.{validation.skipped ? ` Skipped ${validation.skipped} zero-amount rows.` : ''}</p>
+          <strong>{records.length} {records.length === 1 ? 'transaction' : 'transactions'} ready for review</strong>
+          {validation.skipped > 0 && <p>Skipped {validation.skipped} zero-amount {validation.skipped === 1 ? 'row' : 'rows'}.</p>}
         </div></div>}
       </div>
       {issues.length > 0 && <div className="bank-file-issues">
@@ -253,16 +294,21 @@ export function BankImportModal({ company, close, complete }) {
         </button>}
       </div>}
       {approved && <>
+        <TransactionBreakdown rows={[...categories.values()]} currency={company.currency} title="File summary" description="Totals across the transactions below" />
+        {reviewCount > 0 && <p>Review {reviewCount} {reviewCount === 1 ? 'transaction' : 'transactions'} in Other or Other income.</p>}
         <div className="table-scroll bank-preview-table" tabIndex={0} role="region" aria-label="Extracted transactions">
-          <table><thead><tr><th>Transaction</th><th className="numeric">Amount</th></tr></thead>
-            <tbody>{validation.records.map(({ date, description, notes, type, amount }, index) => <tr key={index}>
+          <table><thead><tr><th>Transaction</th><th>Category</th><th className="numeric">Amount</th></tr></thead>
+            <tbody>{records.map(({ date, description, notes, type, amount, category }, index) => <tr key={index}>
               <td><div className="table-description"><span>{description}<small>{dateLabel(date)}{notes && ` · ${notes}`}</small></span></div></td>
+              <td><select aria-label={`Category for ${description}, row ${index + 1}`} value={category} disabled={Boolean(working)}
+                onChange={(event) => changeCategory(index, event.target.value)}>
+                {(type === 'income' ? incomeCategories : expenseCategories).map((name) => <option key={name}>{name}</option>)}
+              </select></td>
               <td className={`numeric amount ${type === 'income' ? 'positive' : ''}`}>{type === 'income' ? '+' : '−'}{money(Math.round(Number(amount) * 100), company.currency, 2)}</td>
             </tr>)}</tbody>
           </table>
         </div>
         {validation.assumedDateOrder && <p>Dates that could be read in two ways use your workspace convention ({validation.assumedDateOrder === 'mdy' ? 'month/day/year' : 'day/month/year'}).</p>}
-        <p>Review the transactions before importing. You can edit categories afterward.</p>
       </>}
       {!file && <p>Opening balances, closing balances, and totals are skipped. For scanned PDFs, use the bank’s Excel or CSV export.</p>}
       <ErrorBox>{error}</ErrorBox>

@@ -1,5 +1,5 @@
 import { expenseCategories, incomeCategories } from '../../shared/constants.js';
-import { businessDay, fundingCategory } from '../../shared/finance.js';
+import { businessDay, nonOperatingCategories } from '../../shared/finance.js';
 
 export class HttpError extends Error {
   constructor(status, message, code) {
@@ -79,7 +79,7 @@ export function entryFields(input, company) {
     description: string(input.description, 'Description', 120),
     cents: cents(input.amount),
     notes: string(input.notes ?? '', 'Notes', 500, 0),
-    excludeFromBurn: category === fundingCategory || /^(true|yes|1|on)$/i.test(String(input.excludeFromBurn ?? input.excludefromburn ?? false)),
+    excludeFromBurn: nonOperatingCategories.includes(category) || /^(true|yes|1|on)$/i.test(String(input.excludeFromBurn ?? input.excludefromburn ?? false)),
   };
 }
 

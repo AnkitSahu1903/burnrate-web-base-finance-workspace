@@ -9,7 +9,7 @@ import { monthStart, project, summarize } from '../src/analytics.js';
 import { Company, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from '../src/models.js';
 import { digest, hashPassword, token } from '../src/auth.js';
 import { checkRunwayEmail } from '../src/notifications.js';
-import { businessDay, fundingCategory, moneyLocale } from '../../shared/finance.js';
+import { businessDay, fundingCategory, moneyLocale, transferCategory } from '../../shared/finance.js';
 
 const dbName = `burnrate_test_${randomUUID().replaceAll('-', '')}`;
 const password = 'test-only-password';
@@ -165,21 +165,43 @@ test('reviewed bank transactions are validated together, imported once and recor
   const owner = await register('BankImport');
   const endpoint = '/transactions/import/bank';
   const fee = { type: 'expense', description: 'Statement fee', amount: '15.25', date };
-  const payment = { type: 'income', description: 'Statement deposit', amount: '200.00', date, notes: 'Reference 0012' };
+  const payment = { type: 'income', description: 'Statement deposit', amount: '200.00', date, notes: 'Reference 0012', category: 'Sales' };
+  const transfer = { type: 'expense', description: 'Transfer between our accounts', amount: '50.00', date };
+  const funding = { type: 'income', description: 'Loan proceeds', amount: '100.00', date: '2020-01-02' };
   await owner.request(endpoint, 400, 'POST', { records: [fee, { ...payment, amount: '-200.00' }] });
+  await owner.request(endpoint, 400, 'POST', { records: [fee, { ...payment, category: 'Travel' }] });
   assert.equal((await owner.request('/transactions', 200)).total, 0);
-  const results = await Promise.all([1, 2].map(() => owner.request(endpoint, 200, 'POST', { records: [fee, payment, fee] })));
-  assert.equal(results.reduce((count, result) => count + result.imported, 0), 3);
-  assert.equal(results.reduce((count, result) => count + result.skipped, 0), 3);
+  const records = [fee, payment, fee, transfer, funding];
+  const results = await Promise.all([1, 2].map(() => owner.request(endpoint, 200, 'POST', { records })));
+  assert.equal(results.reduce((count, result) => count + result.imported, 0), 5);
+  assert.equal(results.reduce((count, result) => count + result.skipped, 0), 5);
+  assert.deepEqual(await owner.request(endpoint, 200, 'POST', { records: [{ ...fee, category: 'Operations' }, ...records.slice(1)] }), { imported: 0, skipped: 5 });
   const ledger = await owner.request('/transactions', 200);
   assert.deepEqual(ledger.totals, { income: 20000, expense: 3050, netChange: 16950 });
-  assert.equal(ledger.records.filter(({ category }) => category === 'Other').length, 2);
-  const deposit = ledger.records.find(({ type }) => type === 'income');
-  assert.equal(deposit.category, 'Other income');
+  assert.equal(ledger.cashMovement, 21950);
+  assert.equal(ledger.records.filter(({ category }) => category === 'Bank fees').length, 2);
+  const deposit = ledger.records.find(({ description }) => description === payment.description);
+  assert.equal(deposit.category, 'Sales');
   assert.equal(deposit.notes, payment.notes);
+  assert.ok(ledger.records.find(({ category }) => category === transferCategory).excludeFromBurn);
+  const analytics = await owner.request('/analytics?months=3', 200);
+  assert.equal(analytics.current.expense, 3050);
+  assert.equal(analytics.cash.ledger.balance, 21950);
+  assert.deepEqual(analytics.categories.map(({ name, cents }) => [name, cents]), [['Bank fees', 3050]]);
+  assert.deepEqual(analytics.transactionCategories.sort((a, b) => a.name.localeCompare(b.name)), [
+    { type: 'expense', name: 'Bank fees', cents: 3050, count: 2 },
+    { type: 'income', name: fundingCategory, cents: 10000, count: 1 },
+    { type: 'expense', name: transferCategory, cents: 5000, count: 1 },
+    { type: 'income', name: 'Sales', cents: 20000, count: 1 },
+  ]);
   const { activity } = await owner.request('/transactions/activity', 200);
-  assert.equal(activity.length, 3);
+  assert.equal(activity.length, 5);
   assert.ok(activity.every(({ action, by }) => action === 'imported' && by.name === 'BankImport'));
+
+  const legacy = { type: 'expense', description: 'AWS hosting', amount: '45.00', date };
+  const csv = `description,category,date,amount,type\n${legacy.description},Other,${date},${legacy.amount},expense\n`;
+  await owner.request('/transactions/import', 200, 'POST', { csv });
+  assert.deepEqual(await owner.request(endpoint, 200, 'POST', { records: [legacy] }), { imported: 0, skipped: 1 });
 });
 
 test('cash reflects ledger changes after a closing date and totals span filtered pages', async () => {

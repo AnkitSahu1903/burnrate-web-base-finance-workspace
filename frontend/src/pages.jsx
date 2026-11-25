@@ -4,6 +4,7 @@ import { roles } from '../../shared/constants.js';
 import { businessDay, project } from '../../shared/finance.js';
 import { api, cashFlowLabel, dateLabel, money, projectedMonthlyCashLabel, runwayLabel, signedMoney, today, useData } from './api.js';
 import { Categories, Trends } from './dashboard.jsx';
+import { TransactionBreakdown } from './transactions.jsx';
 import { Empty, ErrorBox, Forward, Modal, PageTitle } from './ui.jsx';
 
 export function Analytics({ stats, company, months, setMonths }) {
@@ -17,6 +18,7 @@ export function Analytics({ stats, company, months, setMonths }) {
       <Trends stats={stats} currency={company.currency} months={months} setMonths={setMonths} quarterly={quarterly} />
       <div className="analytics-category"><div className="section-controls"><div className="segmented" aria-label="Category chart style"><button className={!bar ? 'selected' : ''} aria-pressed={!bar} onClick={() => setBar(false)}>Donut</button><button className={bar ? 'selected' : ''} aria-pressed={bar} onClick={() => setBar(true)}>Bar</button></div></div><Categories stats={stats} currency={company.currency} bar={bar} /></div>
     </div>
+    <TransactionBreakdown rows={stats.transactionCategories} currency={company.currency} title="Cash movement by category" description="All recorded transactions" />
     <section className="panel recent-panel"><div className="panel-heading"><div><h2>Monthly cash flow</h2><p>Recorded income minus expenses for each month</p></div></div>
       <div className="table-scroll"><table><thead><tr><th>Month</th><th className="numeric">Expenses</th><th className="numeric">Income</th><th className="numeric">Net cash flow</th></tr></thead>
         <tbody>{[...stats.trend].reverse().map((row) => <tr key={row.month}><td>{dateLabel(row.month, { month: 'long', year: 'numeric' })}{row.month === stats.current.month && <small className="table-note">Month to date</small>}</td><td className="numeric amount">{money(row.expense, company.currency, 2)}</td><td className="numeric amount">{money(row.income, company.currency, 2)}</td><td className="numeric amount" data-flow={Math.sign(-row.net)}>{money(-row.net, company.currency, 2)}</td></tr>)}</tbody>
@@ -101,12 +103,6 @@ export function Runway({ stats, company }) {
       <p>{money(current.expense, currency)} in expenses and {money(current.income, currency)} in income resulted in <b data-flow="-1">{signedMoney(-current.net, currency)}</b> in net cash flow this month.</p>
       <dl>{categories.map(({ name, cents }) => <div key={name}><dt>{name}</dt><dd>{money(cents, currency)}</dd></div>)}</dl>
     </section>}
-    <section className="panel explanatory">
-      <h2>How the forecast works</h2>
-      <p>Runway divides available cash by projected operating cash burn. It uses the bank cash reserve from recorded transactions, or the closing balance from Settings adjusted for cash in and out after the closing date.</p>
-      <p>The forecast uses up to three completed months and gives more weight to recent months. Before the first month closes, it uses the current month’s pace.</p>
-      <p>Completed months used <strong>{forecast.historyMonths}</strong></p>
-    </section>
   </>;
 }
 

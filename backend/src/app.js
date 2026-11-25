@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { currencies } from '../../shared/constants.js';
 import { businessDay, countsInBurn, workspaceTimeZones } from '../../shared/finance.js';
+import { classifyTransaction, fallbackCategory } from '../../shared/transaction-category.js';
 import { cents, choice, dateValue, emailAddress, entryFields, HttpError, passwordValue, profilePhoto, string } from './validation.js';
 import { Company, Entry, PendingSignup, Session, User } from './models.js';
 import { authenticate, beginSession, deliverLink, digest, endSession, hashPassword, identity, mailState, matchPassword, permit, token, tokenExpiry } from './auth.js';
@@ -101,8 +102,10 @@ function csvHeaders(headings) {
   return headers;
 }
 
-async function saveImportedEntries(req, entries, batchId = '') {
-  const batch = digest(JSON.stringify([batchId, entries]));
+async function saveImportedEntries(req, entries, { batchId = '', bank = false } = {}) {
+  // Bank import identity uses the original default categories so retries and existing imports match.
+  const identityEntries = bank ? entries.map((entry) => ({ ...entry, category: fallbackCategory(entry.type), excludeFromBurn: false })) : entries;
+  const batch = digest(JSON.stringify([batchId, identityEntries]));
   const importedAt = new Date();
   const result = await Entry.bulkWrite(entries.map((entry, index) => ({
     updateOne: {
@@ -396,7 +399,7 @@ export function createApp() {
       }
     }
     const batchId = req.body.batchId === undefined ? '' : string(req.body.batchId, 'Import batch', 64);
-    res.json(await saveImportedEntries(req, entries, batchId));
+    res.json(await saveImportedEntries(req, entries, { batchId }));
   }));
 
   api.post('/transactions/import/bank', auth, editor, wrap(async (req, res) => {
@@ -407,14 +410,15 @@ export function createApp() {
     const entries = records.map((record, index) => {
       try {
         const type = choice(record?.type, ['income', 'expense'], 'transaction type');
-        return entryFields({ date: record.date, description: record.description, amount: record.amount, notes: record.notes,
-          type, category: type === 'income' ? 'Other income' : 'Other' }, req.company);
+        const { date, description, amount, notes } = record;
+        const category = record.category ?? classifyTransaction({ type, description, notes });
+        return entryFields({ date, description, amount, notes, type, category }, req.company);
       } catch (error) {
         if (!(error instanceof HttpError)) throw error;
         deny(400, `Bank transaction ${index + 1}: ${error.message}`);
       }
     });
-    res.json(await saveImportedEntries(req, entries));
+    res.json(await saveImportedEntries(req, entries, { bank: true }));
   }));
 
   api.patch('/company', auth, admin, wrap(async (req, res) => {

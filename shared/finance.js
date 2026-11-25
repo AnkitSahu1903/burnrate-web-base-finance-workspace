@@ -1,5 +1,7 @@
 export const fundingCategory = 'Funding / Loan';
-export const countsInBurn = (entry) => !entry.excludeFromBurn && entry.category !== fundingCategory;
+export const transferCategory = 'Internal transfers';
+export const nonOperatingCategories = [fundingCategory, transferCategory];
+export const countsInBurn = (entry) => !entry.excludeFromBurn && !nonOperatingCategories.includes(entry.category);
 export const workspaceTimeZones = ['UTC', 'Asia/Kolkata'];
 export const workspaceTimeZone = (company) => company?.timeZone || (company?.currency === 'INR' ? 'Asia/Kolkata' : 'UTC');
 export const moneyLocale = (currency) => currency === 'INR' ? 'en-IN' : 'en';

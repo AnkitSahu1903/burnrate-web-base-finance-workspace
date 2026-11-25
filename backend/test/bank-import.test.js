@@ -17,12 +17,18 @@ test('a bank spreadsheet imports dated debits and credits and skips its balances
   const statement = workbook.addWorksheet('Account activity');
   statement.addRows([
     ['Account statement'],
-    ['Transaction Date', 'Value Date', 'Narration', 'Chq./Ref.No.', 'Withdrawal Amt.', 'Deposit Amt.', 'Closing Balance'],
+    ['Transaction Date', 'Value Date', 'Narration', 'Chq./Ref.No.', 'Withdrawal Amt.', 'Deposit Amt.', 'Closing Balance', 'Category', 'GL Account', 'Payee', 'Notes'],
     ['01/07/2024', '', 'Opening Balance', '', '', 1000, 1000],
     [new Date('2024-07-02'), new Date('2024-07-03'), 'Bank charge', '0012', 40.50, '', 959.50],
     ['03-Jul-24', '', 'Client payment', '', '', '₹1,25,000.75', 125960.25],
     ['04/07/2024', '', 'Memo only', '', '0.00', '', 125960.25],
-    ['', '', 'Totals', '', 40.50, 125000.75, 125960.25],
+    ['05/07/2024', '', 'Payment', '', 100, '', 125860.25, '', 'Staff salaries'],
+    ['06/07/2024', '', 'Online payment', '', 30, '', 125830.25, '', '', 'Google Ads'],
+    ['07/07/2024', '', 'Monthly payment', '', 20, '', 125810.25, 'Software', 'Office expenses'],
+    ['08/07/2024', '', 'Credit received', '', '', 11, 125821.25, '', '', '', 'Refund for unused supplies'],
+    ['09/07/2024', '', 'UPI 0123456789', '', 5, '', 125816.25],
+    ['', '', 'Totals', '', 195.50, 125011.75, 125816.25],
+    ['09/07/2024', '', 'Total current assets', '', '', 125816.25],
   ]);
   const result = bankTransactions(await readWorkbook(workbook), company);
   assert.deepEqual(result.issues, []);
@@ -30,7 +36,13 @@ test('a bank spreadsheet imports dated debits and credits and skips its balances
   assert.deepEqual(movements(result), [
     ['2024-07-02', 'Bank charge', 'expense', '40.50', 'Reference 0012'],
     ['2024-07-03', 'Client payment', 'income', '125000.75', ''],
+    ['2024-07-05', 'Payment', 'expense', '100.00', ''],
+    ['2024-07-06', 'Online payment', 'expense', '30.00', ''],
+    ['2024-07-07', 'Monthly payment', 'expense', '20.00', ''],
+    ['2024-07-08', 'Credit received', 'income', '11.00', ''],
+    ['2024-07-09', 'UPI 0123456789', 'expense', '5.00', ''],
   ]);
+  assert.deepEqual(result.records.map(({ category }) => category), ['Bank fees', 'Services', 'Payroll', 'Marketing', 'Software', 'Refunds', 'Other']);
 });
 
 test('bank CSV supports signed amounts and infers date order from the transaction rows', async () => {
@@ -50,6 +62,7 @@ test('bank CSV supports signed amounts and infers date order from the transactio
     ['2024-07-05', 'Cash back', 'income', '25.00', ''],
     ['2024-07-15', 'Month-end fee', 'expense', '10.00', ''],
   ]);
+  assert.deepEqual(result.records.map(({ category }) => category), ['Other', 'Refunds', 'Other', 'Refunds', 'Other']);
   const invalidCurrency = bankTransactions(tables, { currency: 'USD' });
   assert.deepEqual(invalidCurrency.records, []);
   assert.deepEqual(invalidCurrency.issues[0], { location: 'CSV line 3', field: 'Currency', message: 'Use the workspace currency (USD).' });
@@ -165,9 +178,11 @@ test('a password-protected bank PDF keeps the debit and credit columns aligned a
   await assert.rejects(pdfTables(new Uint8Array(data), getDocument), { name: 'BankPdfPasswordError' });
   await assert.rejects(pdfTables(new Uint8Array(data), getDocument, 'wrong-password'), { name: 'BankPdfPasswordError' });
   const tables = await pdfTables(new Uint8Array(data), getDocument, 'opening-password');
-  assert.deepEqual(movements(bankTransactions(tables, company)), [
+  const result = bankTransactions(tables, company);
+  assert.deepEqual(movements(result), [
     ['2024-07-02', 'Office supplies second line', 'expense', '1234.00', ''],
     ['2024-07-03', 'Client payment', 'income', '225000.00', ''],
     ['2024-07-04', 'Bank charge', 'expense', '40.50', ''],
   ]);
+  assert.deepEqual(result.records.map(({ category }) => category), ['Operations', 'Services', 'Bank fees']);
 });

@@ -1,4 +1,5 @@
 import { businessDay } from '../../shared/finance.js';
+import { classifyTransaction } from '../../shared/transaction-category.js';
 
 export const bankFileLimit = 5_000_000;
 const rowLimit = 12_000;
@@ -6,8 +7,8 @@ const transactionLimit = 1000;
 const missingDetails = 'No transaction details found. Upload a statement or a balance sheet with dated transaction rows, descriptions, and debit/credit or amount columns.';
 
 const headings = {
-  date: ['transaction date', 'txn date', 'txn dt', 'tran date', 'tran dt', 'trans date', 'transaction datetime', 'date', 'posting date', 'post date', 'booking date', 'value date', 'value dt'],
-  description: ['description', 'transaction description', 'narration', 'transaction narration', 'particulars', 'transaction particulars', 'transaction details', 'txn details', 'details', 'remarks', 'transaction remarks', 'memo', 'payee', 'merchant', 'name'],
+  date: ['transaction date', 'txn date', 'txn dt', 'tran date', 'tran dt', 'trans date', 'transaction datetime', 'date', 'posting date', 'post date', 'booking date', 'entry date', 'value date', 'value dt'],
+  description: ['description', 'transaction description', 'line description', 'narration', 'transaction narration', 'particulars', 'transaction particulars', 'transaction details', 'txn details', 'details', 'remarks', 'transaction remarks', 'memo', 'transaction memo', 'payee', 'merchant', 'vendor', 'counterparty', 'name'],
   debit: ['debit', 'debits', 'dr', 'debit dr', 'debit amount', 'debit amt', 'withdrawal', 'withdrawals', 'withdrawal dr', 'withdrawal amount', 'withdrawal amt', 'amount withdrawn', 'money out', 'paid out'],
   credit: ['credit', 'credits', 'cr', 'credit cr', 'credit amount', 'credit amt', 'deposit', 'deposits', 'deposit cr', 'deposit amount', 'deposit amt', 'amount deposited', 'money in', 'paid in'],
   amount: ['amount', 'transaction amount', 'txn amount', 'signed amount', 'net amount'],
@@ -15,6 +16,10 @@ const headings = {
   direction: ['type', 'transaction type', 'direction', 'dr cr', 'cr dr', 'debit credit', 'credit debit'],
   reference: ['reference', 'reference number', 'ref', 'ref no', 'chq ref no', 'cheque number', 'cheque no', 'chq no', 'transaction id', 'txn id', 'utr'],
   currency: ['currency', 'currency code', 'ccy'],
+  category: ['category', 'transaction category', 'expense category', 'income category', 'classification'],
+  account: ['account name', 'ledger account', 'gl account', 'general ledger account', 'account'],
+  counterparty: ['counterparty', 'payee', 'merchant', 'vendor', 'payer'],
+  notes: ['notes', 'transaction notes', 'additional details'],
 };
 
 const headingText = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -134,7 +139,9 @@ function movement(cells, columns, currency, problem) {
   return { type: amount.direction ?? direction ?? (amount.cents < 0 ? 'expense' : 'income'), cents: Math.abs(amount.cents) };
 }
 
-const isSummary = (value) => /^(?:(?:opening|closing|beginning|ending|starting|previous|brought forward|carried forward) balance|balance (?:brought forward|carried forward|b\/f|c\/f)|brought forward|carried forward|b\/f|c\/f|(?:grand |sub\s*)?totals?|total (?:debits?|credits?|withdrawals?|deposits?|movement|balance)(?: amount)?)(?:$|\s*[:–—]|\s+as (?:of|on)\b)/i.test(String(value ?? '').trim());
+const isStatementSummary = /^(?:(?:opening|closing|beginning|ending|starting|previous|brought forward|carried forward) balance|balance (?:brought forward|carried forward|b\/f|c\/f)|brought forward|carried forward|b\/f|c\/f|(?:grand |sub\s*)?totals?|total (?:debits?|credits?|withdrawals?|deposits?|movement|balance)(?: amount)?)(?:$|\s*[:–—]|\s+as (?:of|on|at)\b)/i;
+const isBalanceSheetTotal = /^total (?:(?:non[- ]?current|current|fixed|net) )?(?:assets|liabilities|equity|liabilities and equity|income|revenue|expenses)$/i;
+const isSummary = (value) => isStatementSummary.test(value) || isBalanceSheetTotal.test(value);
 const cellText = (value) => String(value ?? '').trim();
 const amountFields = (columns) => columns.debit >= 0 || columns.credit >= 0 ? ['debit', 'credit'] : ['amount'];
 
@@ -164,7 +171,7 @@ function transactionRows(table) {
     }
     const value = cells[columns.date];
     const description = cellText(cells[columns.description]);
-    if (isSummary(value) || (isSummary(description) && (!value || !/^totals?$/i.test(description)))) continue;
+    if (isSummary(cellText(value)) || (isSummary(description) && (!value || !/^total$/i.test(description)))) continue;
     const hasAmount = amountFields(columns).some((field) => {
       const text = cellText(cells[columns[field]]);
       return text && !/^[-−–—]+$/.test(text);
@@ -215,12 +222,15 @@ export function bankTransactions(tables, company) {
       if (!hasAmount) problem('Amount', 'Enter a debit, credit, or signed amount.');
       const amount = hasAmount ? movement(cells, columns, company.currency, problem) : null;
       const reference = cellText(cells[columns.reference]);
+      const sourceNotes = cellText(cells[columns.notes]);
       const notes = [description.slice(120).trim(), reference && `Reference ${reference}`].filter(Boolean).join('\n');
       if (notes.length > 500) problem('Description and reference', 'Shorten these fields so the generated notes are at most 500 characters.');
       if (issues.length !== start) continue;
       if (!amount.cents) { skipped++; continue; }
       usedFallback ||= !orders.size && row.dmy && row.mdy && row.dmy !== row.mdy;
-      records.push({ date, description: description.slice(0, 120).trim(), type: amount.type, amount: (amount.cents / 100).toFixed(2), notes });
+      const category = classifyTransaction({ type: amount.type, description, notes: sourceNotes,
+        sourceCategory: cells[columns.category], account: cells[columns.account], counterparty: cells[columns.counterparty] });
+      records.push({ date, description: description.slice(0, 120).trim(), type: amount.type, amount: (amount.cents / 100).toFixed(2), notes, category });
     }
   }
   const hasTransactions = sheets.some(({ rows }) => rows.length);

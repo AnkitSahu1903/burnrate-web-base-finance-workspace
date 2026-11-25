@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { cashFlowLabel, dateLabel, money, projectedMonthlyCashLabel, runwayLabel, shortMoney, signedMoney } from './api.js';
 import { Delta, Empty, Forward, PageTitle } from './ui.jsx';
-import { Ledger } from './transactions.jsx';
+import { Ledger, TransactionBreakdown } from './transactions.jsx';
 
 const scenarioLabels = { 15: 'Higher costs', 0: 'Current plan', '-15': 'Reduced costs' };
 const scenarioTones = { 'cash-positive': 'positive', balanced: 'balanced', depleted: 'alert', insufficient: 'unknown' };
@@ -167,6 +167,7 @@ export function Dashboard({ stats, company, months, setMonths, recent, canEdit, 
       <Trends stats={stats} currency={currency} months={months} setMonths={setMonths} />
       <Categories stats={stats} currency={currency} />
     </div>
+    <TransactionBreakdown rows={stats.transactionCategories} currency={currency} title="Cash movement by category" description="All recorded transactions" />
     <section className="panel recent-panel">
       <div className="panel-heading"><div><h2>Recent transactions</h2><p>The latest activity in your workspace</p></div><Forward href="#transactions">View all</Forward></div>
       <Ledger records={recent} currency={currency} canEdit={canEdit} open={edit} />
