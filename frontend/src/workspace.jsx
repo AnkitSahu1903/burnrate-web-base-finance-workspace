@@ -2,7 +2,8 @@ import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, Chevro
 import { useEffect, useRef, useState } from 'react';
 import { useData } from './api.js';
 import { Dashboard } from './dashboard.jsx';
-import { Alerts, Analytics, Reports, Runway, Settings } from './pages.jsx';
+import { Alerts, Analytics, Runway, Settings } from './pages.jsx';
+import { Reports } from './reports.jsx';
 import { Profile } from './profile.jsx';
 import { BankImportModal, EntryModal, ImportModal, Transactions } from './transactions.jsx';
 import { Avatar, Brand, Empty, ErrorBox } from './ui.jsx';
@@ -94,7 +95,7 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   const complete = (message) => { setModal(null); changed(); setToast(message); };
   let content;
   if (route === 'transactions') content = <Transactions company={company} version={version} canEdit={canEdit} open={setModal} />;
-  else if (route === 'reports') content = <Reports company={company} />;
+  else if (route === 'reports') content = <Reports company={company} version={version} />;
   else if (route === 'settings') content = <Settings session={session} cash={stats.data?.cash} replace={replace} refreshed={changed} notice={setToast} />;
   else if (route === 'profile') content = <Profile session={session} replace={replace} notice={setToast} googleEnabled={options.googleEnabled} result={token} />;
   else if (stats.error) content = <div className="panel panel-padding"><ErrorBox>{stats.error}</ErrorBox><button className="button secondary" onClick={changed}>Retry</button></div>;

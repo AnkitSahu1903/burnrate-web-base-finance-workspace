@@ -55,11 +55,13 @@ export function cents(value, { allowZero = false, allowNegative = false } = {}) 
   return negative && result !== 0 ? -result : result;
 }
 
+export const earliestTransactionYear = 1900;
+
 export function dateValue(input) {
   if (typeof input !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input)) invalid('Use a date in YYYY-MM-DD format.');
   const date = new Date(`${input}T00:00:00.000Z`);
-  if (Number.isNaN(+date) || date.toISOString().slice(0, 10) !== input || date.getUTCFullYear() < 1900) {
-    invalid('Enter a valid date from 1900 onward.');
+  if (Number.isNaN(+date) || date.toISOString().slice(0, 10) !== input || date.getUTCFullYear() < earliestTransactionYear) {
+    invalid(`Enter a valid date from ${earliestTransactionYear} onward.`);
   }
   return date;
 }

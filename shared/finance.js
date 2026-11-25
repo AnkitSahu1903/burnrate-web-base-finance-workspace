@@ -5,6 +5,7 @@ export const countsInBurn = (entry) => !entry.excludeFromBurn && !nonOperatingCa
 export const workspaceTimeZones = ['UTC', 'Asia/Kolkata'];
 export const workspaceTimeZone = (company) => company?.timeZone || (company?.currency === 'INR' ? 'Asia/Kolkata' : 'UTC');
 export const moneyLocale = (currency) => currency === 'INR' ? 'en-IN' : 'en';
+export const monthStart = (date, offset = 0) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1));
 
 export function businessDay(company, now = new Date()) {
   const parts = new Intl.DateTimeFormat('en', {

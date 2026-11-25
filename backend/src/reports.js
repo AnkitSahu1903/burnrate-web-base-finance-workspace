@@ -1,21 +1,46 @@
 import ExcelJS from 'exceljs';
 import { categories, roles } from '../../shared/constants.js';
 import { businessDay, countsInBurn } from '../../shared/finance.js';
+import { reportScopes } from '../../shared/report-scopes.js';
 import { activeEntries, monthStart, nextUtcDay, summarize } from './analytics.js';
 import { Entry } from './models.js';
 
 const isoDate = (date) => date.toISOString().slice(0, 10);
 const emptyTotals = () => ({ income: 0, expense: 0 });
 const netCash = ({ income, expense }) => income - expense;
+const salesCategory = 'Sales';
+const scopeFilters = { all: {}, sales: { type: 'income', category: salesCategory }, income: { type: 'income' }, expense: { type: 'expense' } };
 
-export async function buildReport(company, months, now = new Date()) {
+export async function reportHistory(company, now = new Date()) {
+  const day = businessDay(company, now);
+  const groups = await Entry.aggregate([
+    { $match: { company: company._id, ...activeEntries, date: { $lt: nextUtcDay(day) } } },
+    { $group: {
+      _id: {
+        month: { $dateToString: { format: '%Y-%m', date: '$date' } },
+        scope: { $cond: [{ $and: [{ $eq: ['$type', 'income'] }, { $eq: ['$category', salesCategory] }] }, 'sales', '$type'] },
+      },
+      firstDate: { $min: '$date' }, count: { $sum: 1 }, cents: { $sum: '$cents' },
+    } },
+    { $sort: { firstDate: 1 } },
+  ]);
+  const first = groups[0]?.firstDate;
+  return {
+    asOf: isoDate(day),
+    firstDate: first ? isoDate(first) : null,
+    maxMonths: first ? (day.getUTCFullYear() - first.getUTCFullYear()) * 12 + day.getUTCMonth() - first.getUTCMonth() + 1 : 0,
+    months: groups.map(({ _id, firstDate, count, cents }) => ({ ..._id, firstDate: isoDate(firstDate), count, cents })),
+  };
+}
+
+export async function buildReport(company, months, now = new Date(), scope = 'all') {
   const day = businessDay(company, now);
   const start = months === 'all' ? null : monthStart(day, 1 - months);
   const dateFilter = { $lt: nextUtcDay(day) };
   if (start) dateFilter.$gte = start;
-  const [{ asOf, cash, forecast, current }, records] = await Promise.all([
-    summarize(company, 3, now),
-    Entry.find({ company: company._id, ...activeEntries, date: dateFilter })
+  const [snapshot, records] = await Promise.all([
+    scope === 'all' ? summarize(company, 3, now) : null,
+    Entry.find({ company: company._id, ...activeEntries, ...scopeFilters[scope], date: dateFilter })
       .sort({ date: 1, createdAt: 1, _id: 1 })
       .select('date description category type cents notes excludeFromBurn createdBy updatedBy -_id').lean(),
   ]);
@@ -33,10 +58,10 @@ export async function buildReport(company, months, now = new Date()) {
     const included = countsInBurn(record);
     const month = date.slice(0, 7);
     if (!monthly.has(month)) monthly.set(month, emptyTotals());
-    if (included) {
+    if (scope !== 'all' || included) {
       monthly.get(month)[record.type] += record.cents;
       totals[record.type] += record.cents;
-      if (record.type === 'expense') spending.set(record.category, (spending.get(record.category) ?? 0) + record.cents);
+      if (scope === 'all' && record.type === 'expense') spending.set(record.category, (spending.get(record.category) ?? 0) + record.cents);
     }
     return { ...record, date, excludeFromBurn: !included };
   });
@@ -44,9 +69,16 @@ export async function buildReport(company, months, now = new Date()) {
     name, cents, color: categories.find((category) => category.name === name)?.color ?? '#9a97ae',
   })).sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name));
 
+  const asOf = isoDate(day);
+  const period = { start: start ? isoDate(start) : entries[0]?.date ?? null, end: asOf, key: months === 'all' ? 'all' : `${months}m` };
+  if (scope !== 'all') {
+    const type = scope === 'expense' ? 'expense' : 'income';
+    return { scope, asOf, period, entries, cents: totals[type], trend: [...monthly].map(([month, amounts]) => ({ month, cents: amounts[type] })) };
+  }
+  const { cash, forecast, current } = snapshot;
   return {
-    asOf, cash, forecast, currentBurn: current.net > 0 ? -current.net : 0,
-    period: { start: start ? isoDate(start) : entries[0]?.date ?? null, end: asOf, key: months === 'all' ? 'all' : `${months}m` },
+    scope, asOf, cash, forecast, currentBurn: current.net > 0 ? -current.net : 0,
+    period,
     totals: { ...totals, net: netCash(totals) },
     trend: [...monthly].map(([month, amounts]) => ({ month, ...amounts, net: netCash(amounts) })),
     categories: breakdown,
@@ -59,7 +91,10 @@ export function reportRunway(forecast) {
   return { 'cash-positive': 'Cash-positive', balanced: 'Break-even', insufficient: 'Insufficient history' }[forecast.status];
 }
 
-export const reportFilename = (report, extension) => `burnrate-financial-report-${report.period.key}-${report.asOf}.${extension}`;
+export const reportFilename = (report, extension) => {
+  const scope = report.scope === 'all' ? '' : `-${report.scope}`;
+  return `burnrate-financial-report${scope}-${report.period.key}-${report.asOf}.${extension}`;
+};
 
 const amountFormat = '#,##0.00;[Red](#,##0.00)';
 const signedAmountFormat = '+#,##0.00;-#,##0.00;0.00';
@@ -82,9 +117,7 @@ function sheet(workbook, name, headings, widths, amounts) {
   return worksheet;
 }
 
-export async function sendExcel(res, company, report, user) {
-  const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'BurnRate';
+function addFinancialSheets(workbook, company, report, user) {
   const { asOf, cash, currentBurn, forecast, period, totals } = report;
   const bankReserve = cash.reconciledAsOf ? cash.reconciled / 100 : 'Not recorded';
   const overview = sheet(workbook, 'Summary', ['BurnRate financial report', ''], [39, 32], []);
@@ -117,6 +150,28 @@ export async function sendExcel(res, company, report, user) {
   trend.addRows(report.trend.map((row) => [row.month, row.expense / 100, row.income / 100, row.net / 100]));
   const spend = sheet(workbook, 'Category breakdown', ['Expense category', 'Spend'], [26, 22], [2]);
   spend.addRows(report.categories.map((row) => [row.name, row.cents / 100]));
+}
+
+function addScopedSheets(workbook, company, report, user) {
+  const { asOf, period, scope, entries, cents, trend } = report;
+  const overview = sheet(workbook, 'Summary', [reportScopes[scope], ''], [26, 36], []);
+  overview.mergeCells('A1:B1');
+  overview.addRows([
+    [company.name], ['Report date', asOf], ['Currency', company.currency],
+    ['Generated by', `${user.name} (${roles[user.role]})`], [],
+    ['Reporting period start', period.start ?? 'No transactions'], ['Reporting period end', period.end],
+    ['Transactions', entries.length], ['Total amount', cents / 100],
+  ]);
+  overview.getCell('B10').numFmt = amountFormat;
+  const monthly = sheet(workbook, 'Monthly totals', ['Month', 'Amount'], [16, 19], [2]);
+  monthly.addRows(trend.map((row) => [row.month, row.cents / 100]));
+}
+
+export async function sendExcel(res, company, report, user) {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'BurnRate';
+  if (report.scope === 'all') addFinancialSheets(workbook, company, report, user);
+  else addScopedSheets(workbook, company, report, user);
 
   function transactionSheet(name) {
     const worksheet = sheet(workbook, name, ['Date', 'Description', 'Category', 'Type', 'Amount', 'Notes', 'In burn', 'Added by', 'Last changed by'], [15, 39, 21, 14, 20, 44, 15, 25, 25], [5]);

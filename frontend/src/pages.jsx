@@ -1,7 +1,7 @@
-import { AlertTriangle, ArrowDownToLine, ArrowRight, Bell, CalendarDays, ChartNoAxesCombined, ChartPie, CheckCircle2, FileSpreadsheet, FileText, Hourglass, ListOrdered, ShieldCheck, SlidersHorizontal, Trash2, UserPlus, Wallet } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, ArrowRight, Bell, CheckCircle2, Hourglass, ShieldCheck, SlidersHorizontal, Trash2, UserPlus, Wallet } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { roles } from '../../shared/constants.js';
-import { businessDay, project } from '../../shared/finance.js';
+import { project } from '../../shared/finance.js';
 import { api, cashFlowLabel, dateLabel, money, projectedMonthlyCashLabel, runwayLabel, signedMoney, today, useData } from './api.js';
 import { Categories, Trends } from './dashboard.jsx';
 import { TransactionBreakdown } from './transactions.jsx';
@@ -144,124 +144,6 @@ export function Alerts({ stats, company }) {
       {stats.alerts.length ? stats.alerts.map((alert) => <article className="alert-row" key={alert.id}><span className={`feature-icon ${alert.level === 'critical' ? 'orange' : 'purple'}`}><AlertTriangle size={20} /></span><div><h3>{alert.title}</h3><p>{alert.message}</p></div><Forward href={alert.id === 'runway' ? '#runway' : '#analytics'}>Review</Forward></article>) :
         <Empty title={stats.forecast.status === 'insufficient' ? 'Waiting for forecast data' : 'No active alerts'}>{stats.forecast.status === 'insufficient' ? 'Record operating transactions to start calculating runway alerts.' : 'Runway and spending are within the alert limits.'}</Empty>}
     </section>
-  </>;
-}
-
-export function Reports({ company }) {
-  const [months, setMonths] = useState('3');
-  const [encryptPdf, setEncryptPdf] = useState(false);
-  const [busy, setBusy] = useState('');
-  const [error, setError] = useState('');
-  const [protectedReport, setProtectedReport] = useState(null);
-  const pendingDownload = useRef(null);
-  const end = businessDay(company);
-  const endDate = end.toISOString().slice(0, 10);
-  const startDate = months === 'all' ? null : new Date(Date.UTC(
-    end.getUTCFullYear(), end.getUTCMonth() + 1 - Number(months), 1,
-  )).toISOString().slice(0, 10);
-
-  useEffect(() => () => pendingDownload.current?.abort(), []);
-
-  async function download(format) {
-    if (pendingDownload.current) return;
-    const controller = new AbortController();
-    pendingDownload.current = controller;
-    const { signal } = controller;
-    const encrypted = format === 'pdf' && encryptPdf;
-    const query = new URLSearchParams({ months });
-    if (encrypted) query.set('encrypted', 'true');
-    setError('');
-    setBusy(format);
-    try {
-      const res = await fetch(`/api/reports/${format}?${query}`, { signal });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        throw new Error(data?.message || 'Could not download the report.');
-      }
-      const password = res.headers.get('X-Report-Password');
-      if (encrypted && (!/^[A-Za-z0-9]{8}$/.test(password || '') || !res.headers.get('content-type')?.startsWith('application/pdf'))) {
-        throw new Error('Could not download a password-protected PDF. Try again.');
-      }
-      const filename = res.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] || `burnrate-financial-report.${format}`;
-      const blob = await res.blob();
-      if (signal.aborted) return;
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = filename;
-      anchor.hidden = true;
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      if (encrypted) setProtectedReport({ filename, password });
-    } catch (failure) {
-      if (!signal.aborted) setError(failure.message);
-    } finally {
-      pendingDownload.current = null;
-      if (!signal.aborted) setBusy('');
-    }
-  }
-  return <>
-    <PageTitle title="Reports" description="Export your workspace finances as a PDF report or an Excel workbook." />
-    <div className="reports-layout">
-      <section className="panel report-card" aria-labelledby="report-export-title" aria-busy={Boolean(busy)}>
-        <h2 id="report-export-title">Export financial report</h2>
-        <div className="report-period">
-          <span className="feature-icon purple" aria-hidden="true"><CalendarDays size={21} /></span>
-          <div className="report-period-copy">
-            <label htmlFor="report-duration">Report duration</label>
-            <p id="report-coverage" aria-live="polite">
-              {!startDate && 'All records through '}
-              {startDate && startDate !== endDate && <><time dateTime={startDate}>{dateLabel(startDate)}</time> to </>}
-              <time dateTime={endDate}>{dateLabel(endDate)}</time>
-            </p>
-          </div>
-          <select id="report-duration" aria-describedby="report-coverage" value={months} onChange={(event) => setMonths(event.target.value)} disabled={Boolean(busy)}>
-            <option value="1">1 month</option>
-            <option value="2">2 months</option>
-            <option value="3">3 months</option>
-            <option value="all">All records</option>
-          </select>
-        </div>
-        <div className="report-formats">
-          <section className="report-format report-format-pdf" aria-labelledby="report-pdf-title">
-            <span className="feature-icon purple" aria-hidden="true"><FileText size={21} /></span>
-            <h3 id="report-pdf-title">PDF report</h3>
-            <p>A formatted report for sharing or printing, with optional password protection.</p>
-            <fieldset className="report-protection" disabled={Boolean(busy)}>
-              <legend>PDF protection</legend>
-              <div className="report-protection-options">
-                <label><input type="radio" name="pdf-protection" checked={!encryptPdf} onChange={() => setEncryptPdf(false)} /> No password</label>
-                <label><input type="radio" name="pdf-protection" checked={encryptPdf} onChange={() => setEncryptPdf(true)} /> Encrypted</label>
-              </div>
-            </fieldset>
-            <button type="button" className="button primary" disabled={Boolean(busy)} onClick={() => download('pdf')}><ArrowDownToLine size={16} aria-hidden="true" />{busy === 'pdf' ? 'Preparing PDF…' : 'Download PDF'}</button>
-          </section>
-          {protectedReport && <div className="report-password" role="status">
-            <div><strong>PDF password</strong><p>Enter this password to open {protectedReport.filename}.</p></div>
-            <code>{protectedReport.password}</code>
-          </div>}
-          <section className="report-format report-format-excel" aria-labelledby="report-excel-title">
-            <span className="feature-icon green" aria-hidden="true"><FileSpreadsheet size={21} /></span>
-            <h3 id="report-excel-title">Excel workbook</h3>
-            <p>An editable workbook for filtering records, comparing months, and analyzing expenses.</p>
-            <button type="button" className="button secondary" disabled={Boolean(busy)} onClick={() => download('xlsx')}><ArrowDownToLine size={16} aria-hidden="true" />{busy === 'xlsx' ? 'Preparing Excel…' : 'Download Excel'}</button>
-          </section>
-        </div>
-        <ErrorBox>{error}</ErrorBox>
-      </section>
-      <aside className="report-guide" aria-labelledby="report-guide-title">
-        <h2 id="report-guide-title">What’s inside</h2>
-        <p>Included in both formats</p>
-        <ul>
-          <li><span className="report-guide-icon" aria-hidden="true"><Wallet size={18} /></span><div><h3>Cash and runway</h3><p>Estimated cash reserve, current burn, and projected runway as of the report date.</p></div></li>
-          <li><span className="report-guide-icon" aria-hidden="true"><ChartNoAxesCombined size={18} /></span><div><h3>Cash flow</h3><p>Operating income, expenses, and net cash flow by month for the selected period.</p></div></li>
-          <li><span className="report-guide-icon" aria-hidden="true"><ChartPie size={18} /></span><div><h3>Expense breakdown</h3><p>Operating expenses grouped by category.</p></div></li>
-          <li><span className="report-guide-icon" aria-hidden="true"><ListOrdered size={18} /></span><div><h3>Transaction ledger</h3><p>Income and expense records in the selected period.</p></div></li>
-        </ul>
-      </aside>
-    </div>
   </>;
 }
 

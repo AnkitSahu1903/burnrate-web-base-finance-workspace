@@ -1,13 +1,12 @@
 import { Entry } from './models.js';
 import { categories } from '../../shared/constants.js';
-import { businessDay, nonOperatingCategories, project } from '../../shared/finance.js';
+import { businessDay, monthStart, nonOperatingCategories, project } from '../../shared/finance.js';
 
-export { project } from '../../shared/finance.js';
+export { monthStart, project } from '../../shared/finance.js';
 export const activeEntries = { deletedAt: null };
 export const operatingEntries = { ...activeEntries, excludeFromBurn: { $ne: true }, category: { $nin: nonOperatingCategories } };
 
 const DAY = 86_400_000;
-export const monthStart = (date, offset = 0) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1));
 const key = (date) => date.toISOString().slice(0, 7);
 const blank = () => ({ expense: 0, income: 0 });
 export const nextUtcDay = (date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1));

@@ -4,6 +4,7 @@ import { after, before, test } from 'node:test';
 import { once } from 'node:events';
 import ExcelJS from 'exceljs';
 import mongoose from 'mongoose';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { createApp } from '../src/app.js';
 import { monthStart, project, summarize } from '../src/analytics.js';
 import { Company, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from '../src/models.js';
@@ -74,6 +75,15 @@ async function register(name) {
   await client.request('/auth/verify', 200, 'POST', verification);
   await client.request('/auth/verify', 400, 'POST', verification);
   await requestLogin(client, email);
+  return client;
+}
+
+async function clientFor(company, name, role) {
+  const user = await User.create({ company: company._id, name, email: `${name}@example.test`, role, verified: true });
+  const value = token();
+  await Session.create({ user: user._id, digest: digest(value), expiresAt: new Date(Date.now() + 60_000) });
+  const client = new Client();
+  client.cookie = `burnrate_session=${value}`;
   return client;
 }
 
@@ -540,6 +550,68 @@ test('PDF and Excel exports support each period and Excel includes the complete 
   await workspace.request('/reports/xlsx?months=everything', 400);
 });
 
+test('report periods follow recorded history and both formats export only the selected transactions', async () => {
+  const company = await Company.create({ name: 'Report filters' });
+  const workspace = await clientFor(company, 'report-admin', 'admin');
+  await new Client().request('/reports/history', 401);
+  assert.deepEqual(await workspace.request('/reports/history', 200), { asOf: date, firstDate: null, maxMonths: 0, months: [] });
+
+  const earliestMonth = monthStart(now, -18).toISOString().slice(0, 10);
+  const firstDate = `${earliestMonth.slice(0, 7)}-09`;
+  const rows = [
+    { date: firstDate, description: 'Archived product sale', type: 'income', category: 'Sales', amount: '80' },
+    { date, description: 'Current product sale', type: 'income', category: 'Sales', amount: '25', excludeFromBurn: true },
+    { date, description: 'Funding deposit', type: 'income', category: fundingCategory, amount: '50' },
+    { date, description: 'Equipment expense', type: 'expense', category: 'Operations', amount: '40' },
+  ];
+  for (const row of rows) await workspace.request('/transactions', 201, 'POST', row);
+  const hidden = { type: 'income', category: 'Sales', cents: 1000 };
+  const otherWorkspace = await Company.create({ name: 'Unrelated reports' });
+  await Entry.create([
+    { company: company._id, ...hidden, date: monthStart(now, -30), description: 'Deleted product sale', deletedAt: now },
+    { company: company._id, ...hidden, date: monthStart(now, 1), description: 'Future product sale' },
+    { company: otherWorkspace._id, ...hidden, date: monthStart(now, -30), description: 'Other workspace sale' },
+  ]);
+
+  const history = await workspace.request('/reports/history', 200);
+  assert.equal(history.firstDate, firstDate);
+  assert.equal(history.maxMonths, 19);
+  assert.deepEqual(history.months[0], { month: firstDate.slice(0, 7), scope: 'sales', firstDate, count: 1, cents: 8000 });
+  assert.equal(history.months.reduce((sum, row) => sum + row.count, 0), rows.length);
+
+  for (const [scope, period, expected, total] of [
+    ['sales', '19', [0, 1], 105], ['income', 'all', [0, 1, 2], 155], ['expense', '1', [3], 40],
+  ]) {
+    const query = `months=${period}&scope=${scope}`;
+    const excel = await workspace.request(`/reports/xlsx?${query}`, 200);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(Buffer.from(await excel.arrayBuffer()));
+    assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ['Summary', 'Monthly totals', 'Transactions']);
+    const summary = workbook.getWorksheet('Summary');
+    assert.equal(summary.getCell('B7').value, { '19': earliestMonth, all: firstDate, '1': `${date.slice(0, 7)}-01` }[period]);
+    assert.equal(summary.getCell('B9').value, expected.length);
+    assert.equal(summary.getCell('B10').value, total);
+    assert.deepEqual(workbook.getWorksheet('Transactions').getColumn(2).values.slice(2), expected.map((i) => rows[i].description));
+
+    const pdf = await workspace.request(`/reports/pdf?${query}`, 200);
+    assert.match(pdf.headers.get('content-disposition'), new RegExp(`-${scope}-`));
+    const loading = getDocument({ data: new Uint8Array(await pdf.arrayBuffer()), useSystemFonts: true });
+    try {
+      const document = await loading.promise;
+      const pages = await Promise.all(Array.from({ length: document.numPages }, (_, i) => document.getPage(i + 1)));
+      const contents = await Promise.all(pages.map((page) => page.getTextContent()));
+      const body = contents.flatMap(({ items }) => items.map(({ str }) => str)).join(' ');
+      for (const [index, row] of rows.entries()) assert.equal(body.includes(row.description), expected.includes(index));
+      assert.doesNotMatch(body, /Cash reserve, burn, and runway|Deleted product sale|Future product sale|Other workspace sale/);
+    } finally {
+      await loading.destroy();
+    }
+  }
+
+  await workspace.request('/reports/xlsx?scope=unknown', 400);
+  await workspace.request('/reports/xlsx?months=1000000', 400);
+});
+
 test('Integration connections protect credentials and isolate the workspace and signed-in Google account', async (t) => {
   const endpoint = 'https://tools.example.test/mcp';
   const encryptionKey = Buffer.alloc(32, 0xad);
@@ -737,14 +809,6 @@ test('Integration connections protect credentials and isolate the workspace and 
 test('BurnRate MCP tokens authenticate read-only tools for the issuing workspace and provider', async () => {
   const first = await Company.create({ name: 'MCP first workspace', cashCents: 123456 });
   const second = await Company.create({ name: 'MCP second workspace', cashCents: 900000 });
-  async function clientFor(company, name, role) {
-    const user = await User.create({ company: company._id, name, email: `${name}@example.test`, role, verified: true });
-    const value = token();
-    await Session.create({ user: user._id, digest: digest(value), expiresAt: new Date(Date.now() + 60_000) });
-    const client = new Client();
-    client.cookie = `burnrate_session=${value}`;
-    return client;
-  }
   const admin = await clientFor(first, 'mcp-admin', 'admin');
   const otherAdmin = await clientFor(second, 'mcp-other', 'admin');
   const viewer = await clientFor(first, 'mcp-viewer', 'viewer');

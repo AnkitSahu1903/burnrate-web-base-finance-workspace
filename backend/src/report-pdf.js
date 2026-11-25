@@ -3,6 +3,7 @@ import { randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { brandAccent, emberPath, flamePath } from '../../shared/brand.js';
 import { moneyLocale } from '../../shared/finance.js';
+import { reportScopes } from '../../shared/report-scopes.js';
 import { reportFilename, reportRunway } from './reports.js';
 
 const palette = {
@@ -42,7 +43,9 @@ export function sendPdf(res, company, report, { encrypted = false } = {}) {
   const width = right - left;
   const bottom = doc.page.height - 69;
   const companyName = pdfText(company.name);
-  const { cash, currentBurn, forecast, period, totals } = report;
+  const { period, scope } = report;
+  const fullReport = scope === 'all';
+  const visibleCategoryLimit = 7;
   const periodLabel = period.start ? `${dayLabel(period.start)} - ${dayLabel(period.end)}` : `Through ${dayLabel(period.end)}`;
   let page = 1;
   let cursor = 0;
@@ -113,7 +116,8 @@ export function sendPdf(res, company, report, { encrypted = false } = {}) {
     doc.fontSize(--titleSize);
   }
   write(companyName, left, 68, { font: 'Helvetica-Bold', size: titleSize, color: palette.white, width: titleWidth, lineGap: 0 });
-  write('FINANCIAL REPORT', left, 139, { font: 'Helvetica-Bold', size: 8.5, color: brandAccent, characterSpacing: 1.3 });
+  write(fullReport ? 'FINANCIAL REPORT' : reportScopes[scope].toUpperCase(), left, 139,
+    { font: 'Helvetica-Bold', size: 8.5, color: brandAccent, characterSpacing: 1.3 });
 
   const label = (value, x, y) => write(value, x, y, { font: 'Helvetica-Bold', color: palette.muted, size: 8, characterSpacing: 0.65 });
   label('REPORTING PERIOD', left, 182);
@@ -127,62 +131,73 @@ export function sendPdf(res, company, report, { encrypted = false } = {}) {
     write(title, left, y, { font: 'Helvetica-Bold', size: 15 });
   }
 
-  function metric(title, cents, x, cardWidth, bg, color) {
+  function metric(title, value, x, cardWidth, bg, color) {
     doc.roundedRect(x, 254, cardWidth, 62, 9).fill(bg);
     label(title, x + 12, 267);
-    const value = money(cents);
     type(20, 'Helvetica-Bold');
     const size = Math.min(20, 20 * (cardWidth - 24) / Math.max(1, doc.widthOfString(value)));
     write(value, x + 12, 285, { font: 'Helvetica-Bold', size, color, lineBreak: false });
   }
 
   section('Period overview', 231);
-  const cardWidth = (width - 20) / 3;
-  metric('OPERATING INCOME', totals.income, left, cardWidth, palette.mint, palette.forest);
-  metric('OPERATING EXPENSES', totals.expense, left + cardWidth + 10, cardWidth, palette.pale, palette.violet);
-  metric('NET OPERATING CASH FLOW', totals.net, left + (cardWidth + 10) * 2, cardWidth,
-    totals.net < 0 ? palette.rose : palette.pale, totals.net < 0 ? palette.red : palette.ink);
-
-  section('Cash reserve, burn, and runway', 340);
-  write(`Workspace snapshot as of ${dayLabel(report.asOf)}`, left, 361, { size: 9, color: palette.muted });
-  doc.roundedRect(left, 380, width, 136, 9).lineWidth(0.8).stroke(palette.line);
-  const inner = left + 13;
-  const mid = left + width / 2;
-  doc.moveTo(mid, 392).lineTo(mid, 504).lineWidth(0.7).stroke(palette.line);
-  label('LAST RECONCILED BANK RESERVE', inner, 393);
-  write(cash.reconciledAsOf ? signedMoney(cash.reconciled) : 'Not recorded', inner, 409,
-    { font: 'Helvetica-Bold', size: 17, width: width / 2 - 25, color: cash.reconciledAsOf ? amountColor(cash.reconciled) : palette.muted });
-  label('NET CASH BURN THIS MONTH', mid + 13, 393);
-  write(signedMoney(currentBurn), mid + 13, 409,
-    { font: 'Helvetica-Bold', size: 17, width: width / 2 - 25, color: amountColor(currentBurn) });
-  const runway = reportRunway(forecast);
-  const caption = (key, value, x, y, color) => {
-    write(key, x, y, { size: 9, color: palette.muted });
-    write(value, x + 128, y, { size: 9, font: 'Helvetica-Bold', color, width: width / 2 - 154, align: 'right' });
-  };
-  caption('Last reconciled date', dayLabel(cash.reconciledAsOf), inner, 438);
-  caption('Estimated current reserve', signedMoney(cash.balance), inner, 455, amountColor(cash.balance));
-  caption(cash.reconciledAsOf ? 'Cash movement since then' : 'Recorded cash movement', money(cash.netChange), inner, 472);
-  caption('Projected runway', typeof runway === 'number' ? `${runway} months` : runway, mid + 13, 438);
-  caption('Alert threshold', `${forecast.target.months} months`, mid + 13, 455);
-  caption('Projected monthly cash flow', forecast.net === null ? 'Unavailable' : money(-forecast.net), mid + 13, 472);
-  caption('Estimated depletion', dayLabel(forecast.depletion), mid + 13, 489);
-
-  section('Expense breakdown', 529);
-  const visibleCategories = report.categories.slice(0, 7);
-  if (!visibleCategories.length) write('No expenses in this reporting period.', left, 553, { color: palette.muted });
-  for (const [index, category] of visibleCategories.entries()) {
-    const y = 555 + index * 25;
-    const share = category.cents / totals.expense;
-    write(pdfText(category.name), left, y, { font: 'Helvetica-Bold', size: 9, width: 119 });
-    doc.roundedRect(left + 130, y + 2, 203, 6, 3).fill(palette.pale);
-    doc.roundedRect(left + 130, y + 2, Math.max(1, share * 203), 6, Math.min(3, share * 101.5)).fill(category.color);
-    write(`${Math.round(share * 100)}%`, left + 345, y, { color: palette.muted, size: 9, width: 38, align: 'right' });
-    write(money(category.cents), right - 117, y, { font: 'Helvetica-Bold', size: 9, width: 117, align: 'right' });
-  }
   const transactionCount = report.entries.length;
-  write(`${transactionCount.toLocaleString(moneyLocale(company.currency))} ${transactionCount === 1 ? 'transaction' : 'transactions'} in this reporting period`, left, 747,
-    { size: 8.5, color: palette.muted });
+  const countLabel = transactionCount.toLocaleString(moneyLocale(company.currency));
+  if (fullReport) writeFinancialOverview();
+  else {
+    const cardWidth = (width - 10) / 2;
+    metric('TOTAL AMOUNT', money(report.cents), left, cardWidth, palette.pale, palette.ink);
+    metric('TRANSACTIONS', countLabel, left + cardWidth + 10, cardWidth, palette.pale, palette.violet);
+    if (!transactionCount) write('No matching transactions in this reporting period.', left, 338, { color: palette.muted });
+  }
+
+  function writeFinancialOverview() {
+    const { cash, currentBurn, forecast, totals } = report;
+    const cardWidth = (width - 20) / 3;
+    metric('OPERATING INCOME', money(totals.income), left, cardWidth, palette.mint, palette.forest);
+    metric('OPERATING EXPENSES', money(totals.expense), left + cardWidth + 10, cardWidth, palette.pale, palette.violet);
+    metric('NET OPERATING CASH FLOW', money(totals.net), left + (cardWidth + 10) * 2, cardWidth,
+      totals.net < 0 ? palette.rose : palette.pale, totals.net < 0 ? palette.red : palette.ink);
+
+    section('Cash reserve, burn, and runway', 340);
+    write(`Workspace snapshot as of ${dayLabel(report.asOf)}`, left, 361, { size: 9, color: palette.muted });
+    doc.roundedRect(left, 380, width, 136, 9).lineWidth(0.8).stroke(palette.line);
+    const inner = left + 13;
+    const mid = left + width / 2;
+    doc.moveTo(mid, 392).lineTo(mid, 504).lineWidth(0.7).stroke(palette.line);
+    label('LAST RECONCILED BANK RESERVE', inner, 393);
+    write(cash.reconciledAsOf ? signedMoney(cash.reconciled) : 'Not recorded', inner, 409,
+      { font: 'Helvetica-Bold', size: 17, width: width / 2 - 25, color: cash.reconciledAsOf ? amountColor(cash.reconciled) : palette.muted });
+    label('NET CASH BURN THIS MONTH', mid + 13, 393);
+    write(signedMoney(currentBurn), mid + 13, 409,
+      { font: 'Helvetica-Bold', size: 17, width: width / 2 - 25, color: amountColor(currentBurn) });
+    const runway = reportRunway(forecast);
+    const caption = (key, value, x, y, color) => {
+      write(key, x, y, { size: 9, color: palette.muted });
+      write(value, x + 128, y, { size: 9, font: 'Helvetica-Bold', color, width: width / 2 - 154, align: 'right' });
+    };
+    caption('Last reconciled date', dayLabel(cash.reconciledAsOf), inner, 438);
+    caption('Estimated current reserve', signedMoney(cash.balance), inner, 455, amountColor(cash.balance));
+    caption(cash.reconciledAsOf ? 'Cash movement since then' : 'Recorded cash movement', money(cash.netChange), inner, 472);
+    caption('Projected runway', typeof runway === 'number' ? `${runway} months` : runway, mid + 13, 438);
+    caption('Alert threshold', `${forecast.target.months} months`, mid + 13, 455);
+    caption('Projected monthly cash flow', forecast.net === null ? 'Unavailable' : money(-forecast.net), mid + 13, 472);
+    caption('Estimated depletion', dayLabel(forecast.depletion), mid + 13, 489);
+
+    section('Expense breakdown', 529);
+    const visibleCategories = report.categories.slice(0, visibleCategoryLimit);
+    if (!visibleCategories.length) write('No expenses in this reporting period.', left, 553, { color: palette.muted });
+    for (const [index, category] of visibleCategories.entries()) {
+      const y = 555 + index * 25;
+      const share = category.cents / totals.expense;
+      write(pdfText(category.name), left, y, { font: 'Helvetica-Bold', size: 9, width: 119 });
+      doc.roundedRect(left + 130, y + 2, 203, 6, 3).fill(palette.pale);
+      doc.roundedRect(left + 130, y + 2, Math.max(1, share * 203), 6, Math.min(3, share * 101.5)).fill(category.color);
+      write(`${Math.round(share * 100)}%`, left + 345, y, { color: palette.muted, size: 9, width: 38, align: 'right' });
+      write(money(category.cents), right - 117, y, { font: 'Helvetica-Bold', size: 9, width: 117, align: 'right' });
+    }
+    write(`${countLabel} ${transactionCount === 1 ? 'transaction' : 'transactions'} in this reporting period`, left, 747,
+      { size: 8.5, color: palette.muted });
+  }
 
   function table(title, columns, rows) {
     const header = (continued) => {
@@ -227,20 +242,29 @@ export function sendPdf(res, company, report, { encrypted = false } = {}) {
 
   const tableCell = (text, color) => ({ text, color });
   const amountCell = (value) => tableCell(money(value), value < 0 ? palette.red : palette.ink);
-  if (report.entries.length) {
+  const monthCell = (value) => tableCell(month.format(new Date(`${value}-01`)));
+  if (transactionCount && fullReport) {
     nextPage();
     const monthWidth = width - 327;
     table('Monthly operating cash flow', [
       { title: 'Month', width: monthWidth }, { title: 'Income', width: 109, align: 'right' },
       { title: 'Expenses', width: 109, align: 'right' }, { title: 'Net cash flow', width: 109, align: 'right' },
     ], report.trend.map((row) => [
-      tableCell(month.format(new Date(`${row.month}-01`))), amountCell(row.income), amountCell(row.expense), amountCell(row.net),
+      monthCell(row.month), amountCell(row.income), amountCell(row.expense), amountCell(row.net),
     ]));
-    if (report.categories.length > visibleCategories.length) {
+    if (report.categories.length > visibleCategoryLimit) {
       table('All expense categories', [
         { title: 'Category', width: width - 155 }, { title: 'Amount', width: 155, align: 'right' },
       ], report.categories.map((row) => [tableCell(pdfText(row.name)), amountCell(row.cents)]));
     }
+  }
+  if (transactionCount && !fullReport) {
+    cursor = 344;
+    table('Monthly totals', [
+      { title: 'Month', width: width - 155 }, { title: 'Amount', width: 155, align: 'right' },
+    ], report.trend.map((row) => [monthCell(row.month), amountCell(row.cents)]));
+  }
+  if (transactionCount) {
     table('Transaction ledger', [
       { title: 'Date', width: 70 }, { title: 'Description and notes', width: width - 317 },
       { title: 'Category', width: 86 }, { title: 'Type', width: 57 }, { title: 'Amount', width: 104, align: 'right' },

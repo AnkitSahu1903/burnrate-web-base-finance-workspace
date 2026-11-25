@@ -5,14 +5,15 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { currencies } from '../../shared/constants.js';
 import { businessDay, countsInBurn, workspaceTimeZones } from '../../shared/finance.js';
+import { reportScopes } from '../../shared/report-scopes.js';
 import { classifyTransaction, fallbackCategory } from '../../shared/transaction-category.js';
-import { cents, choice, dateValue, emailAddress, entryFields, HttpError, passwordValue, profilePhoto, string } from './validation.js';
+import { cents, choice, dateValue, earliestTransactionYear, emailAddress, entryFields, HttpError, passwordValue, profilePhoto, string } from './validation.js';
 import { Company, Entry, PendingSignup, Session, User } from './models.js';
 import { authenticate, beginSession, deliverLink, digest, endSession, hashPassword, identity, mailState, matchPassword, permit, token, tokenExpiry } from './auth.js';
 import { completeGoogle, finishGoogleSetup, getGoogleSetup, googleEnabled, startGoogle } from './google-auth.js';
 import { activeEntries, operatingEntries, summarize } from './analytics.js';
 import { createDemo } from './demo.js';
-import { buildReport, sendExcel } from './reports.js';
+import { buildReport, reportHistory, sendExcel } from './reports.js';
 import { sendPdf } from './report-pdf.js';
 import { queueRunwayEmail } from './notifications.js';
 import { registerIntegrationRoutes } from './integrations.js';
@@ -52,9 +53,11 @@ const id = (value) => {
   if (!mongoose.isObjectIdOrHexString(value)) deny(404, 'Record not found.');
   return value;
 };
-const monthCount = (value, minimum = 3) => {
+const monthCount = (value, minimum = 3, maximum = 12) => {
   const count = Number(value ?? 6);
-  if (!Number.isInteger(count) || count < minimum || count > 12) deny(400, `Choose a range from ${minimum} to 12 months.`);
+  if ((value !== undefined && typeof value !== 'string') || !Number.isInteger(count) || count < minimum || count > maximum) {
+    deny(400, `Choose a range from ${minimum} to ${maximum} months.`);
+  }
   return count;
 };
 
@@ -514,12 +517,18 @@ export function createApp() {
     res.json(identity(company, req.user));
   }));
 
+  api.get('/reports/history', auth, wrap(async (req, res) => res.json(await reportHistory(req.company))));
+
   api.get('/reports/:format', auth, wrap(async (req, res) => {
     const format = choice(req.params.format, ['pdf', 'xlsx'], 'report format');
-    const months = req.query.months === 'all' ? 'all' : monthCount(req.query.months, 1);
+    const now = new Date();
+    const day = businessDay(req.company, now);
+    const maxMonths = (day.getUTCFullYear() - earliestTransactionYear) * 12 + day.getUTCMonth() + 1;
+    const months = req.query.months === 'all' ? 'all' : monthCount(req.query.months, 1, maxMonths);
+    const scope = choice(req.query.scope ?? 'all', Object.keys(reportScopes), 'transaction scope');
     const encrypted = choice(req.query.encrypted ?? 'false', ['true', 'false'], 'report encryption') === 'true';
     if (encrypted && format !== 'pdf') deny(400, 'Password protection is available for PDF reports.');
-    const report = await buildReport(req.company, months);
+    const report = await buildReport(req.company, months, now, scope);
     if (res.destroyed) return;
     if (format === 'pdf') sendPdf(res, req.company, report, { encrypted });
     else await sendExcel(res, req.company, report, req.user);
