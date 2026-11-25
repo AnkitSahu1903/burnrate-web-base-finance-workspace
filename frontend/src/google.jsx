@@ -56,11 +56,10 @@ export function GoogleSignIn({ available, pending, opening, onContinue }) {
   return <div className="auth-social" role="group" aria-labelledby="social-heading">
     <div className="auth-divider" id="social-heading">Or continue with</div>
     <button type="button" className="auth-social-option" disabled={pending || !available}
-      aria-label={available ? 'Continue with Google' : 'Google sign-in unavailable'} onClick={onContinue}>
+      aria-label={available ? 'Continue with Google' : 'Google sign-in unavailable'} aria-busy={opening} onClick={onContinue}>
       <span className="auth-social-logo"><GoogleLogo size={23} /></span>
       <span>Google</span>
       {!available && <small>Unavailable</small>}
     </button>
-    {opening && <p className="auth-social-status" role="status">Opening Google…</p>}
   </div>;
 }

@@ -107,7 +107,7 @@ export function Profile({ session, replace, notice, googleEnabled, result }) {
           <label>Account email<input value={company.demo ? 'Demo account' : user.email} readOnly /></label>
           <ErrorBox>{googleError}</ErrorBox>
           {user.googleLinked ? <p className="google-connected" role="status"><CheckCircle2 size={16} /> Google connected</p> : googleEnabled && !company.demo && <div>
-            <GoogleButton onClick={connectGoogle} disabled={connecting}>{connecting ? 'Opening Google…' : 'Connect Google'}</GoogleButton>
+            <GoogleButton onClick={connectGoogle} disabled={connecting} aria-busy={connecting}>Connect Google</GoogleButton>
           </div>}
         </div>
       </section>
