@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/manrope';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import { api } from './api.js';
 import { AuthScreen } from './auth.jsx';
 import { MarketingLayout, marketingPages } from './marketing/MarketingLayout.jsx';
@@ -77,15 +78,16 @@ function App() {
   }
 
   const { route, token, page } = location;
-  if (route === 'landing') return <MarketingLayout key={page?.path || '/'} page={page} hasSession={Boolean(session)} />;
+  if (route === 'landing') return <><MarketingLayout key={page?.path || '/'} page={page} hasSession={Boolean(session)} /><SpeedInsights /></>;
   if (!ready) return <AppLoading />;
   if (!session || authRoutes.includes(route)) {
     const authRoute = authRoutes.includes(route) ? route : 'login';
-    return <AuthScreen key={`${authRoute}:${token || ''}`} route={authRoute} token={token} options={options} onSession={onSession} initialError={error} />;
+    return <><AuthScreen key={`${authRoute}:${token || ''}`} route={authRoute} token={token} options={options} onSession={onSession} initialError={error} /><SpeedInsights /></>;
   }
   return <Suspense fallback={<AppLoading />}>
     {error && <ErrorBox>{error}</ErrorBox>}
     <Workspace key={session.company.id} route={route} token={token} session={session} replace={setSession} logout={logout} options={options} />
+    <SpeedInsights />
   </Suspense>;
 }
 
