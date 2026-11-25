@@ -128,13 +128,14 @@ export function createApp() {
   app.disable('x-powered-by');
   const proxy = process.env.TRUST_PROXY || (process.env.RENDER === 'true' ? '1' : '');
   if (proxy) app.set('trust proxy', /^\d+$/.test(proxy) ? Number(proxy) : proxy);
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.set({
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'X-Frame-Options': 'DENY',
       'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     });
+    if (isProd() && req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
   const api = express.Router();
@@ -231,23 +232,27 @@ export function createApp() {
       if (existing?.verified) deny(400, 'This verification link is invalid or expired.');
       const owner = existing?._id ?? new mongoose.Types.ObjectId();
       const company = await Company.create({ name: companyName, currency, owner });
+      let user;
       try {
-        await User.findOneAndUpdate({ email, verified: false }, {
+        user = await User.findOneAndUpdate({ email, verified: false }, {
           $set: { name, password, verified: true, company: company._id, role: 'admin' },
           $setOnInsert: { _id: owner }, $unset: { tokenHash: '', tokenExpires: '', expiresAt: '' },
-        }, { upsert: true });
+        }, { upsert: true, new: true });
       } catch (error) {
         await Company.deleteOne({ _id: company._id });
+        if (error.code === 11000) deny(400, 'This verification link is invalid or expired.');
         throw error;
       }
       await PendingSignup.deleteMany({ email });
-      return res.json({ verified: true });
+      return res.json({ verified: true, ...await beginSession(req, res, user, company) });
     }
     const user = await User.findOneAndUpdate({
       tokenHash: digest(value), tokenExpires: { $gt: new Date() }, verified: false, password: { $exists: true },
     }, { $set: { verified: true, password }, $unset: { tokenHash: '', tokenExpires: '' } }, { new: true });
     if (!user) deny(400, 'This verification link is invalid or expired.');
-    res.json({ verified: true });
+    const company = await Company.findById(user.company);
+    if (!company || (company.demo && +company.expiresAt <= Date.now())) deny(400, 'This workspace has expired.');
+    res.json({ verified: true, ...await beginSession(req, res, user, company) });
   }));
 
   api.post('/auth/forgot', loginLimit, recoveryLimit, wrap(async (req, res) => {

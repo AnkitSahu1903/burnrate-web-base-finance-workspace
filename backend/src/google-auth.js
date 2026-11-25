@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { currencies } from '../../shared/constants.js';
 import { authenticate, beginSession, digest, token } from './auth.js';
 import { Company, GoogleFlow, User } from './models.js';
+import { verifyIdentityToken } from './oidc.js';
 import { choice, emailAddress, HttpError, string } from './validation.js';
 
 const cookieName = 'burnrate_google';
@@ -22,7 +23,6 @@ async function createFlow(res, fields) {
   const value = token();
   await GoogleFlow.create({ ...fields, digest: digest(value), expiresAt: new Date(Date.now() + flowDuration) });
   res.cookie(cookieName, value, { ...cookieOptions(), maxAge: flowDuration });
-  return value;
 }
 
 export async function startGoogle(req, res) {
@@ -31,13 +31,14 @@ export async function startGoogle(req, res) {
   if (req.user && (req.company.demo || req.user.googleSubject)) throw new HttpError(400, 'Google cannot be connected to this profile.');
   const verifier = token();
   const nonce = token();
-  const state = await createFlow(res, { verifier, nonce, session: req.sessionId });
+  const state = token();
+  await createFlow(res, { verifier, nonce, stateDigest: digest(state), session: req.sessionId });
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search = new URLSearchParams({
     client_id: google.clientId, redirect_uri: google.redirectUri, response_type: 'code', scope: 'openid email profile',
     state, nonce, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
-    prompt: 'select_account',
   });
+  if (req.sessionId) url.searchParams.set('prompt', 'select_account');
   res.json({ url: url.href });
 }
 
@@ -49,14 +50,11 @@ async function exchangeCode(google, code, flow) {
   });
   if (!response.ok) throw new Error('Google token exchange failed.');
   const { id_token: idToken } = await response.json();
-  // The server receives this ID token directly from Google's token endpoint over TLS.
-  const claims = JSON.parse(Buffer.from(idToken.split('.')[1], 'base64url').toString('utf8'));
-  if (!['https://accounts.google.com', 'accounts.google.com'].includes(claims.iss) || claims.aud !== google.clientId ||
-      (claims.azp !== undefined && claims.azp !== google.clientId) || claims.nonce !== flow.nonce ||
-      !Number.isFinite(claims.exp) || claims.exp <= Date.now() / 1000 ||
-      claims.email_verified !== true || typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 255) {
-    throw new Error('Invalid Google identity.');
-  }
+  const claims = await verifyIdentityToken(idToken, {
+    keysUrl: 'https://www.googleapis.com/oauth2/v3/certs', issuers: ['https://accounts.google.com', 'accounts.google.com'],
+    audience: google.clientId, nonce: flow.nonce,
+  });
+  if (claims.email_verified !== true) throw new Error('Google email is unverified.');
   const email = emailAddress(claims.email);
   return {
     email, subject: claims.sub, name: (typeof claims.name === 'string' && claims.name.trim() || email.split('@')[0]).slice(0, 80),
@@ -67,8 +65,9 @@ async function exchangeCode(google, code, flow) {
 export async function completeGoogle(req, res) {
   const google = config();
   const value = browserToken(req);
-  if (!google || !value || value !== req.query.state) return res.redirect(303, '/#login=google-failed');
-  const flow = await GoogleFlow.findOneAndDelete({ digest: digest(value), verifier: { $exists: true },
+  const { state } = req.query;
+  if (!google || !value || typeof state !== 'string' || !/^[a-f0-9]{64}$/.test(state)) return res.redirect(303, '/#login=google-failed');
+  const flow = await GoogleFlow.findOneAndDelete({ digest: digest(value), stateDigest: digest(state), verifier: { $exists: true },
     integrationApp: { $exists: false }, expiresAt: { $gt: new Date() } }).lean();
   if (!flow) return res.redirect(303, '/#login=google-failed');
   const finish = (location) => {
@@ -83,7 +82,7 @@ export async function completeGoogle(req, res) {
       await authenticate(req, res, () => {});
       if (!flow.session.equals(req.sessionId) || req.company.demo) throw new Error('Google link requires the original session.');
       if (req.user.email !== account.email) return finish('/#profile=google-email');
-      const linked = await User.updateOne({ _id: req.user._id, verified: true, googleSubject: null }, { $set: { googleSubject: account.subject } });
+      const linked = await User.updateOne({ _id: req.user._id, email: account.email, verified: true, googleSubject: null }, { $set: { googleSubject: account.subject } });
       if (!linked.modifiedCount) throw new Error('Google account could not be linked.');
       return finish('/#profile=google-connected');
     }

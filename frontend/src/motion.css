@@ -7,7 +7,7 @@
   .auth-intro::before { animation: reveal-light 8s ease-in-out infinite alternate; }
   .auth-intro::after { animation: drift-grid 15s ease-in-out infinite alternate; }
   .auth-intro > a { animation: enter 420ms var(--ease-out) backwards; }
-  .auth-intro-copy > h1 { animation: enter 500ms 45ms var(--ease-out) backwards; }
+  .auth-intro-copy > h2 { animation: enter 500ms 45ms var(--ease-out) backwards; }
   .auth-intro-copy > p { animation: enter 500ms 100ms var(--ease-out) backwards; }
   .auth-preview { animation: enter 560ms 140ms var(--ease-out) backwards; }
   .auth-preview-result { animation: enter 420ms 560ms var(--ease-out) backwards; }

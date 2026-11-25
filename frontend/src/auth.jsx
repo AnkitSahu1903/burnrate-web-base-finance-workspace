@@ -2,7 +2,7 @@ import { ArrowRight, ArrowUpRight, Check, Eye, EyeOff, Hourglass, ReceiptText, W
 import { useEffect, useRef, useState } from 'react';
 import { currencies } from '../../shared/constants.js';
 import { api, useData } from './api.js';
-import { GoogleButton, googleMessages } from './google.jsx';
+import { GoogleSignIn, googleMessages, useGoogleRedirect } from './google.jsx';
 import { Brand, CornerOrbits, ErrorBox } from './ui.jsx';
 
 const sampleCashFlow = [
@@ -19,6 +19,14 @@ const authFeatures = [
   { title: 'Cash balance', description: 'Reconcile your balance and see what changed.', Icon: Wallet },
   { title: 'Runway forecasts', description: 'Compare spending plans and set an alert.', Icon: Hourglass },
 ];
+const submitLabels = {
+  forgot: 'Send reset link',
+  reset: 'Update password',
+  verify: 'Verify and sign in',
+  register: 'Send verification link',
+  invite: 'Accept invite',
+  login: 'Sign in',
+};
 
 function CashFlowPreview() {
   const latest = sampleCashFlow.at(-1);
@@ -64,10 +72,10 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
   const heading = useRef(null);
   const [error, setError] = useState(initialError || (route === 'login' && Object.hasOwn(googleMessages, token) ? googleMessages[token] : ''));
   const [busy, setBusy] = useState(false);
-  const [openingGoogle, setOpeningGoogle] = useState(false);
+  const { opening, openGoogle } = useGoogleRedirect('start');
   const [delivery, setDelivery] = useState(null);
-  const [verified, setVerified] = useState(false);
-  const [unverified, setUnverified] = useState(null);
+  const [passwordReset, setPasswordReset] = useState(false);
+  const [unverified, setUnverified] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const login = route === 'login';
   const register = route === 'register';
@@ -89,13 +97,13 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
     setBusy(true);
     try {
       const data = await api(`/auth/${action}`, { method: 'POST', body });
-      if (['login', 'invitation', 'demo', 'google/setup'].includes(action)) onSession(data);
-      else if (action === 'verify' || action === 'reset') setVerified(true);
+      if (['login', 'verify', 'invitation', 'demo', 'google/setup'].includes(action)) onSession(data);
+      else if (action === 'reset') setPasswordReset(true);
       else if (action === 'register') setDelivery({ ...data, registration: body });
       else setDelivery(data);
     } catch (failure) {
       setError(failure.message);
-      if (failure.code === 'UNVERIFIED') setUnverified(body);
+      if (failure.code === 'UNVERIFIED') setUnverified(true);
     } finally {
       setBusy(false);
     }
@@ -103,36 +111,33 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
 
   async function continueWithGoogle() {
     setError('');
-    setOpeningGoogle(true);
     try {
-      const { url } = await api('/auth/google/start', { method: 'POST' });
-      window.location.assign(url);
+      await openGoogle();
     } catch (failure) {
       setError(failure.message);
-      setOpeningGoogle(false);
     }
   }
 
-  const pending = busy || openingGoogle;
+  const pending = busy || opening;
+  const formAction = googleSetup ? 'google/setup' : invitation ? 'invitation' : route;
 
-  const title = forgot ? 'Recover your account' : reset ? (verified ? 'Password updated' : 'Choose a new password') :
-    delivery || verification ? (verified ? 'Email verified' : 'Verify your email') : register || googleSetup ? 'Create a workspace' : invitation ? 'Join your team' : 'Sign in';
-  const description = reset ? (verified ? 'Sign in with your new password.' : 'Enter a new password for your BurnRate account.') :
+  const title = forgot ? 'Reset your password' : reset ? (passwordReset ? 'Password updated' : 'Choose a new password') :
+    delivery || verification ? 'Verify your email' : register || googleSetup ? 'Create a workspace' : invitation ? 'Join your team' : 'Sign in to BurnRate';
+  const description = reset ? (passwordReset ? 'Sign in with your new password.' : 'Enter a new password for your BurnRate account.') :
     forgot ? (delivery ? 'If an account exists for that email, you’ll receive a reset link.' : 'Enter your email address to request a password reset link.') :
-    verified ? 'Your email is verified. Sign in to open your workspace.' :
     delivery?.delivered ? 'Check your inbox for a link to verify your email and set your sign-in password.' :
     delivery ? 'Open the local verification link to set your sign-in password.' :
     register || googleSetup ? 'Choose a company name and the currency you use to track transactions.' :
     invitation ? 'Set a password to accept your team’s invitation.' :
-    verification ? 'Set the password you’ll use to sign in to BurnRate.' : 'Open your company’s finance workspace.';
+    verification ? 'Choose a password to verify your email and open your workspace.' : null;
   return <div className="auth-layout">
-    <section className="auth-intro" aria-labelledby="product-heading">
+    <header className="auth-intro">
       <a href="/" aria-label="BurnRate home"><Brand /></a>
       <div className="auth-intro-copy">
-        <h1 id="product-heading">
+        <h2>
           {register ? 'Know your ' : 'Know where your '}
           <span>{register ? 'cash position.' : 'cash goes.'}</span>
-        </h1>
+        </h2>
         <p>{register ?
           'Set up a finance workspace for your team. Record income and expenses, reconcile your cash balance, and see how long your funds could last.' :
           'Bring income, expenses, and cash runway into one workspace. See what changed and what it means for the months ahead.'}</p>
@@ -145,53 +150,56 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
           </li>)}
         </ul>
       </div>
-    </section>
+    </header>
     <main className={`auth-main${register ? ' auth-main-register' : ''}`}>
       <AuthAmbientGraphics />
       <div className="auth-card">
-      <h2 ref={heading} tabIndex={-1}>{title}</h2>
-      <p>{description}</p>
-      <ErrorBox>{error || setup.error || (registrationDisabled ? 'Registration by email is temporarily unavailable.' : '')}</ErrorBox>
-      {verified ? <a className="button primary auth-submit" href="#login"><Check size={17} /> Continue to sign in</a> :
-        delivery ? <div className="form-stack">
-          {delivery.link && <a className="button primary auth-submit" href={delivery.link}>{forgot ? 'Open local reset link' : 'Open local verification link'} <ArrowRight size={16} /></a>}
-          {delivery.registration && <button className="text-link resend" type="button" disabled={pending} onClick={() => perform('register', delivery.registration)}>{busy ? 'Sending…' : 'Send another verification link'} <ArrowRight size={15} /></button>}
-          <a className="text-link" href="#login">Back to sign in <ArrowRight size={15} /></a>
-        </div> :
-        googleSetup && !setup.data ? (setup.loading ? <p role="status">Loading your Google account…</p> : null) :
-        <form className="form-stack" aria-busy={pending} onSubmit={(event) => {
-          event.preventDefault();
-          if (pending) return;
-          const body = Object.fromEntries(new FormData(event.currentTarget));
-          if (invitation || verification || reset) body.token = token;
-          setUnverified(null);
-          perform(forgot ? 'forgot' : reset ? 'reset' : verification ? 'verify' : googleSetup ? 'google/setup' : register ? 'register' : invitation ? 'invitation' : 'login', body);
-        }}>
-          {(register || invitation || googleSetup) && <label>Full name<input name="name" defaultValue={setup.data?.name} maxLength={80} autoComplete="name" required /></label>}
-          {(register || googleSetup) && <div className="form-row"><label>Company name<input name="company" autoComplete="organization" maxLength={80} required /></label><label>Base currency<select name="currency" defaultValue="USD">{currencies.map((item) => <option key={item}>{item}</option>)}</select></label></div>}
-          {googleSetup ? <label>Google email<input value={setup.data.email} readOnly /></label> : !invitation && !verification && !reset && <label>Email address<input name="email" type="email" maxLength={254} autoComplete={login ? 'username' : 'email'} autoCapitalize="none" spellCheck={false} required /></label>}
-          {!register && !forgot && !googleSetup && <div className="auth-password">
-            <label htmlFor="auth-password">Password</label>
-            <div className="password-field">
-              <input id="auth-password" name="password" type={showPassword ? 'text' : 'password'} minLength={login ? undefined : 10} maxLength={128} autoComplete={login ? 'current-password' : 'new-password'} aria-describedby={login ? undefined : 'password-hint'} required />
-              <button type="button" className="icon-button" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button>
-            </div>
-            {!login && <small id="password-hint">Use at least 10 characters.</small>}
-          </div>}
-          {login && <a className="text-link" href="#forgot">Forgot password?</a>}
-          <button className="button primary auth-submit" disabled={pending || registrationDisabled}>{busy ? 'Please wait…' : forgot ? 'Send reset link' : reset ? 'Update password' : verification ? 'Verify email and save password' : register ? 'Send verification link' : googleSetup ? 'Create workspace' : invitation ? 'Accept invite' : 'Sign in'} <ArrowRight className="forward-icon" size={17} /></button>
-        </form>}
-      {unverified && !delivery && <button className="text-link resend" disabled={pending} onClick={() => perform('resend', unverified)}>Resend verification link <ArrowRight size={15} /></button>}
-      {(login || register) && !delivery && options?.googleEnabled && <div className="auth-google">
-        <div className="auth-divider"><span>or</span></div>
-        <GoogleButton className="auth-submit" onClick={continueWithGoogle} disabled={pending}>{openingGoogle ? 'Opening Google…' : 'Continue with Google'}</GoogleButton>
-      </div>}
-      {login && !delivery && <>
-        <p className="auth-switch">New to BurnRate? <a href="#register">Create a workspace</a></p>
-        {options?.demoEnabled && <button className="button secondary auth-submit" disabled={pending} onClick={() => perform('demo', {})}>Explore sample workspace <ArrowRight size={16} /></button>}
-      </>}
-      {register && !delivery && <p className="auth-switch">Already have an account? <a href="#login">Sign in</a></p>}
-      {(googleSetup || forgot && !delivery) && <p className="auth-switch"><a href="#login">Back to sign in</a></p>}
+        <h1 ref={heading} tabIndex={-1}>{title}</h1>
+        {description && <p>{description}</p>}
+        <ErrorBox>{error || setup.error || (registrationDisabled ? 'Registration by email is temporarily unavailable.' : '')}</ErrorBox>
+        {passwordReset ? <a className="button primary auth-submit" href="#login"><Check size={17} /> Continue to sign in</a> :
+          delivery ? <div className="form-stack">
+            {delivery.link && <a className="button primary auth-submit" href={delivery.link}>{forgot ? 'Open local reset link' : 'Open local verification link'} <ArrowRight size={16} /></a>}
+            {delivery.registration && <button className="text-link resend" type="button" disabled={pending} onClick={() => perform('register', delivery.registration)}>{busy ? 'Sending…' : 'Send another verification link'} <ArrowRight size={15} /></button>}
+            <a className="text-link" href="#login">Back to sign in <ArrowRight size={15} /></a>
+          </div> :
+          googleSetup && !setup.data ? (setup.loading ? <p role="status">Loading your Google account…</p> : null) :
+          <form className="form-stack" aria-busy={pending} onSubmit={(event) => {
+            event.preventDefault();
+            if (pending) return;
+            const body = Object.fromEntries(new FormData(event.currentTarget));
+            if (invitation || verification || reset) body.token = token;
+            setUnverified(false);
+            perform(formAction, body);
+          }}>
+            {(register || invitation || googleSetup) && <label>Full name<input name="name" defaultValue={setup.data?.name} maxLength={80} autoComplete="name" required /></label>}
+            {(register || googleSetup) && <div className="form-row"><label>Company name<input name="company" autoComplete="organization" maxLength={80} required /></label><label>Base currency<select name="currency" defaultValue="USD">{currencies.map((item) => <option key={item}>{item}</option>)}</select></label></div>}
+            {googleSetup ? <label>Google email<input value={setup.data.email} readOnly /></label> : !invitation && !verification && !reset && <label>Email address<input name="email" type="email" maxLength={254} autoComplete={login ? 'username' : 'email'} autoCapitalize="none" spellCheck={false} required /></label>}
+            {!register && !forgot && !googleSetup && <div className="auth-password">
+              <div className="auth-password-heading"><label htmlFor="auth-password">Password</label>
+                {login && <a className="text-link" href="#forgot">Forgot password?</a>}
+              </div>
+              <div className="password-field">
+                <input id="auth-password" name="password" type={showPassword ? 'text' : 'password'} minLength={login ? undefined : 10} maxLength={128} autoComplete={login ? 'current-password' : 'new-password'} aria-describedby={login ? undefined : 'password-hint'} required />
+                <button type="button" className="icon-button" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button>
+              </div>
+              {!login && <small id="password-hint">Use at least 10 characters.</small>}
+            </div>}
+            <button className="button primary auth-submit" type="submit" disabled={pending || registrationDisabled}>
+              {busy ? 'Please wait…' : googleSetup ? 'Create workspace' : submitLabels[route]} <ArrowRight className="forward-icon" size={17} />
+            </button>
+            {unverified && <button className="text-link resend" type="button" disabled={pending} onClick={(event) => {
+              const form = event.currentTarget.form;
+              if (form.reportValidity()) perform('resend', Object.fromEntries(new FormData(form)));
+            }}>Resend verification link <ArrowRight size={15} /></button>}
+          </form>}
+        {(login || register) && !delivery && <GoogleSignIn available={options?.googleEnabled} pending={pending} opening={opening} onContinue={continueWithGoogle} />}
+        {login && !delivery && <>
+          <p className="auth-switch">New to BurnRate? <a href="#register">Create a workspace</a></p>
+          {options?.demoEnabled && <button className="button secondary auth-submit" disabled={pending} onClick={() => perform('demo', {})}>Explore sample workspace <ArrowRight size={16} /></button>}
+        </>}
+        {register && !delivery && <p className="auth-switch">Already have an account? <a href="#login">Sign in</a></p>}
+        {(googleSetup || forgot && !delivery) && <p className="auth-switch"><a href="#login">Back to sign in</a></p>}
       </div>
     </main>
   </div>;

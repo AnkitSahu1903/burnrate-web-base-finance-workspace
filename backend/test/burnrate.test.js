@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
-import { after, before, test } from 'node:test';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { once } from 'node:events';
 import ExcelJS from 'exceljs';
 import mongoose from 'mongoose';
@@ -26,16 +26,20 @@ before(async () => {
   delete process.env.MAIL_FROM;
   await mongoose.connect(process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017', { dbName, serverSelectionTimeoutMS: 4000 });
   await Promise.all([Company.init(), Entry.init(), GoogleFlow.init(), Integration.init(), PendingSignup.init(), Session.init(), User.init()]);
+});
+
+beforeEach(async () => {
   server = createApp().listen(0, '127.0.0.1');
   await once(server, 'listening');
   origin = `http://127.0.0.1:${server.address().port}`;
 });
 
+afterEach(async () => {
+  if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  server = undefined;
+});
+
 after(async () => {
-  if (server) {
-    server.close();
-    await once(server, 'close');
-  }
   if (mongoose.connection.readyState === 1 && mongoose.connection.name === dbName) await mongoose.connection.dropDatabase();
   await mongoose.disconnect();
 });
@@ -58,6 +62,22 @@ class Client {
     assert.equal(result.status, expected, json?.message);
     return json ?? result;
   }
+}
+
+function mockIdentityProvider(kid) {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid, alg: 'RS256', use: 'sig' };
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return {
+    keys: () => Response.json({ keys: [jwk] }, { headers: { 'Cache-Control': 'max-age=0' } }),
+    token: (claims, tampered = false) => {
+      const iat = Math.floor(Date.now() / 1000);
+      const value = `${encode({ alg: 'RS256', kid })}.${encode({ iat, exp: iat + 180, ...claims })}`;
+      const signature = sign('RSA-SHA256', Buffer.from(value), privateKey);
+      if (tampered) signature[0] ^= 1;
+      return Response.json({ id_token: `${value}.${signature.toString('base64url')}` });
+    },
+  };
 }
 
 const linkToken = (link) => new URL(link).hash.split('=')[1];
@@ -305,23 +325,27 @@ test('Google authorization binds to the browser, creates a workspace, and links 
 
   const googleUser = new Client();
   const stranger = new Client();
+  const provider = mockIdentityProvider('google-test');
   let claims;
   let authorization;
+  let tampered = false;
   const realFetch = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (url === 'https://www.googleapis.com/oauth2/v3/certs') return provider.keys();
     if (url !== 'https://oauth2.googleapis.com/token') return realFetch(url, options);
     assert.equal(options.body.get('redirect_uri'), `${origin}/api/auth/google/callback`);
     assert.equal(options.body.get('client_id'), config.GOOGLE_CLIENT_ID);
     assert.equal(createHash('sha256').update(options.body.get('code_verifier')).digest('base64url'), authorization.searchParams.get('code_challenge'));
-    const payload = Buffer.from(JSON.stringify({
-      iss: 'https://accounts.google.com', aud: config.GOOGLE_CLIENT_ID, exp: Math.floor(Date.now() / 1000) + 180,
+    return provider.token({
+      iss: 'https://accounts.google.com', aud: config.GOOGLE_CLIENT_ID,
       nonce: authorization.searchParams.get('nonce'), email_verified: true, ...claims,
-    })).toString('base64url');
-    return Response.json({ id_token: `header.${payload}.signature` });
+    }, tampered);
   });
   const start = async (client, mode = 'start') => {
     authorization = new URL((await client.request(`/auth/google/${mode}`, 200, 'POST')).url);
     assert.equal(authorization.origin, 'https://accounts.google.com');
+    assert.notEqual(authorization.searchParams.get('state'), client.googleCookie.split('=')[1]);
+    assert.equal(authorization.searchParams.get('prompt'), mode === 'link' ? 'select_account' : null);
     return `/auth/google/callback?code=fake-code&state=${authorization.searchParams.get('state')}`;
   };
   const callback = async (client, path, redirect) => {
@@ -333,6 +357,10 @@ test('Google authorization binds to the browser, creates a workspace, and links 
   claims = { sub: 'new-google-user', email: 'google-new@gmail.com', name: 'Google New', nonce: 'wrong' };
   await callback(googleUser, await start(googleUser), 'login=google-failed');
   delete claims.nonce;
+  tampered = true;
+  await callback(googleUser, await start(googleUser), 'login=google-failed');
+  await googleUser.request('/auth/me', 401);
+  tampered = false;
   const signupCallback = await start(googleUser);
   await callback(stranger, signupCallback, 'login=google-failed');
   await callback(googleUser, signupCallback, 'google-setup');
@@ -406,7 +434,9 @@ test('a signup sets its password once at verification and can sign in again from
   await requestLogin(signupClient, email, 401);
 
   const verification = { token: linkToken(link), password };
-  await signupClient.request('/auth/verify', 200, 'POST', verification);
+  const { verified, ...initialSession } = await signupClient.request('/auth/verify', 200, 'POST', verification);
+  assert.equal(verified, true);
+  assert.deepEqual(await signupClient.request('/auth/me', 200), initialSession);
   const saved = await User.findOne({ email }).lean();
   assert.match(saved.password, /^[a-f0-9]{32}:[a-f0-9]{128}$/);
   const original = await requestLogin(signupClient, email);

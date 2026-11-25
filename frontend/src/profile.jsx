@@ -1,7 +1,7 @@
 import { CheckCircle2, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { api } from './api.js';
-import { GoogleButton, googleMessages } from './google.jsx';
+import { GoogleButton, googleMessages, useGoogleRedirect } from './google.jsx';
 import { Avatar, ErrorBox, PageTitle } from './ui.jsx';
 
 async function preparePhoto(file) {
@@ -38,7 +38,7 @@ export function Profile({ session, replace, notice, googleEnabled, result }) {
   const [googleError, setGoogleError] = useState(Object.hasOwn(googleMessages, result) ? googleMessages[result] : '');
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
-  const [connecting, setConnecting] = useState(false);
+  const { opening: connecting, openGoogle } = useGoogleRedirect('link');
 
   async function choosePhoto(event) {
     const [file] = event.currentTarget.files;
@@ -74,13 +74,10 @@ export function Profile({ session, replace, notice, googleEnabled, result }) {
 
   async function connectGoogle() {
     setGoogleError('');
-    setConnecting(true);
     try {
-      const { url } = await api('/auth/google/link', { method: 'POST' });
-      window.location.assign(url);
+      await openGoogle();
     } catch (failure) {
       setGoogleError(failure.message);
-      setConnecting(false);
     }
   }
 

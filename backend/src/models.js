@@ -61,6 +61,7 @@ pendingSignup.index({ email: 1, createdAt: -1 });
 
 const googleFlow = new Schema({
   digest: { type: String, unique: true },
+  stateDigest: String,
   verifier: String,
   nonce: String,
   session: Schema.Types.ObjectId,

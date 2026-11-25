@@ -480,10 +480,10 @@ dialog::backdrop { background: #26253f66; }
 .auth-intro::before { content: ''; position: absolute; z-index: -1; inset: 0; background: radial-gradient(ellipse at 100% 28%, #603fb681, transparent 57%), radial-gradient(ellipse at 0% 104%, #3878774a, transparent 48%); pointer-events: none; }
 .auth-intro::after { content: ''; position: absolute; z-index: -1; inset: -18px; background: linear-gradient(#d7c8ff18 1px, transparent 1px), linear-gradient(90deg, #d7c8ff18 1px, transparent 1px); background-size: 36px 36px; mask-image: radial-gradient(ellipse at 92% 36%, #000, transparent 67%); pointer-events: none; }
 .auth-intro .brand { color: #fff; }
-.auth-intro .brand > span:last-child span, .auth-intro h1 span { color: var(--auth-accent); }
+.auth-intro .brand > span:last-child span, .auth-intro h2 span { color: var(--auth-accent); }
 .auth-intro :focus-visible { outline-color: var(--auth-accent); }
 .auth-intro-copy { width: min(100%, 550px); margin: auto 0; padding: 30px 0 0; }
-.auth-intro h1 { max-width: 13ch; font-size: clamp(34px, 4.65vw, 68px); line-height: 1.05; letter-spacing: -.06em; font-weight: 820; }
+.auth-intro h2 { max-width: 13ch; font-size: clamp(34px, 4.65vw, 68px); line-height: 1.05; letter-spacing: -.06em; font-weight: 820; }
 .auth-intro-copy > p { max-width: 51ch; color: #ece8f7; margin-top: 12px; font-size: 14px; line-height: 1.6; }
 .auth-preview { margin: 21px 0 0; padding: 13px 16px 11px; border: 1px solid #dbcaff42; border-radius: 13px; background: #272043cc; box-shadow: 0 10px 24px #120a2b36, inset 0 1px #e6d9ff15; }
 .auth-preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -579,28 +579,39 @@ dialog::backdrop { background: #26253f66; }
 .auth-main-register .auth-ambient-trend { left: 9px; }
 .auth-main-register .auth-trend-bars { gap: 3px; height: 25px; }
 .auth-main-register .auth-trend-bars i { width: 5px; }
-.auth-card { width: min(100%, 470px); padding: clamp(23px, 3.5vw, 40px); background: #fff; border: 1px solid #e0d9ee; border-radius: 17px; box-shadow: 0 14px 45px #3420590d; }
-.auth-card h2 { font: 820 clamp(25px, 3.4vw, 37px)/1.15 var(--heading); letter-spacing: -.05em; }
-.auth-card h2[tabindex='-1']:focus { outline: none; }
+.auth-card { width: min(100%, 450px); padding: clamp(23px, 3.5vw, 40px); background: #fff; border: 1px solid #e0d9ee; border-radius: 20px; box-shadow: 0 16px 44px #34205912; }
+.auth-card h1 { margin-bottom: 24px; font: 820 clamp(27px, 3.4vw, 36px)/1.15 var(--heading); letter-spacing: -.045em; }
+.auth-card h1[tabindex='-1']:focus { outline: none; }
 .auth-card > p { color: var(--muted); font-size: 14px; line-height: 1.55; margin: 8px 0 19px; }
+.auth-card > h1 + p { margin-top: -13px; }
 .auth-card .error-box { margin-bottom: 12px; }
 .auth-card .form-stack { gap: 16px; }
 .auth-card input, .auth-card select, .auth-submit { min-height: 44px; font-size: 14px; }
 .auth-card .form-row { grid-template-columns: minmax(0, 1fr) minmax(104px, .44fr); }
 .auth-password { display: grid; gap: 5px; }
+.auth-password-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.auth-password-heading .text-link { font-size: 12px; }
 .auth-password > small { color: var(--muted); font-size: 12px; }
 .password-field { position: relative; }
 .password-field input { width: 100%; padding-right: 47px; }
 .password-field button { position: absolute; inset: 4px 4px auto auto; width: 36px; height: 36px; }
 .auth-submit { width: 100%; justify-content: center; }
-.auth-google { display: grid; gap: 12px; margin-top: 14px; }
-.button.google-button { border-color: #8b898f; color: #24232b; }
+.auth-social { display: grid; gap: 10px; margin-top: 20px; }
 .auth-divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
 .auth-divider::before, .auth-divider::after { content: ''; height: 1px; flex: 1; background: var(--line); }
-.auth-switch { text-align: center; }
+.auth-social-option { display: flex; flex-direction: column; justify-self: center; align-items: center; gap: 5px; min-width: 68px; padding: 2px 3px; border: 0; border-radius: 8px; background: none; color: var(--ink); font-size: 12px; font-weight: 650; }
+.auth-social-option:disabled { opacity: 1; color: var(--muted); }
+.auth-social-option:disabled .auth-social-logo { opacity: .48; }
+.auth-social-option small { font-weight: 500; }
+.auth-social-logo { display: grid; place-items: center; width: 46px; height: 46px; border: 1px solid #8c879c; border-radius: 50%; background: #fff; color: #161616; }
+.auth-social-option:hover:not(:disabled) .auth-social-logo { border-color: var(--accent); box-shadow: 0 0 0 3px #5b44c41a; }
+.auth-social-status { color: var(--muted); font-size: 12px; text-align: center; }
+.button.google-button { border-color: #8b898f; color: #24232b; }
+.auth-card > .auth-switch { margin: 19px 0 0; text-align: center; }
 .auth-switch a { color: var(--accent-dark); font-weight: 690; }
 .auth-switch a:hover { text-decoration: underline; }
-.resend { margin-top: 11px; }
+.auth-switch + .auth-submit { margin-top: 14px; }
+.resend { justify-self: start; }
 
 @media (min-width: 1500px) {
   .trend-chart { height: 235px; }
@@ -656,7 +667,7 @@ dialog::backdrop { background: #26253f66; }
   .auth-layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .auth-intro { padding: 20px 23px 24px; }
   .auth-intro-copy { padding: 17px 0 0; }
-  .auth-intro h1 { max-width: none; font-size: clamp(26px, 5.7vw, 35px); }
+  .auth-intro h2 { max-width: none; font-size: clamp(26px, 5.7vw, 35px); }
   .auth-intro-copy > p { margin-top: 8px; font-size: 13px; }
   .auth-preview { margin-top: 13px; padding-top: 9px; padding-bottom: 8px; }
   .auth-preview-bars { height: 50px; }
@@ -673,5 +684,6 @@ dialog::backdrop { background: #26253f66; }
   .auth-trend-bars { height: 22px; }
   .auth-main-register .auth-ambient-allocation { top: auto; right: 19px; bottom: 8px; }
   .auth-main-register .auth-ambient-trend { left: 19px; }
+  .auth-card input, .auth-card select { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: .01ms !important; } }

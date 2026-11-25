@@ -64,7 +64,7 @@ function App() {
 
   const onSession = (value) => {
     setSession(value);
-    window.location.hash = 'overview';
+    window.location.replace('#overview');
   };
   async function logout() {
     try {
