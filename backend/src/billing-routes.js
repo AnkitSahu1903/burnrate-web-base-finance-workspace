@@ -4,7 +4,7 @@ import { billingConfig, checkoutSelection, currentTerms, promoCheckoutTerms } fr
 import { BillingDraft, BillingMandate, BillingPayment, BillingSubscription, BillingUpgrade } from './billing-models.js';
 import { assertBillingOwner, beginCheckout, billingTransaction, cancelSubscription, discardMandate, lockBillingWorkspace, pendingMandate, reconcileMandate, resumeCheckout, startTrial, startWorkspaceTrial, subscriptionView } from './billing-subscriptions.js';
 import { processBillingWebhook, processRazorpayWebhook, retryCharge } from './billing-lifecycle.js';
-import { beginStandardCheckout, beginUpgrade, closeUpgrade, processStandardCheckoutWebhook, processUpgradeWebhook, reconcileUpgrade, resumeUpgrade, upgradeCheckoutEnabled, verifyStandardCheckout } from './billing-upgrades.js';
+import { beginStandardCheckout, beginUpgrade, closeUpgrade, processStandardCheckoutWebhook, processUpgradeWebhook, reconcileUpgrade, resumeUpgrade, standardOrderLocked, upgradeCheckoutEnabled, verifyStandardCheckout } from './billing-upgrades.js';
 import { verifiedRazorpayWebhook, verifiedUpgradeReturn } from './razorpay.js';
 import { verifiedWebhook } from './cashfree.js';
 import { saveOnboarding } from './onboarding.js';
@@ -15,7 +15,7 @@ import { Company } from './models.js';
 
 function checkoutSummary(upgrade) {
   return { id: String(upgrade._id), status: upgrade.status, terms: upgrade.terms,
-    oneTime: Boolean(upgrade.oneTime), standardCheckout: Boolean(upgrade.standardCheckout),
+    oneTime: Boolean(upgrade.oneTime), standardCheckout: Boolean(upgrade.standardCheckout), priceLocked: standardOrderLocked(upgrade),
     promo: upgrade.promo && { code: upgrade.promo.code, discountCents: upgrade.promo.discountCents } };
 }
 

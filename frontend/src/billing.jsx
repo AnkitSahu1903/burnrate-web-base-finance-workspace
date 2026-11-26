@@ -301,7 +301,7 @@ function loadRazorpay() {
   return razorpayScript;
 }
 
-function BillingCheckout({ billing, checkout, recommended, refresh }) {
+function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEditing }) {
   const { run, busy, error } = useBillingAction(refresh);
   const promoAction = useBillingAction();
   const editAction = useBillingAction();
@@ -311,7 +311,7 @@ function BillingCheckout({ billing, checkout, recommended, refresh }) {
   const [gatewayMessage, setGatewayMessage] = useState('');
   const [promoDraft, setPromoDraft] = useState('');
   const [promoChange, setPromoChange] = useState(undefined);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(initiallyEditing);
   const [orderSelection, setOrderSelection] = useState(null);
   const [editNotice, setEditNotice] = useState('');
   const current = billing.subscription.currentTerms;
@@ -323,7 +323,7 @@ function BillingCheckout({ billing, checkout, recommended, refresh }) {
     seats: seatCount(checkout.terms), workspaces: workspaceCount(checkout.terms) };
   const quantities = orderSelection ?? savedSelection ?? { ...selection, workspaces: Number(selection.workspaces) };
   const savedPrice = checkout && !orderSelection && promoChange === undefined;
-  const lockedPrice = checkout?.standardCheckout && checkout.status === 'open';
+  const lockedPrice = checkout?.standardCheckout && checkout.status === 'open' && checkout.priceLocked !== false;
   const promo = savedPrice ? checkout.promo : promoChange;
   const taxBps = promoChange?.taxBps ?? billing.taxBps;
   const regularTerms = validWorkspaceCount(quantities) ? priceTerms(quantities, taxBps) : null;
@@ -332,11 +332,22 @@ function BillingCheckout({ billing, checkout, recommended, refresh }) {
   const seatLimit = planById(selection.plan).seats;
   const available = billing.upgradeAvailable && !billing.processing && checkout?.status !== 'paid';
   const disabled = busy || gatewayOpen;
-  const selectionDisabled = disabled || promoAction.busy || editing;
+  const selectionDisabled = disabled || promoAction.busy || editAction.busy || (editing && !lockedPrice);
 
   function closeEditor() {
     setEditing(false);
     requestAnimationFrame(() => editButton.current?.focus());
+  }
+
+  function checkPaymentStatus() {
+    void editAction.run(async () => {
+      setEditNotice('');
+      const result = await api(`/billing/upgrade/${checkout.id}/reconcile`, { method: 'POST' });
+      if (result.status === 'paid') window.location.replace('#overview');
+      else if (result.status === 'open') setEditNotice('This order is still open at its saved total.');
+      else window.location.replace(`${billingHref}/checkout.${checkout.id}`);
+      refresh();
+    });
   }
 
   async function quotePromo(code, selection) {
@@ -495,15 +506,21 @@ function BillingCheckout({ billing, checkout, recommended, refresh }) {
       </div>
     </form>}
     <CheckoutSummary terms={terms} taxBps={savedPrice ? undefined : taxBps} promo={discounted}
-      editButton={!lockedPrice && <button type="button" className="billing-edit-button" ref={editButton}
+      editButton={<button type="button" className="billing-edit-button" ref={editButton}
         aria-controls="billing-order-editor" aria-expanded={editing} disabled={disabled || promoAction.busy || editAction.busy}
         onClick={() => {
           if (editing) closeEditor();
           else { editAction.clearError(); setEditing(true); }
         }}><Pencil size={14} aria-hidden="true" /> Edit</button>}
       editor={<div id="billing-order-editor" hidden={!editing}>
-        {editing && <CheckoutPackageEditor selection={checkout ? quantities : selection} busy={editAction.busy} error={editAction.error}
-          save={saveOrder} close={closeEditor} />}
+        {editing && (lockedPrice ? <div className="billing-order-editor" aria-label="Locked order">
+          <p className="billing-edit-lock"><LockKeyhole size={16} aria-hidden="true" /> Razorpay has locked the total for this order.</p>
+          <ErrorBox>{editAction.error}</ErrorBox>
+          <button className="button secondary billing-edit-check" type="button" disabled={disabled || editAction.busy} onClick={checkPaymentStatus}>
+            {editAction.busy ? 'Checking…' : 'Check payment status'}
+          </button>
+        </div> : <CheckoutPackageEditor selection={checkout ? quantities : selection} busy={editAction.busy} error={editAction.error}
+          save={saveOrder} close={closeEditor} />)}
       </div>}
       quoteError={promo && regularTerms && !discounted ? 'Choose a larger package or remove the promo code. At least ₹1 must remain payable.' : undefined}>
       {checkout && notices}
@@ -528,7 +545,6 @@ function BillingCheckout({ billing, checkout, recommended, refresh }) {
         </div>
         {promoAction.error && <p className="billing-promo-error" id="billing-promo-error" role="alert">{promoAction.error}</p>}
       </form>}
-      {lockedPrice && <p className="billing-renewal-note">The total for this Razorpay order is locked.</p>}
       {paymentButton}
       <BillingPaymentNote />
       {billing.subscription.authorized && <p className="billing-renewal-note">This payment replaces your existing automatic renewal.</p>}
@@ -576,9 +592,12 @@ function BillingOverview({ billing }) {
         <p>{!billing.manageable ? 'Your workspace owner manages billing.' : processing ? 'Your plan will update after the payment clears.' :
           billing.upgrade ? 'See your selected plan and the total due.' : 'Change your plan, billing period, or workspace limits.'}</p>
       </div>
-      {billing.manageable && !processing && <a className="button primary" href={billingSections[2].href}>
-        {billing.upgrade ? 'Review order' : 'Choose a plan'} <ArrowRight size={16} aria-hidden="true" />
-      </a>}
+      {billing.manageable && !processing && <div className="billing-actions">
+        <a className="button primary" href={billingSections[2].href}>
+          {billing.upgrade ? 'Review order' : 'Choose a plan'} <ArrowRight size={16} aria-hidden="true" />
+        </a>
+        {billing.upgrade && <a className="button secondary" href={`${billingHref}/checkout-edit`}><Pencil size={15} aria-hidden="true" /> Edit order</a>}
+      </div>}
     </section>
   </div>;
 }
@@ -641,10 +660,11 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
   const review = useData(reviewPath, billing);
   const reviewedCheckout = reviewPath && review.data?.id === reviewId ? review.data : null;
   const checkout = reviewId ? reviewedCheckout : billing?.upgrade;
+  const initiallyEditing = token === 'checkout-edit';
   const unverified = token === 'upgrade-unverified';
   const recommended = plans.find(({ id }) => token === `upgrade-${id}`)?.id ?? suggestedPlan;
   const section = token === 'payments' || returned ? 'payments' :
-    token === 'checkout' || token === 'upgrade' || recommended || reviewId || unverified ? 'checkout' : 'overview';
+    token === 'checkout' || initiallyEditing || token === 'upgrade' || recommended || reviewId || unverified ? 'checkout' : 'overview';
 
   useEffect(() => { window.scrollTo(0, 0); }, [section]);
 
@@ -710,7 +730,7 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
     <a className="text-link" href={billingSections[2].href}>Go to Checkout</a>
   </section> : <p className="panel billing-loading" role="status">Loading your order…</p>;
   else if (section === 'checkout') content = manageable ?
-    <BillingCheckout key={checkout?.id ?? recommended ?? 'checkout'} {...{ billing, checkout, recommended, refresh }} /> :
+    <BillingCheckout key={checkout?.id ?? recommended ?? 'checkout'} {...{ billing, checkout, recommended, refresh, initiallyEditing }} /> :
     <section className="panel billing-payment-card">
       <div className="billing-section-heading"><h2>Checkout</h2><p>Your workspace owner can make payments and change your plan.</p></div>
     </section>;

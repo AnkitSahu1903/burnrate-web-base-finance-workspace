@@ -131,7 +131,7 @@
 .billing-summary-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .billing-edit-button {
   display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px;
-  border: 1px solid #d9cbed; border-radius: 8px; color: var(--accent-dark); background: #fff;
+  border: 1px solid #cabae6; border-radius: 8px; color: var(--accent-dark); background: #f4ecff;
   font-size: .78rem; font-weight: 700;
 }
 .billing-edit-button:hover:not(:disabled), .billing-edit-button[aria-expanded='true'] { border-color: #a68bd4; background: #f2eafd; }
@@ -149,6 +149,8 @@
 .billing-edit-fields input[aria-invalid='true'] { border-color: #aa3c4a; }
 .billing-edit-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .billing-edit-actions .button { min-height: 36px; }
+.billing-edit-lock { display: flex; align-items: center; gap: 7px; font-size: .8rem; color: var(--muted); }
+.billing-edit-check { justify-self: start; }
 .billing-summary > div { align-items: baseline; padding: 5px 0; border: 0; color: var(--muted); font-size: .83rem; }
 .billing-summary > div dd { color: var(--ink); font-variant-numeric: tabular-nums; }
 .billing-summary .billing-discount, .billing-summary .billing-discount dd { color: #226345; }

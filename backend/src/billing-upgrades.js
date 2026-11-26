@@ -8,6 +8,7 @@ import { razorpayClient, razorpayId, razorpayStandardCheckout, upgradeLinkSnapsh
 import { HttpError } from './validation.js';
 
 export const upgradeCheckoutEnabled = (config) => Boolean(config.paymentLinksEnabled);
+export const standardOrderLocked = (checkout) => Boolean(checkout.standardCheckout && (checkout.creatingAt || checkout.gatewayOrderId));
 
 function requireCheckoutConfig(upgrade, config = billingConfig()) {
   if (!upgradeCheckoutEnabled(config) || (upgrade && upgrade.mode !== config.mode)) {
@@ -50,9 +51,9 @@ async function reserveUpgrade(company, input, config, now, kind, allowReplacemen
       if (previous.status === 'paid') return previous;
       if (saved?.status === 'open') throw new HttpError(409, 'Checkout changed. Review the latest order before paying.');
     }
-    const canUpdate = expected && !saved.standardCheckout && saved.mode === config.mode;
+    const canUpdate = expected && saved.mode === config.mode && !standardOrderLocked(saved);
     // An unmodified retry uses the quote already attached to the provider link.
-    if (canUpdate && samePackage(saved.terms, selection) && input.amountCents === saved.terms.amountCents &&
+    if (canUpdate && !saved.standardCheckout && samePackage(saved.terms, selection) && input.amountCents === saved.terms.amountCents &&
         input.promoCode === saved.promo?.code) return saved;
 
     const { terms, promo } = planPayment && input.promoCode !== undefined ? promoCheckoutTerms(selection, input.promoCode, config) :
@@ -208,10 +209,13 @@ async function applyUpgradeLink(upgrade, link, now) {
   return finishUpgrade(upgrade, status, now, snapshot);
 }
 
-async function finishUpgrade(upgrade, status, now, snapshot) {
+async function finishUpgrade(upgrade, status, now, snapshot, { unissuedOnly = false } = {}) {
   return billingTransaction(async (session) => {
     const current = await BillingUpgrade.findById(upgrade._id).session(session);
     if (current.status !== 'open') return { id: String(current._id), status: current.status };
+    if (unissuedOnly && standardOrderLocked(current)) {
+      throw new HttpError(409, 'This Razorpay order has a locked total. Check the payment status.');
+    }
     const subscription = await BillingSubscription.findOne({ _id: current.subscription, pendingUpgrade: current._id }).session(session);
     if (!subscription) throw new HttpError(409, 'This checkout is no longer attached to the workspace plan.');
     current.status = status;
@@ -258,7 +262,7 @@ export async function reconcileUpgrade(upgrade, gatewayId, now = new Date()) {
 
 export async function closeUpgrade(upgrade) {
   if (!upgrade || upgrade.status !== 'open') return;
-  if (upgrade.standardCheckout) throw new HttpError(409, 'This Razorpay order has a locked total. Review it in Plan and Billing.');
+  if (upgrade.standardCheckout) return finishUpgrade(upgrade, 'cancelled', new Date(), undefined, { unissuedOnly: true });
   const gateway = gatewayForUpgrade(upgrade);
   const link = await gateway.getUpgradeLink(upgrade);
   if (!link) {

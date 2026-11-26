@@ -9,7 +9,7 @@ import { createApp } from '../src/app.js';
 import { hasSubscriptionAccess } from '../src/billing-access.js';
 import { billingConfig, currentTerms } from '../src/billing-config.js';
 import { applyPayment, nextPeriod, processBillingWebhook, processRazorpayWebhook, queueCharge, runBillingCycle } from '../src/billing-lifecycle.js';
-import { BillingDraft, BillingEvent, BillingMandate, BillingNotification, BillingPayment, BillingSubscription } from '../src/billing-models.js';
+import { BillingDraft, BillingEvent, BillingMandate, BillingNotification, BillingPayment, BillingSubscription, BillingUpgrade } from '../src/billing-models.js';
 import { authDetails, mandateId, paymentId, verifiedWebhook } from '../src/cashfree.js';
 import { databaseModels, supportsTransactions } from '../src/database.js';
 import { Company, User } from '../src/models.js';
@@ -819,7 +819,9 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
   assert.ok(!JSON.stringify(standard).includes(secret));
   assert.equal((await browser.request('/billing/create-order', 200, 'POST', standardInput)).order_id, standard.order_id);
   assert.equal((await browser.request(`/billing/upgrade/${standard.id}/resume`, 200, 'POST')).order_id, standard.order_id);
-  assert.equal((await browser.request('/billing', 200)).upgrade.standardCheckout, true);
+  const standardReview = (await browser.request('/billing', 200)).upgrade;
+  assert.equal(standardReview.standardCheckout, true);
+  assert.equal(standardReview.priceLocked, true);
   assert.equal(standardCreates, 1);
 
   const signedPayment = { razorpay_order_id: standard.order_id, razorpay_payment_id: 'pay_StandardFixture' };
@@ -1033,4 +1035,19 @@ test('hosted payment retries replace unpaid links only after validating edited o
   const billing = await browser.request('/billing', 200);
   assert.equal(billing.subscription.currentTerms.amountCents, editedRegular);
   assert.equal(billing.payments[0].terms.amountCents, editedDiscount);
+
+  const unissued = await BillingUpgrade.create({ company: company.id, subscription: billing.subscription.id,
+    terms: billing.subscription.currentTerms, standardCheckout: true, oneTime: true, mode: 'sandbox',
+    status: 'open', expiresAt: new Date(Date.now() + 60000), creatingAt: new Date() });
+  await BillingSubscription.updateOne({ _id: billing.subscription.id }, { $set: { pendingUpgrade: unissued._id } });
+  const previousId = String(unissued._id);
+  assert.equal((await browser.request(`/billing/upgrade/${previousId}`, 200)).priceLocked, true);
+  await pay(409, previousId, regularPrice);
+  assert.equal(links.size, 4);
+  await BillingUpgrade.updateOne({ _id: unissued._id }, { $unset: { creatingAt: '' } });
+  assert.equal((await browser.request(`/billing/upgrade/${previousId}`, 200)).priceLocked, false);
+  const replacement = await pay(200, previousId, regularPrice);
+  assert.notEqual(replacement.id, previousId);
+  assert.equal((await browser.request(`/billing/upgrade/${previousId}`, 200)).status, 'cancelled');
+  assert.equal(links.get('plink_Review5').amount, regularPrice);
 });
