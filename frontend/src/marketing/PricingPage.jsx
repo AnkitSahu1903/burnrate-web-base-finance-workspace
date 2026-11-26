@@ -11,7 +11,7 @@ const pricingQuestions = [
   ['How does yearly billing work?', 'Yearly billing covers 12 months in one payment. The yearly prices shown per month are equivalents and save about 20% compared with paying monthly.'],
   ['Who counts towards the user limit?', 'The workspace owner counts towards the plan limit. Growth lets you invite finance users. Team lets you invite admins, finance users, and viewers.'],
   ['What are the limits for transaction imports?', 'Bank statement imports support up to 1,000 transactions and 5 MB per file. PDFs need selectable text. The CSV template also supports up to 1,000 rows per file.'],
-  ['When will I be charged?', 'Your seven-day trial starts when Cashfree confirms your recurring payment authorization. Your selected subscription renews automatically after the trial unless you cancel before it ends.'],
+  ['When will I be charged?', 'Your seven-day trial starts when your recurring payment authorization is confirmed. Your selected subscription renews automatically after the trial unless you cancel before it ends.'],
 ];
 
 function BillingPeriod({ billing, onChange }) {

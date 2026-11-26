@@ -7,7 +7,8 @@ import { api, money, useData } from './api.js';
 import { Brand, CornerOrbits, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
 import './billing.css';
 
-const checkoutKey = 'burnrate-cashfree-checkout';
+const checkoutKey = 'burnrate-payment-checkout';
+const gatewayName = (provider) => provider === 'razorpay' ? 'Razorpay' : 'Cashfree';
 const dateTime = (value) => value ? new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(value)) + ' IST' : '—';
 const statuses = {
   trialing: 'Free trial', active: 'Active', past_due: 'Payment due', cancelled: 'Cancelled',
@@ -68,25 +69,26 @@ function PaymentSetup({ billing, selection, onChange, refresh, verified, trial }
   const pending = ['creating', 'pending'].includes(billing.pending?.status);
   const terms = billing.pending?.terms ?? billing.quotes[selection.plan][selection.cycle];
   const supported = terms.methods?.length !== 0;
+  const gateway = gatewayName(billing.provider);
   async function checkout(event) {
     event.preventDefault();
     const phone = new FormData(event.currentTarget).get('phone');
     await run(async () => {
       const response = await api('/billing/checkout', { method: 'POST', body: { selection: { plan: terms.plan, cycle: terms.cycle }, amountCents: terms.amountCents, phone } });
-      if (response.confirmed) return verified();
+      if (response.confirmed || response.awaiting) return verified();
       try { sessionStorage.setItem(checkoutKey, JSON.stringify(response)); }
-      catch { throw new Error('Enable browser storage to continue to Cashfree checkout.'); }
+      catch { throw new Error('Enable browser storage to continue to secure checkout.'); }
       window.location.assign('/checkout');
     });
   }
   return <div className="form-stack" aria-busy={busy}>
-    {billing.mode === 'sandbox' && <p className="billing-callout">Cashfree sandbox · test authorizations only</p>}
+    {billing.mode === 'sandbox' && <p className="billing-callout">{gateway} sandbox · test authorizations only</p>}
     {onChange && !billing.pending && <ChoosePlan selection={selection} onChange={onChange} />}
     <CheckoutSummary terms={terms} trial={trial} subscription={billing.subscription} />
-    <p>{trial ? 'Your trial begins once Cashfree confirms your mandate. ' : 'Cashfree confirms the new mandate before applying your selection. '}
-      Cashfree sends a pre-debit notice. Collection may take place after the renewal date due to bank processing. Cancel in Subscription & Billing before renewal to stop future billing.</p>
+    <p>{trial ? `Your trial begins once ${gateway} confirms your mandate. ` : `${gateway} confirms the new mandate before applying your selection. `}
+      Collection may take place after the renewal date due to bank processing. Cancel in Subscription & Billing before renewal to stop future billing.</p>
     {billing.pending && <div className="billing-callout">
-      <p>{pending ? 'Waiting for Cashfree authorization. You can resume checkout or check its status.' : 'The previous authorization ended. Close it to choose new details or try again.'}</p>
+      <p>{pending ? `Waiting for ${gateway} authorization. You can resume checkout or check its status.` : 'The previous authorization ended. Close it to choose new details or try again.'}</p>
       <div className="billing-actions">
         {pending && <button type="button" className="button secondary" disabled={busy} onClick={() => run(async () => {
           await api('/billing/reconcile', { method: 'POST' });
@@ -101,7 +103,7 @@ function PaymentSetup({ billing, selection, onChange, refresh, verified, trial }
     {billing.checkoutAvailable && supported && (!billing.pending || pending) && <form className="form-stack" onSubmit={checkout}>
       <label>Indian mobile number<input name="phone" type="tel" inputMode="numeric" autoComplete="tel-national" pattern="[6-9][0-9]{9}" maxLength={10} placeholder="10-digit mobile number" required /></label>
       <label className="checkbox-label"><input type="checkbox" required /> I authorize recurring payments of {money(terms.amountCents, 'INR')} {terms.cycle} once billing begins, unless I cancel.</label>
-      <button className="button primary" type="submit" disabled={busy}><ShieldCheck size={17} />{busy ? 'Opening Cashfree…' : 'Authorize with Cashfree'}</button>
+      <button className="button primary" type="submit" disabled={busy}><ShieldCheck size={17} />{busy ? `Opening ${gateway}…` : `Authorize with ${gateway}`}</button>
     </form>}
   </div>;
 }
@@ -218,7 +220,7 @@ export function Onboarding({ session, requested, replace, logout, returned }) {
     <h1>{step === 1 ? 'Set up your company' : 'Authorize your trial'}</h1>
     {selection && <p>{planById(selection.plan).name} · {selection.cycle} billing · 7-day free trial</p>}
     <ErrorBox>{returnError || error}</ErrorBox>
-    {!data || checking ? <p role="status">{checking ? 'Checking Cashfree authorization…' : 'Loading your setup…'}</p> : draft && selection ? (
+    {!data || checking ? <p role="status">{checking ? 'Checking payment authorization…' : 'Loading your setup…'}</p> : draft && selection ? (
       step === 1 ? <CompanyStep draft={draft} selection={selection} refresh={() => { setEditing(false); refresh(); }} /> :
         <><PaymentSetup billing={data} selection={selection} onChange={savePlan} trial refresh={refresh} verified={verify} />
           {!data.pending && <button type="button" className="text-link" onClick={() => setEditing(true)}>Edit company details</button>}</>
@@ -248,22 +250,27 @@ export function HostedCheckout() {
   const [checkout] = useState(checkoutSession);
   const { error, busy, run } = useBillingAction();
   const back = checkout?.destination === 'billing' ? '/#billing=cashfree-return' : '/#onboarding=cashfree-return';
+  const razorpay = checkout?.provider === 'razorpay';
+  const gateway = gatewayName(checkout?.provider);
   useEffect(() => {
     try { sessionStorage.removeItem(checkoutKey); } catch { /* Storage is optional until checkout. */ }
   }, []);
   return <BillingShell>
     <span className="feature-icon purple"><ShieldCheck size={24} /></span>
-    <h1>Continue to Cashfree</h1>
-    <p>Authorize a supported payment method in Cashfree’s secure checkout. BurnRate will confirm your authorization when you return.</p>
+    <h1>Continue to {gateway}</h1>
+    <p>{razorpay ? 'Open Razorpay in a new tab to authorize your bank mandate. Return here and check authorization when you finish.' :
+      'Authorize a supported payment method in Cashfree’s secure checkout. BurnRate will confirm your authorization when you return.'}</p>
     <ErrorBox>{error}</ErrorBox>
-    {checkout?.sessionId && <button type="button" className="button primary" disabled={busy} onClick={() => run(async () => {
+    {razorpay && checkout.url && <a className="button primary" href={checkout.url} target="_blank" rel="noopener noreferrer">
+      Open Razorpay <ArrowRight size={17} /></a>}
+    {!razorpay && checkout?.sessionId && <button type="button" className="button primary" disabled={busy} onClick={() => run(async () => {
       const Cashfree = await loadCashfree();
       const result = await Cashfree({ mode: checkout.mode }).subscriptionsCheckout({
         subsSessionId: checkout.sessionId, redirectTarget: '_self',
       });
       if (result?.error) throw new Error('Cashfree could not complete the authorization. Try again or return to BurnRate.');
     })}>{busy ? 'Opening Cashfree…' : 'Open secure checkout'} <ArrowRight size={17} /></button>}
-    <a className="text-link" href={back}>Return to BurnRate</a>
+    <a className="text-link" href={back}>{razorpay ? "Check authorization and return" : "Return to BurnRate"}</a>
   </BillingShell>;
 }
 
@@ -295,7 +302,7 @@ export function SubscriptionPage({ billing, requested, refresh, returned }) {
     {subscription ? <section className="panel panel-padding billing-panel">
       <div className="billing-panel-heading">
         <span className="feature-icon purple"><CreditCard size={22} /></span>
-        <div><h2>{planById(subscription.plan).name}</h2><p>{statuses[subscription.status]}{subscription.mode === 'sandbox' ? ' · Cashfree sandbox' : ''}</p></div>
+        <div><h2>{planById(subscription.plan).name}</h2><p>{statuses[subscription.status]}{subscription.mode === 'sandbox' ? ` · ${gatewayName(subscription.provider)} sandbox` : ''}</p></div>
       </div>
       <dl className="billing-summary">
         <div><dt>Subscription price</dt><dd>{money(subscription.amountCents, 'INR')} {subscription.cycle}</dd></div>
@@ -328,7 +335,7 @@ export function SubscriptionPage({ billing, requested, refresh, returned }) {
     </section>}
     {billing.manageable && <section className="panel panel-padding billing-panel">
       <h2>Billing history</h2>
-      {billing.payments.length ? <div className="table-scroll"><table><thead><tr><th>Renewal date</th><th>Scheduled debit</th><th>Plan</th><th>Amount</th><th>Status</th></tr></thead>
+      {billing.payments.length ? <div className="table-scroll"><table><thead><tr><th>Renewal date</th><th>Payment processing date</th><th>Plan</th><th>Amount</th><th>Status</th></tr></thead>
         <tbody>{billing.payments.map(({ _id, terms, dueAt, scheduledAt, status }) => <tr key={_id}><td>{dateTime(dueAt)}</td><td>{dateTime(scheduledAt)}</td><td>{planById(terms.plan).name}</td><td>{money(terms.amountCents, 'INR')}</td><td>{statuses[status]}</td></tr>)}</tbody>
       </table></div> : <p>Subscription payments will appear here.</p>}
     </section>}

@@ -21,7 +21,7 @@ import { sendPdf } from './report-pdf.js';
 import { queueRunwayEmail } from './notifications.js';
 import { planById } from '../../shared/billing.js';
 import { workspaceAccess, requireWorkspaceAccess, requirePlanFeature } from './billing-access.js';
-import { registerBillingRoutes, registerCashfreeCallbacks } from './billing-routes.js';
+import { registerBillingRoutes, registerBillingCallbacks } from './billing-routes.js';
 import { registerIntegrationRoutes } from './integrations.js';
 
 const wrap = (handler) => (req, res, next) => Promise.resolve().then(() => handler(req, res, next)).catch(next);
@@ -160,7 +160,7 @@ export function createApp() {
   });
   const api = express.Router();
   app.use('/api', api);
-  registerCashfreeCallbacks(api, wrap);
+  registerBillingCallbacks(api, wrap);
   api.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
     const supplied = req.get('origin');

@@ -7,7 +7,7 @@ import { trialDuration } from '../../shared/billing.js';
 import { createApp } from '../src/app.js';
 import { hasSubscriptionAccess } from '../src/billing-access.js';
 import { billingConfig, currentTerms } from '../src/billing-config.js';
-import { applyPayment, nextPeriod, processBillingWebhook, queueCharge, runBillingCycle } from '../src/billing-lifecycle.js';
+import { applyPayment, nextPeriod, processBillingWebhook, processRazorpayWebhook, queueCharge, runBillingCycle } from '../src/billing-lifecycle.js';
 import { BillingDraft, BillingEvent, BillingMandate, BillingNotification, BillingPayment, BillingSubscription } from '../src/billing-models.js';
 import { authDetails, mandateId, paymentId, verifiedWebhook } from '../src/cashfree.js';
 import { databaseModels, supportsTransactions } from '../src/database.js';
@@ -354,4 +354,128 @@ test('production keeps trial enrollment closed until Cashfree is configured', as
     process.env.BILLING_MODE = previousMode;
     process.env.CASHFREE_CLIENT_SECRET = previousSecret;
   }
+});
+
+test('Razorpay starts a trial only on a verified ₹0 bank mandate and submits each renewal once', async (t) => {
+  if (!canTransact) return t.skip('Billing activation requires a replica set.');
+  const signingSecret = 'razorpay-test-webhook-secret';
+  const options = { BILLING_PROVIDER: 'razorpay', RAZORPAY_KEY_ID: 'rzp_test_fixture',
+    RAZORPAY_KEY_SECRET: 'razorpay-api-test-fixture', RAZORPAY_WEBHOOK_SECRET: signingSecret };
+  Object.assign(process.env, options);
+  t.after(() => { for (const key of Object.keys(options)) delete process.env[key]; });
+
+  let invoice;
+  let tokenStatus = 'initiated';
+  let registrationRequests = 0;
+  let renewalRequests = 0;
+  let renewalState;
+  let order;
+  const answer = (body, status = 200) => Response.json(body, { status });
+  t.mock.method(globalThis, 'fetch', (input, settings) => {
+    const url = new URL(input);
+    if (url.hostname !== 'api.razorpay.com') return networkFetch(input, settings);
+    assert.equal(settings.headers.Authorization, 'Basic ' + Buffer.from(options.RAZORPAY_KEY_ID + ':' + options.RAZORPAY_KEY_SECRET).toString('base64'));
+    const body = settings.body ? JSON.parse(settings.body) : null;
+    if (url.pathname === '/v1/subscription_registration/auth_links') {
+      registrationRequests += 1;
+      assert.equal(body.amount, 0);
+      assert.equal(body.currency, 'INR');
+      assert.equal(body.subscription_registration.method, 'emandate');
+      assert.equal(body.subscription_registration.max_amount, 49900);
+      assert.equal(body.subscription_registration.first_payment_amount, undefined);
+      assert.equal(body.subscription_registration.bank_account, undefined);
+      assert.equal(body.sms_notify, false);
+      assert.equal(body.email_notify, false);
+      invoice = { id: 'inv_Fixture', customer_id: 'cust_Fixture', order_id: 'order_Registration', amount: 0,
+        currency: 'INR', receipt: body.receipt, status: 'issued', short_url: 'https://rzp.io/i/Fixture' };
+      return answer(invoice);
+    }
+    if (url.pathname === '/v1/invoices/inv_Fixture') return answer(invoice);
+    if (url.pathname === '/v1/payments/pay_Registration') {
+      return answer({ id: 'pay_Registration', order_id: 'order_Registration', status: 'captured', amount: 0,
+        currency: 'INR', method: 'emandate', token_id: 'token_Fixture' });
+    }
+    if (url.pathname === '/v1/customers/cust_Fixture/tokens') {
+      return answer({ items: [{ id: 'token_Fixture', method: 'emandate', recurring: true, max_amount: 49900,
+        recurring_details: { status: tokenStatus }, expired_at: Math.floor(Date.now() / 1000) + 365 * 86400,
+        bank_details: { account_number: 'test-only-value-never-saved' } }] });
+    }
+    if (url.pathname === '/v1/customers/cust_Fixture') {
+      return answer({ id: 'cust_Fixture', email: 'billing@example.test', contact: '+919876543210' });
+    }
+    if (url.pathname === '/v1/orders') {
+      if (settings.method === 'GET') return answer({ items: order ? [order] : [] });
+      assert.equal(body.amount, 49900);
+      order = { id: 'order_Renewal', amount: body.amount, currency: body.currency, receipt: body.receipt };
+      return answer(order);
+    }
+    if (url.pathname === '/v1/orders/order_Renewal') return answer(order);
+    if (url.pathname === '/v1/orders/order_Renewal/payments') {
+      const items = renewalState ? [{ id: 'pay_Renewal', order_id: order.id, amount: order.amount, currency: 'INR',
+        method: 'emandate', status: renewalState, token_id: 'token_Fixture', customer_id: 'cust_Fixture' }] : [];
+      return answer({ items });
+    }
+    if (url.pathname === '/v1/payments/create/recurring') {
+      renewalRequests += 1;
+      assert.equal(body.token, 'token_Fixture');
+      assert.equal(body.order_id, order.id);
+      // The gateway may have accepted a request even if its response is lost.
+      throw new Error('Simulated transport timeout after dispatch');
+    }
+    throw new Error('Unexpected Razorpay API in test: ' + url.pathname);
+  });
+
+  const browserAccount = await startAccount('starter');
+  const { browser, selection, identity } = browserAccount;
+  const checkoutBody = { phone: '9876543210', selection, amountCents: 49900 };
+  const checkout = await browser.request('/billing/checkout', 200, 'POST', checkoutBody);
+  assert.equal(checkout.provider, 'razorpay');
+  assert.match(checkout.url, /^https:\/\/rzp\.io\//);
+  assert.equal((await browser.request('/billing/checkout', 200, 'POST', checkoutBody)).url, checkout.url);
+  assert.equal(registrationRequests, 1);
+
+  async function sendEvent(event, id, valid = true) {
+    const raw = JSON.stringify(event);
+    const signature = createHmac('sha256', signingSecret).update(raw).digest('hex');
+    const response = await networkFetch(origin + '/api/billing/razorpay/webhook', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-razorpay-signature': signature, 'x-razorpay-event-id': id },
+      body: valid ? raw : raw + ' ',
+    });
+    assert.equal(response.status, valid ? 204 : 401, await response.text());
+  }
+
+  const invoiceEvent = { event: 'invoice.paid', payload: { invoice: { entity: { id: invoice.id } } } };
+  invoice.status = 'paid';
+  invoice.payment_id = 'pay_Registration';
+  await sendEvent(invoiceEvent, 'evt_paid');
+  assert.equal((await browser.request('/auth/me', 200)).company, null);
+  const waiting = await BillingMandate.findOne({ user: identity.user.id }).lean();
+  assert.ok(waiting.bankApprovalUntil);
+  await BillingMandate.updateOne({ _id: waiting._id }, { checkoutExpires: new Date(Date.now() - 60_000) });
+  await runBillingCycle(new Date(Date.now() + 2 * 60_000));
+  assert.equal((await BillingMandate.findById(waiting._id)).status, 'pending');
+  const confirmed = { event: 'token.confirmed', payload: { token: { entity: { id: 'token_Fixture' } } } };
+  tokenStatus = 'confirmed';
+  await sendEvent(confirmed, 'evt_confirmed', false);
+  assert.equal((await browser.request('/auth/me', 200)).company, null);
+  await sendEvent(confirmed, 'evt_confirmed');
+  await sendEvent(confirmed, 'evt_confirmed');
+  assert.equal((await browser.request('/billing', 200)).subscription.paymentMethod.method, 'enach');
+  const subscription = await BillingSubscription.findOne({ user: identity.user.id }).lean();
+  assert.equal(subscription.provider, 'razorpay');
+  assert.equal(+subscription.trialEnd - +subscription.trialStart, trialDuration);
+  assert.equal(await Company.countDocuments({ owner: identity.user.id }), 1);
+
+  await runBillingCycle(subscription.trialEnd);
+  assert.equal(renewalRequests, 1);
+  const secondCheck = new Date(+subscription.trialEnd + 2 * 60_000);
+  await runBillingCycle(secondCheck);
+  assert.equal(renewalRequests, 1);
+  renewalState = 'captured';
+  const orderEvent = { event: 'order.paid', payload: { order: { entity: { id: order.id } } } };
+  await processRazorpayWebhook(orderEvent, 'evt_renewal', Buffer.from(JSON.stringify(orderEvent)), secondCheck);
+  await processRazorpayWebhook(orderEvent, 'evt_renewal', Buffer.from(JSON.stringify(orderEvent)), secondCheck);
+  assert.equal((await BillingSubscription.findById(subscription._id)).status, 'active');
+  assert.equal((await BillingPayment.findOne({ subscription: subscription._id })).status, 'paid');
+  assert.equal(renewalRequests, 1);
 });

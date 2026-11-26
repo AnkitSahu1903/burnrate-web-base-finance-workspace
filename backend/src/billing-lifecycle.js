@@ -6,11 +6,12 @@ import { billingConfig } from './billing-config.js';
 import { BillingEvent, BillingMandate, BillingNotification, BillingPayment, BillingSubscription } from './billing-models.js';
 import { billingTransaction, day, gatewayFor, hour, reconcileMandate, recordEvent, scheduleNotice } from './billing-subscriptions.js';
 import { mandateId, paymentId } from './cashfree.js';
+import { gatewayFilter, mandateSnapshot, paymentSnapshot, recordProvider } from './billing-gateways.js';
+import { razorpayId } from './razorpay.js';
 import { Company, User } from './models.js';
 import { HttpError } from './validation.js';
 
 const settled = ['paid', 'failed', 'cancelled'];
-const terminalMandateStates = ['CANCELLED', 'CUSTOMER_CANCELLED', 'EXPIRED', 'COMPLETED'];
 const sameId = (a, b) => a != null && b != null && String(a) === String(b);
 
 export function nextPeriod(date, cycle) {
@@ -26,7 +27,7 @@ export function nextPeriod(date, cycle) {
 export async function queueCharge(id, now = new Date()) {
   const config = billingConfig();
   return billingTransaction(async (session) => {
-    const subscription = await BillingSubscription.findOne({ _id: id, mode: config.mode,
+    const subscription = await BillingSubscription.findOne({ _id: id, ...gatewayFilter(config),
       status: { $in: ['trialing', 'active', 'past_due'] }, nextBillAt: { $lte: now } }).session(session);
     if (!subscription) return;
     const saved = subscription.payment ? await BillingPayment.findById(subscription.payment).session(session) : null;
@@ -52,10 +53,10 @@ export async function queueCharge(id, now = new Date()) {
 
 export async function retryCharge(user, company, now = new Date()) {
   const config = billingConfig();
-  if (!config.enabled) throw new HttpError(503, 'Cashfree billing is unavailable.');
+  if (!config.enabled) throw new HttpError(503, 'Subscription billing is unavailable.');
   if (!company || String(company.owner) !== String(user._id)) throw new HttpError(403, 'Only the owner can retry payment.');
   await billingTransaction(async (session) => {
-    const subscription = await BillingSubscription.findOne({ company: company._id, status: 'past_due', mode: config.mode }).session(session);
+    const subscription = await BillingSubscription.findOne({ company: company._id, status: 'past_due', ...gatewayFilter(config) }).session(session);
     const payment = subscription?.payment ? await BillingPayment.findById(subscription.payment).session(session) : null;
     if (payment?.status !== 'failed') throw new HttpError(409, 'A confirmed failed payment is required before retrying.');
     const mandate = await BillingMandate.findOne({ _id: subscription.mandate, status: 'authorized', revokeRequested: { $ne: true } }).session(session);
@@ -69,19 +70,19 @@ export async function retryCharge(user, company, now = new Date()) {
 }
 
 export async function applyPayment(payment, mandate, data, now = new Date()) {
-  if (data?.subscription_id !== mandateId(mandate) || data.payment_id !== paymentId(payment) ||
-      data.payment_type !== 'CHARGE' || (data.cf_subscription_id && String(data.cf_subscription_id) !== mandate.gatewayId) ||
-      (data.payment_currency && data.payment_currency !== 'INR') ||
-      Math.round(Number(data.payment_amount) * 100) !== payment.terms.amountCents) {
-    throw new HttpError(502, 'Cashfree returned payment details that do not match the renewal.');
+  const snapshot = paymentSnapshot(mandate, data);
+  if (snapshot?.mandateReference !== mandateId(mandate) || snapshot.reference !== paymentId(payment) ||
+      (snapshot.mandateId && snapshot.mandateId !== mandate.gatewayId) ||
+      (snapshot.currency && snapshot.currency !== 'INR') || snapshot.amountCents !== payment.terms.amountCents) {
+    throw new HttpError(502, 'The payment gateway returned details that do not match the renewal.');
   }
-  const status = { SUCCESS: 'paid', FAILED: 'failed', CANCELLED: 'cancelled' }[data.payment_status];
+  const { status } = snapshot;
   if (!status) return;
-  if (status === 'paid' && +now < +payment.dueAt) throw new HttpError(502, 'Cashfree reported a payment before its renewal date.');
+  if (status === 'paid' && +now < +payment.dueAt) throw new HttpError(502, 'The payment gateway reported a payment before its renewal date.');
   // Cashfree retries eligible UPI debits for up to three hours. Reconcile
   // the final status before offering a new attempt on a separate payment ID.
   if (status === 'failed' && mandate.method === 'upi' && +now < +payment.scheduledAt + 4 * hour) return;
-  return settlePaymentStatus(payment, mandate, status, data.cf_payment_id, now);
+  return settlePaymentStatus(payment, mandate, status, snapshot.paymentId, now);
 }
 
 async function settlePaymentStatus(payment, mandate, status, gatewayPaymentId, now) {
@@ -162,27 +163,79 @@ async function submitPayment(payment, mandate, gateway, now) {
   if (payment.status === 'pending') return applyPayment(payment, mandate, await gateway.getPayment(mandate, payment), now);
 }
 
+async function submitRazorpayPayment(payment, mandate, gateway, now) {
+  if (payment.status === 'queued') {
+    payment = await BillingPayment.findOneAndUpdate({ _id: payment._id, status: 'queued' },
+      { $set: { status: 'submitting', scheduledAt: now, checkedAt: now } }, { new: true }).lean();
+    if (!payment) return;
+  }
+  if (payment.gatewayOrderId) {
+    const settled = await gateway.getPayment(mandate, payment);
+    if (settled) return applyPayment(payment, mandate, settled, now);
+  }
+  if (payment.status !== 'submitting' || payment.gatewayChargeStartedAt) return;
+
+  const subscription = await BillingSubscription.findById(payment.subscription).select('status payment mandate').lean();
+  if (!subscription || subscription.status === 'cancelled' || !sameId(subscription.payment, payment._id) ||
+      !sameId(subscription.mandate, mandate._id) || !await Company.exists({ _id: payment.company, billingManaged: true })) {
+    await BillingPayment.updateOne({ _id: payment._id, status: 'submitting', gatewayChargeStartedAt: null }, { $set: { status: 'cancelled' } });
+    return;
+  }
+  if (mandate.status !== 'authorized' || mandate.revokeRequested) return;
+  let order = await gateway.getOrder(payment);
+  if (!order) {
+    try {
+      order = await gateway.createOrder(payment);
+    } catch (error) {
+      if (![400, 409].includes(error.providerStatus)) throw error;
+      order = await gateway.getOrder(payment);
+      if (!order) throw error;
+    }
+  }
+
+  // Commit the order and claim one gateway submission before making the debit
+  // request. A timeout is reconciled against the same order instead of re-debiting.
+  const claimed = await billingTransaction(async (session) => {
+    const locked = await BillingSubscription.updateOne({
+      _id: subscription._id, status: { $ne: 'cancelled' }, payment: payment._id, mandate: mandate._id,
+    }, { $set: { updatedAt: now } }, { session });
+    if (!locked.matchedCount) return null;
+    return BillingPayment.findOneAndUpdate({ _id: payment._id, status: 'submitting', gatewayChargeStartedAt: null },
+      { $set: { gatewayChargeStartedAt: now, gatewayOrderId: order.id } }, { new: true, session }).lean();
+  });
+  if (!claimed) return;
+  try {
+    const gatewayPaymentId = await gateway.charge(mandate, claimed);
+    await BillingPayment.updateOne({ _id: payment._id, status: 'submitting' }, { $set: { status: 'pending', gatewayPaymentId } });
+  } catch (error) {
+    if (![400, 422].includes(error.providerStatus)) throw error;
+    const result = await gateway.getPayment(mandate, claimed);
+    if (result) return applyPayment(claimed, mandate, result, now);
+    await settlePaymentStatus(claimed, mandate, 'failed', null, now);
+  }
+}
+
 async function revokeMandate(mandate, now) {
   const gateway = gatewayFor(mandate);
   const processing = await BillingPayment.find({ mandate: mandate._id, status: { $in: ['submitting', 'pending'] } }).lean();
   for (const payment of processing) {
     try {
-      await gateway.cancelPayment(mandate, payment);
+      await gateway.cancelPayment?.(mandate, payment);
     } catch (error) {
       if (![400, 404, 409].includes(error.providerStatus)) throw error;
     }
   }
   let remote;
   try {
-    remote = await gateway.get(mandate);
-    if (!terminalMandateStates.includes(remote.subscription_status)) {
+    remote = mandateSnapshot(mandate, await gateway.get(mandate));
+    if (remote.state !== 'revoked') {
       await gateway.cancel(mandate);
-      remote = await gateway.get(mandate);
+      remote = mandateSnapshot(mandate, await gateway.get(mandate));
     }
   } catch (error) {
     if (error.providerStatus !== 404) throw error;
   }
-  if (!remote || terminalMandateStates.includes(remote.subscription_status)) {
+  if (!remote || remote.state === 'revoked') {
     await BillingMandate.updateOne({ _id: mandate._id, revokeRequested: true },
       { $set: { status: 'revoked', revokedAt: now } });
   }
@@ -208,15 +261,16 @@ export async function processBillingWebhook(event, raw, now = new Date()) {
   const providerId = data?.subscription_id ?? data?.subscription_details?.subscription_id;
   const id = /^brm-([0-9a-f]{24})$/.exec(providerId ?? '')?.[1];
   if (!id) return;
-  const mandate = await BillingMandate.findOne({ _id: id, mode: billingConfig().mode }).lean();
+  const config = billingConfig();
+  if (config.provider !== 'cashfree') return;
+  const mandate = await BillingMandate.findOne({ _id: id, ...gatewayFilter(config) }).lean();
   if (!mandate) return;
   const key = 'cashfree:' + createHash('sha256').update(raw).digest('hex');
   if (await BillingEvent.exists({ key })) return;
   if (type === 'SUBSCRIPTION_AUTH_STATUS' || type === 'SUBSCRIPTION_STATUS_CHANGED') {
     if (mandate.status === 'authorized' && type === 'SUBSCRIPTION_STATUS_CHANGED') {
-      const remote = await gatewayFor(mandate).get(mandate);
-      if (remote.subscription_id === providerId && String(remote.cf_subscription_id) === mandate.gatewayId &&
-          terminalMandateStates.includes(remote.subscription_status)) await handleMandateRevocation(mandate, now);
+      const remote = mandateSnapshot(mandate, await gatewayFor(mandate).get(mandate));
+      if (remote.reference === providerId && remote.id === mandate.gatewayId && remote.state === 'revoked') await handleMandateRevocation(mandate, now);
     } else await reconcileMandate(mandate);
   } else if (data.payment_type === 'CHARGE') {
     const id = /^brp-([0-9a-f]{24})$/.exec(data.payment_id ?? '')?.[1];
@@ -228,12 +282,45 @@ export async function processBillingWebhook(event, raw, now = new Date()) {
   await recordEvent({ key, type, company: mandate.company, subscription: mandate.subscription, at: now });
 }
 
+export async function processRazorpayWebhook(event, eventId, raw, now = new Date()) {
+  const config = billingConfig();
+  if (config.provider !== 'razorpay') return;
+  const type = event?.event;
+  if (!['invoice.paid', 'invoice.expired', 'payment.captured', 'payment.failed', 'order.paid',
+    'token.confirmed', 'token.rejected', 'token.cancelled', 'token.paused'].includes(type)) return;
+  const key = 'razorpay:' + (/^[a-zA-Z0-9_-]{1,128}$/.test(eventId || '') ? eventId :
+    createHash('sha256').update(raw).digest('hex'));
+  if (await BillingEvent.exists({ key })) return;
+
+  const details = event.payload;
+  const invoice = razorpayId('invoice', details?.invoice?.entity?.id);
+  const order = razorpayId('order', details?.order?.entity?.id ?? details?.payment?.entity?.order_id ?? details?.invoice?.entity?.order_id);
+  const token = razorpayId('token', details?.token?.entity?.id);
+  const filters = [...(invoice ? [{ gatewayId: invoice }] : []), ...(order ? [{ gatewayOrderId: order }] : []),
+    ...(token ? [{ gatewayTokenId: token }] : [])];
+  if (!filters.length) return;
+  const pendingPayment = order ? await BillingPayment.findOne({ gatewayOrderId: order, status: { $in: ['submitting', 'pending'] } }).lean() : null;
+  const provider = gatewayFilter(config);
+  const mandate = await BillingMandate.findOne({ ...provider, ...(pendingPayment ? { _id: pendingPayment.mandate } : { $or: filters }) }).lean();
+  if (!mandate) return;
+  if (pendingPayment) {
+    const snapshot = await gatewayFor(mandate, config).getPayment(mandate, pendingPayment);
+    if (snapshot) await applyPayment(pendingPayment, mandate, snapshot, now);
+  } else if (mandate.status === 'authorized' && ['token.cancelled', 'token.paused', 'token.rejected'].includes(type)) {
+    const snapshot = await gatewayFor(mandate, config).get(mandate);
+    if (['revoked', 'failed', 'paused'].includes(snapshot.state)) await handleMandateRevocation(mandate, now);
+  } else {
+    await reconcileMandate(mandate);
+  }
+  await recordEvent({ key, type, company: mandate.company, subscription: mandate.subscription, at: now });
+}
+
 const notices = {
   welcome: ['Your BurnRate trial has started', 'Your workspace is ready. Start by recording or importing your transactions.'],
   progress: ['Get more from your BurnRate trial', 'Open your workspace to review your cash balance and runway.'],
   ending: ['Your BurnRate trial ends soon', 'Review your chosen plan and payment authorization in Subscription & Billing.'],
   'last-day': ['Your BurnRate trial ends in 24 hours', 'You can cancel from Subscription & Billing before your trial ends.'],
-  expired: ['Your BurnRate trial has ended', 'Your authorized renewal is due. Cashfree will notify you before debiting the payment method.'],
+  expired: ['Your BurnRate trial has ended', 'Your authorized renewal is due. Review the renewal date and payment status in Subscription & Billing.'],
   paid: ['Your BurnRate payment was received', 'View the payment and renewal date in Subscription & Billing.'],
   'payment-failed': ['Your BurnRate payment needs attention', 'Open Subscription & Billing to retry the payment or replace your payment method.'],
 };
@@ -272,7 +359,7 @@ export async function runBillingCycle(now = new Date()) {
   if (mongoose.connection.readyState !== 1) return;
   const config = billingConfig();
   if (!config.enabled) return;
-  const due = await BillingSubscription.find({ mode: config.mode, status: { $in: ['trialing', 'active', 'past_due'] },
+  const due = await BillingSubscription.find({ ...gatewayFilter(config), status: { $in: ['trialing', 'active', 'past_due'] },
     nextBillAt: { $lte: now }, $or: [{ payment: null }, { retryRequested: true }],
   }).sort({ nextBillAt: 1 }).limit(50).select('_id').lean();
   await each(due, ({ _id }) => queueCharge(_id, now));
@@ -282,20 +369,25 @@ export async function runBillingCycle(now = new Date()) {
   await each(pending, async (payment) => {
     const claimed = await BillingPayment.updateOne({ _id: payment._id, status: payment.status, checkedAt: payment.checkedAt ?? null }, { checkedAt: now });
     if (!claimed.modifiedCount) return;
-    const mandate = await BillingMandate.findOne({ _id: payment.mandate, mode: config.mode }).lean();
-    if (mandate) await submitPayment(payment, mandate, gatewayFor(mandate, config), now);
+    const mandate = await BillingMandate.findOne({ _id: payment.mandate, ...gatewayFilter(config) }).lean();
+    if (!mandate) return;
+    const gateway = gatewayFor(mandate, config);
+    if (recordProvider(mandate) === 'razorpay') await submitRazorpayPayment(payment, mandate, gateway, now);
+    else await submitPayment(payment, mandate, gateway, now);
   });
-  const authorizing = await BillingMandate.find({ mode: config.mode, status: { $in: ['creating', 'pending'] },
+  const authorizing = await BillingMandate.find({ ...gatewayFilter(config), status: { $in: ['creating', 'pending'] },
     revokeRequested: { $ne: true }, $or: [{ checkedAt: null }, { checkedAt: { $lte: new Date(+now - 2 * 60_000) } }],
   }).sort({ checkedAt: 1 }).limit(50).lean();
   await each(authorizing, async (mandate) => {
     const claimed = await BillingMandate.updateOne({ _id: mandate._id, status: mandate.status, checkedAt: mandate.checkedAt ?? null }, { checkedAt: now });
     if (!claimed.modifiedCount) return;
     await reconcileMandate(mandate);
-    if (+mandate.checkoutExpires <= +now) await BillingMandate.updateOne({ _id: mandate._id, status: { $in: ['creating', 'pending'] } },
-      { $set: { status: 'failed', revokeRequested: true } });
+    if (+mandate.checkoutExpires <= +now) await BillingMandate.updateOne({
+      _id: mandate._id, status: { $in: ['creating', 'pending'] },
+      $or: [{ bankApprovalUntil: null }, { bankApprovalUntil: { $lte: now } }],
+    }, { $set: { status: 'failed', revokeRequested: true } });
   });
-  const revoking = await BillingMandate.find({ mode: config.mode, revokeRequested: true, revokedAt: null,
+  const revoking = await BillingMandate.find({ ...gatewayFilter(config), revokeRequested: true, revokedAt: null,
     updatedAt: { $lte: new Date(+now - 30_000) }, $or: [{ revokeCheckedAt: null }, { revokeCheckedAt: { $lte: new Date(+now - 60_000) } }],
   }).sort({ revokeCheckedAt: 1 }).limit(50).lean();
   await each(revoking, async (mandate) => {

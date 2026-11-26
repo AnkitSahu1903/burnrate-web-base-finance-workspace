@@ -3,7 +3,8 @@ import { billingCycles, plans } from '../../shared/billing.js';
 import { billingConfig, currentTerms, eligiblePaymentMethods } from './billing-config.js';
 import { BillingDraft, BillingMandate, BillingPayment, BillingSubscription } from './billing-models.js';
 import { assertBillingOwner, beginCheckout, cancelSubscription, discardMandate, pendingMandate, reconcileMandate, subscriptionView } from './billing-subscriptions.js';
-import { processBillingWebhook, retryCharge } from './billing-lifecycle.js';
+import { processBillingWebhook, processRazorpayWebhook, retryCharge } from './billing-lifecycle.js';
+import { verifiedRazorpayWebhook } from './razorpay.js';
 import { verifiedWebhook } from './cashfree.js';
 import { saveOnboarding } from './onboarding.js';
 import { HttpError } from './validation.js';
@@ -18,7 +19,7 @@ async function billingState(user, company) {
   const payments = manageable && subscription ? await BillingPayment.find({ subscription: subscription._id })
     .sort({ createdAt: -1 }).limit(50).select('terms dueAt scheduledAt status settledAt createdAt').lean() : [];
   return {
-    mode: config.mode, checkoutAvailable: config.enabled, graceHours: config.graceHours, manageable, managed: Boolean(company?.billingManaged),
+    mode: config.mode, provider: config.provider, checkoutAvailable: config.enabled, graceHours: config.graceHours, manageable, managed: Boolean(company?.billingManaged),
     subscription: subscriptionView(subscription, currentMandate), draft, payments,
     pending: pending ? { status: pending.status, terms: { ...pending.terms, methods: pending.methods }, expiresAt: pending.checkoutExpires } : null,
     canRetry: subscription?.status === 'past_due' && !subscription.retryRequested &&
@@ -31,14 +32,25 @@ async function billingState(user, company) {
   };
 }
 
-export function registerCashfreeCallbacks(api, wrap) {
+export function registerBillingCallbacks(api, wrap) {
   api.post('/billing/cashfree/webhook', express.raw({ type: 'application/json', limit: '64kb' }), wrap(async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const config = billingConfig();
-    if (!config.enabled) throw new HttpError(503, 'Billing webhooks are unavailable.');
+    if (!config.enabled || config.provider !== 'cashfree') throw new HttpError(503, 'Cashfree webhooks are unavailable.');
     const event = verifiedWebhook(req.body, req.get('x-webhook-timestamp'), req.get('x-webhook-signature'), config.secret);
     if (!event) throw new HttpError(401, 'Invalid Cashfree signature.');
     await processBillingWebhook(event, req.body);
+    res.sendStatus(204);
+  }));
+  api.post('/billing/razorpay/webhook', express.raw({ type: 'application/json', limit: '64kb' }), wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const config = billingConfig();
+    if (!config.enabled || config.provider !== 'razorpay' || !config.webhookSecret) {
+      throw new HttpError(503, 'Razorpay webhooks are unavailable.');
+    }
+    const event = verifiedRazorpayWebhook(req.body, req.get('x-razorpay-signature'), config.webhookSecret);
+    if (!event) throw new HttpError(401, 'Invalid Razorpay signature.');
+    await processRazorpayWebhook(event, req.get('x-razorpay-event-id'), req.body);
     res.sendStatus(204);
   }));
   const returnFromCashfree = (req, res) => {

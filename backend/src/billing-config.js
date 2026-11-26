@@ -13,23 +13,29 @@ export function selectedPlan(input) {
 
 export function billingConfig() {
   const mode = billingMode();
-  const { CASHFREE_CLIENT_ID: clientId, CASHFREE_CLIENT_SECRET: secret } = process.env;
-  const methods = (process.env.CASHFREE_ZERO_AUTH_METHODS || '').split(',').map((method) => method.trim()).filter(Boolean);
+  const provider = process.env.BILLING_PROVIDER || 'cashfree';
+  const razorpay = provider === 'razorpay';
+  const clientId = razorpay ? process.env.RAZORPAY_KEY_ID : process.env.CASHFREE_CLIENT_ID;
+  const secret = razorpay ? process.env.RAZORPAY_KEY_SECRET : process.env.CASHFREE_CLIENT_SECRET;
+  const webhookSecret = razorpay ? process.env.RAZORPAY_WEBHOOK_SECRET : secret;
+  const methods = razorpay ? ['enach'] : (process.env.CASHFREE_ZERO_AUTH_METHODS || '').split(',').map((method) => method.trim()).filter(Boolean);
   const taxSetting = process.env.BILLING_TAX_BPS;
   const taxBps = Number(taxSetting || 0);
   const graceHours = Number(process.env.BILLING_GRACE_HOURS ?? 96);
   const trialPolicy = process.env.BILLING_TRIAL_POLICY || 'account';
   const upiLimit = Number(process.env.CASHFREE_UPI_LIMIT_INR ?? 15000);
-  if (mode === 'disabled') return { mode, enabled: false, taxBps: 0 };
-  if (!['sandbox', 'production'].includes(mode) || !Number.isInteger(taxBps) || taxBps < 0 || taxBps > 10000 ||
+  if (mode === 'disabled') return { mode, provider, enabled: false, taxBps: 0 };
+  if (!['cashfree', 'razorpay'].includes(provider) || !['sandbox', 'production'].includes(mode) || !Number.isInteger(taxBps) || taxBps < 0 || taxBps > 10000 ||
       !Number.isInteger(graceHours) || graceHours < 24 || graceHours > 720 ||
       !Number.isFinite(upiLimit) || upiLimit < 1 || !['account', 'business'].includes(trialPolicy) || methods.some((method) => !['upi', 'card', 'enach'].includes(method))) {
     throw new Error('Invalid billing configuration.');
   }
-  const enabled = Boolean(clientId && secret && methods.length && (mode === 'sandbox' ||
+  const razorpayReady = !razorpay || (clientId?.startsWith(mode === 'production' ? 'rzp_live_' : 'rzp_test_') &&
+    (mode === 'sandbox' || (webhookSecret && process.env.RAZORPAY_EMANDATE_CONFIRMED === 'true')));
+  const enabled = Boolean(clientId && secret && methods.length && razorpayReady && (mode === 'sandbox' ||
     (taxSetting !== undefined && taxSetting !== '' && process.env.APP_URL?.startsWith('https://') && process.env.BILLING_LIVE_CONFIRMED === 'true')));
-  if (mode === 'production' && (/^test/i.test(clientId ?? '') || /^test/i.test(secret ?? ''))) throw new Error('Use production Cashfree credentials in production billing mode.');
-  return { mode, enabled, clientId, secret, methods, taxBps, graceHours, upiLimit };
+  if (!razorpay && mode === 'production' && (/^test/i.test(clientId ?? '') || /^test/i.test(secret ?? ''))) throw new Error('Use production Cashfree credentials in production billing mode.');
+  return { mode, provider, enabled, clientId, secret, webhookSecret, methods, taxBps, graceHours, upiLimit };
 }
 
 export function currentTerms(selection, config = billingConfig()) {

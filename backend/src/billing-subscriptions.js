@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { planAccess, trialDuration } from '../../shared/billing.js';
 import { BillingDraft, BillingEvent, BillingMandate, BillingNotification, BillingPayment, BillingSubscription } from './billing-models.js';
 import { billingConfig, currentTerms, eligiblePaymentMethods, selectedPlan } from './billing-config.js';
-import { authDetails, cashfreeClient, mandateId } from './cashfree.js';
+import { mandateId } from './cashfree.js';
+import { billingGateway, mandateSnapshot, providerName, recordProvider } from './billing-gateways.js';
 import { Company, User } from './models.js';
 import { withRegistrationTransaction } from './database.js';
 import { hasSubscriptionAccess, teamFitsPlan } from './billing-access.js';
@@ -30,8 +31,10 @@ export function assertBillingOwner(user, company) {
 }
 
 export function gatewayFor(mandate, config = billingConfig()) {
-  if (mandate.mode !== config.mode) throw new HttpError(503, 'This authorization belongs to a different Cashfree environment.');
-  return cashfreeClient(config);
+  if (mandate.mode !== config.mode || recordProvider(mandate) !== config.provider) {
+    throw new HttpError(503, 'This authorization belongs to a different payment gateway environment.');
+  }
+  return billingGateway(config);
 }
 
 function trialKey(user, company) {
@@ -43,30 +46,26 @@ function trialKey(user, company) {
   return createHash('sha256').update(subject).digest('hex');
 }
 
-function maskMethod(remote) {
-  const auth = authDetails(remote);
-  const group = auth.payment_group;
-  const card = auth.payment_method?.card;
-  const last4 = card?.card_number?.match?.(/^(?:[Xx* -]+)(\d{4})$/)?.[1] ?? card?.card_last_four;
-  return { method: group, ...(group === 'card' && /^\d{4}$/.test(last4 ?? '') && { last4 }) };
-}
-
-function assertRemoteMandate(mandate, remote) {
-  const auth = authDetails(remote);
-  const plan = remote?.plan_details;
-  if (remote?.subscription_id !== mandateId(mandate) || !remote.cf_subscription_id ||
-      (mandate.gatewayId && mandate.gatewayId !== String(remote.cf_subscription_id)) ||
-      plan?.plan_type !== 'ON_DEMAND' || plan.plan_currency !== 'INR' ||
-      Number(plan.plan_max_amount) !== mandate.terms.amountCents / 100 ||
-      ![0, '0', '0.00'].includes(auth?.authorization_amount)) {
-    throw new HttpError(502, 'Cashfree could not confirm a ₹0 authorization for this plan.', 'INVALID_MANDATE');
+function checkedMandate(mandate, remote) {
+  const snapshot = mandateSnapshot(mandate, remote);
+  const razorpay = recordProvider(mandate) === 'razorpay';
+  if (snapshot?.reference !== mandateId(mandate) || !snapshot.id ||
+      (mandate.gatewayId && mandate.gatewayId !== snapshot.id) ||
+      snapshot.currency !== 'INR' || snapshot.amountCents !== 0 ||
+      ((!razorpay || snapshot.state === 'authorized') && snapshot.maxCents !== mandate.terms.amountCents) ||
+      (snapshot.state === 'authorized' && !mandate.methods.includes(snapshot.method))) {
+    throw new HttpError(502, `${providerName(recordProvider(mandate))} could not confirm a ₹0 authorization for this plan.`, 'INVALID_MANDATE');
   }
+  return snapshot;
 }
 
-function isAuthorized(mandate, remote) {
-  const auth = authDetails(remote);
-  return remote.subscription_status === 'ACTIVE' && ['SUCCESS', 'ACTIVE'].includes(auth?.authorization_status) &&
-    mandate.methods.includes(auth.payment_group);
+async function claimGatewayCreation(mandate) {
+  if (recordProvider(mandate) !== 'razorpay') return;
+  const claimed = await BillingMandate.updateOne({ _id: mandate._id, status: 'creating', gatewayCreationStartedAt: null,
+    revokeRequested: { $ne: true } }, { $set: { gatewayCreationStartedAt: new Date() } });
+  if (!claimed.modifiedCount) {
+    throw new HttpError(409, 'This payment request is already in progress. Check its status or close it to start again.');
+  }
 }
 
 async function reserveMandate(user, company, selection, expectedAmount, config) {
@@ -84,7 +83,9 @@ async function reserveMandate(user, company, selection, expectedAmount, config) 
       if (!company) throw new HttpError(409, 'Your workspace is unavailable.');
       assertBillingOwner(user, company);
       await teamFitsPlan(company, selection.plan, session);
-      if (subscription?.mode && subscription.mode !== config.mode) throw new HttpError(409, 'This subscription belongs to a different Cashfree environment.');
+      if (subscription && (subscription.mode !== config.mode || recordProvider(subscription) !== config.provider)) {
+        throw new HttpError(409, 'This subscription belongs to a different payment gateway environment.');
+      }
       const payment = subscription?.payment ? await BillingPayment.findById(subscription.payment).session(session).lean() : null;
       if (payment && ['submitting', 'pending'].includes(payment.status)) throw new HttpError(409, 'Wait for the current billing payment to settle before changing the mandate.');
       if (payment?.status === 'failed' && subscription.status !== 'cancelled' &&
@@ -96,7 +97,8 @@ async function reserveMandate(user, company, selection, expectedAmount, config) 
     const pointer = subscription ? subscription.pendingMandate : draft?.mandate;
     if (pointer) {
       const pending = await BillingMandate.findById(pointer).session(session);
-      if (pending && sameId(pending.user, user._id) && ['creating', 'pending'].includes(pending.status) && +pending.checkoutExpires > +now) {
+      if (pending && pending.mode === config.mode && recordProvider(pending) === config.provider && sameId(pending.user, user._id) &&
+          ['creating', 'pending'].includes(pending.status) && Math.max(+pending.checkoutExpires, +(pending.bankApprovalUntil ?? 0)) > +now) {
         if (pending.terms.plan !== selection.plan || pending.terms.cycle !== selection.cycle) {
           throw new HttpError(409, 'Close the pending payment authorization before changing plans.');
         }
@@ -119,7 +121,7 @@ async function reserveMandate(user, company, selection, expectedAmount, config) 
       throw new HttpError(409, 'The current plan stays available until access ends. You can resume it now or choose a new plan after that date.');
     }
     const [mandate] = await BillingMandate.create([{
-      user: user._id, company: company?._id, subscription: subscription?._id, purpose, terms, methods, mode: config.mode,
+      user: user._id, company: company?._id, subscription: subscription?._id, purpose, terms, methods, mode: config.mode, provider: config.provider,
       status: 'creating', merchantCustomerRef: `brc-${user._id}`, requestId: randomUUID(), checkoutExpires: new Date(+now + 45 * 60_000),
     }], { session });
     if (subscription) {
@@ -136,10 +138,10 @@ async function reserveMandate(user, company, selection, expectedAmount, config) 
 
 export async function beginCheckout(user, company, input, origin) {
   const config = billingConfig();
-  const client = cashfreeClient(config);
+  const client = billingGateway(config);
   const selection = selectedPlan(input.selection);
   const phone = typeof input.phone === 'string' ? input.phone.trim() : '';
-  if (!/^[6-9]\d{9}$/.test(phone)) throw new HttpError(400, 'Enter a 10-digit Indian mobile number for Cashfree.');
+  if (!/^[6-9]\d{9}$/.test(phone)) throw new HttpError(400, 'Enter a 10-digit Indian mobile number.');
   const mandate = await reserveMandate(user, company, selection, input.amountCents, config);
   const destination = company ? 'billing' : 'onboarding';
   const returnUrl = new URL(`/api/billing/cashfree/return?destination=${destination}`, origin).href;
@@ -148,6 +150,7 @@ export async function beginCheckout(user, company, input, origin) {
     remote = await client.get(mandate);
   } catch (error) {
     if (mandate.status !== 'creating' || error.providerStatus !== 404) throw error;
+    await claimGatewayCreation(mandate);
     try {
       remote = await client.create(mandate, user, phone, returnUrl);
     } catch (creationError) {
@@ -155,25 +158,29 @@ export async function beginCheckout(user, company, input, origin) {
       remote = await client.get(mandate);
     }
   }
+  let snapshot;
   try {
-    assertRemoteMandate(mandate, remote);
+    snapshot = checkedMandate(mandate, remote);
   } catch (error) {
     await BillingMandate.updateOne({ _id: mandate._id, status: { $in: ['creating', 'pending'] } },
       { $set: { status: 'failed', revokeRequested: true } });
     throw error;
   }
-  if (isAuthorized(mandate, remote)) {
+  if (snapshot.state === 'authorized') {
     await applyAuthorization(mandate, remote);
     if (!await BillingMandate.exists({ _id: mandate._id, status: 'authorized' })) {
       throw new HttpError(409, 'This checkout is closed. Refresh your billing status.');
     }
     return { confirmed: true };
   }
-  if (!remote.subscription_session_id) throw new HttpError(502, 'Cashfree did not return a checkout session.');
+  const closed = ['failed', 'revoked'].includes(snapshot.state);
   const saved = await BillingMandate.updateOne({ _id: mandate._id, status: { $in: ['creating', 'pending'] }, revokeRequested: { $ne: true } },
-    { $set: { status: 'pending', gatewayId: String(remote.cf_subscription_id) } });
-  if (!saved.matchedCount) throw new HttpError(409, 'This checkout has already changed. Refresh your billing status.');
-  return { sessionId: remote.subscription_session_id, mode: mandate.mode, destination };
+    { $set: { status: closed ? 'failed' : 'pending', gatewayId: snapshot.id, gatewayOrderId: snapshot.orderId,
+      customerId: snapshot.customerId, gatewayTokenId: snapshot.tokenId, ...(closed && { revokeRequested: true }) } });
+  if (!saved.matchedCount || closed) throw new HttpError(409, 'This checkout has closed. Refresh your billing status.');
+  if (!snapshot.sessionId && !snapshot.checkoutUrl) return { awaiting: true };
+  return { ...(snapshot.sessionId && { sessionId: snapshot.sessionId }), ...(snapshot.checkoutUrl && { url: snapshot.checkoutUrl }),
+    provider: config.provider, mode: mandate.mode, destination };
 }
 
 async function lockBillingWorkspace(company, session) {
@@ -184,9 +191,9 @@ async function lockBillingWorkspace(company, session) {
 }
 
 export async function applyAuthorization(mandate, remote, now = new Date()) {
-  assertRemoteMandate(mandate, remote);
-  if (!isAuthorized(mandate, remote)) return false;
-  return commitAuthorization(mandate, remote, now).catch(async (error) => {
+  const snapshot = checkedMandate(mandate, remote);
+  if (snapshot.state !== 'authorized') return false;
+  return commitAuthorization(mandate, snapshot, now).catch(async (error) => {
     if (error.code !== 'TRIAL_USED' && !(error.code === 11000 && error.keyPattern?.trialKey)) throw error;
     await BillingMandate.updateOne({ _id: mandate._id, status: { $in: ['creating', 'pending'] } },
       { $set: { status: 'failed', revokeRequested: true } });
@@ -195,7 +202,7 @@ export async function applyAuthorization(mandate, remote, now = new Date()) {
   });
 }
 
-async function commitAuthorization(mandate, remote, now) {
+async function commitAuthorization(mandate, snapshot, now) {
   return billingTransaction(async (session) => {
     const current = await BillingMandate.findOne({ _id: mandate._id, status: { $in: ['creating', 'pending'] },
       revokeRequested: { $ne: true } }).session(session);
@@ -233,7 +240,7 @@ async function commitAuthorization(mandate, remote, now) {
       }
       const trialEnd = trialing ? new Date(+now + trialDuration) : undefined;
       [subscription] = await BillingSubscription.create([{
-        user: user._id, company: company._id, workspace: company._id, mode: current.mode,
+        user: user._id, company: company._id, workspace: company._id, mode: current.mode, provider: recordProvider(current),
         mandate: current._id, terms: current.terms, status: trialing ? 'trialing' : 'past_due',
         ...(trialing && { trialStart: now, trialEnd, trialKey: key }),
         nextBillAt: trialEnd ?? now, graceUntil: new Date(+(trialEnd ?? now) + config.graceHours * hour),
@@ -268,9 +275,8 @@ async function commitAuthorization(mandate, remote, now) {
     current.status = 'authorized';
     current.company = company._id;
     current.subscription = subscription._id;
-    current.gatewayId = String(remote.cf_subscription_id);
-    current.customerId = remote.customer_details?.customer_id ? String(remote.customer_details.customer_id) : undefined;
-    Object.assign(current, maskMethod(remote), { authorizedAt: now });
+    current.set({ gatewayId: snapshot.id, gatewayOrderId: snapshot.orderId, gatewayTokenId: snapshot.tokenId,
+      customerId: snapshot.customerId, method: snapshot.method, last4: snapshot.last4, authorizedAt: now });
     await current.save({ session });
     if (draft) await BillingDraft.deleteOne({ _id: draft._id }, { session });
     await recordEvent({ key: `mandate:${current._id}:authorized`, type: current.purpose === 'trial' ? 'trial-activated' : 'mandate-authorized',
@@ -289,16 +295,23 @@ export async function reconcileMandate(mandate) {
     if (error.providerStatus === 404 && mandate.status === 'creating') return;
     throw error;
   }
+  let snapshot;
   try {
-    assertRemoteMandate(mandate, remote);
+    snapshot = checkedMandate(mandate, remote);
   } catch (error) {
     await BillingMandate.updateOne({ _id: mandate._id, status: { $in: ['creating', 'pending'] } },
       { $set: { status: 'failed', revokeRequested: true } });
     throw error;
   }
-  if (isAuthorized(mandate, remote)) return applyAuthorization(mandate, remote);
-  if (['FAILED', 'CANCELLED', 'EXPIRED'].includes(authDetails(remote)?.authorization_status) ||
-      ['CUSTOMER_CANCELLED', 'CANCELLED', 'EXPIRED'].includes(remote.subscription_status)) {
+  if (snapshot.state === 'authorized') return applyAuthorization(mandate, remote);
+  if (snapshot.state === 'pending' && (snapshot.bankPending || snapshot.tokenId)) {
+    const fields = {
+      ...(snapshot.tokenId && { gatewayTokenId: snapshot.tokenId }),
+      ...(snapshot.bankPending && { bankApprovalUntil: new Date(+mandate.checkoutExpires + 10 * day) }),
+    };
+    await BillingMandate.updateOne({ _id: mandate._id, status: { $in: ['creating', 'pending'] } }, { $set: fields });
+  }
+  if (['failed', 'revoked', 'paused'].includes(snapshot.state)) {
     await billingTransaction(async (session) => {
       const updated = await BillingMandate.updateOne({ _id: mandate._id, status: { $in: ['creating', 'pending'] } }, {
         $set: { status: 'failed', revokeRequested: true },
@@ -363,7 +376,7 @@ export function subscriptionView(subscription, mandate, now = new Date()) {
   const due = subscription.status === 'trialing' ? trialTime <= 0 :
     subscription.status === 'active' && +subscription.nextBillAt <= +now;
   return {
-    id: String(subscription._id), ...subscription.terms, mode: subscription.mode,
+    id: String(subscription._id), ...subscription.terms, mode: subscription.mode, provider: recordProvider(subscription),
     status: due ? 'past_due' : subscription.status,
     trialStart: subscription.trialStart, trialEnd: subscription.trialEnd,
     daysRemaining: Math.max(0, Math.ceil((trialTime || 0) / day)), paidThrough: subscription.paidThrough,
