@@ -1,4 +1,4 @@
-import { trialHref } from '../../../shared/billing.js';
+import { paymentHref } from '../../../shared/billing.js';
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowRight, ChartNoAxesCombined, Check, Users, Wallet } from 'lucide-react';
 import { MarketingFaq } from './FaqPage.jsx';
@@ -28,7 +28,7 @@ function BillingPeriod({ billing, onChange }) {
   </fieldset>;
 }
 
-function PlanCard({ plan, billing, trialEnabled }) {
+function PlanCard({ plan, billing }) {
   const Icon = planIcons[plan.id];
   const billedPrice = billing === 'yearly' ? plan.yearly * 12 : plan.monthly;
 
@@ -42,12 +42,11 @@ function PlanCard({ plan, billing, trialEnabled }) {
     <p className="pricing-card-description">{plan.description}</p>
     <div className="pricing-card-rate">
       <p><strong>{planPrice(plan[billing])}</strong> <span>/ month</span></p>
-      <p>{planPrice(billedPrice)} billed {billing}{trialEnabled && ' after the trial'}</p>
+      <p>{planPrice(billedPrice)} billed {billing} after the trial</p>
     </div>
-    {trialEnabled ? <a className="landing-button pricing-card-action" href={trialHref({ plan: plan.id, cycle: billing })} aria-label={`Start 7-Day Free Trial for ${plan.name}`}>Start 7-Day Free Trial<ArrowRight size={16} aria-hidden="true" /></a> :
-      <a className="landing-button pricing-card-action" href={`/contact?plan=${plan.id}&billing=${billing}`}>Enquire about {plan.name}<ArrowRight size={16} aria-hidden="true" /></a>}
+    <a className="landing-button pricing-card-action" href={paymentHref({ plan: plan.id, cycle: billing })} aria-label={`Make Payment for ${plan.name}`}>Make Payment<ArrowRight size={16} aria-hidden="true" /></a>
     <div className="pricing-card-features">
-      {trialEnabled && <p className="pricing-trial-label"><Check size={15} aria-hidden="true" /> 7-day free trial · ₹0 today</p>}
+      <p className="pricing-trial-label"><Check size={15} aria-hidden="true" /> 7-day free trial · ₹0 today</p>
       <h3>{plan.includes}</h3>
       <ul>
         <li><Check size={17} aria-hidden="true" />{seatLimit(plan.seats)} {plan.seats === 1 ? 'user' : 'users'} per workspace</li>
@@ -92,7 +91,7 @@ function PlanComparison() {
   </section>;
 }
 
-export function PricingPage({ trialEnabled }) {
+export function PricingPage() {
   const [billing, setBilling] = useState('yearly');
 
   return <>
@@ -101,15 +100,15 @@ export function PricingPage({ trialEnabled }) {
       <div className="landing-wrap pricing-hero-inner">
         <div data-reveal>
           <h1 className="landing-page-title" id="pricing-title">Choose your <span className="landing-heading-accent">BurnRate plan</span></h1>
-          <p>{trialEnabled ? 'Try any plan for seven days. Choose how often to pay once your trial ends.' : 'Compare plans for tracking cash, planning runway, and managing team access. Seven-day trial enrollment will open once payment setup is complete.'}</p>
+          <p>Choose a package and review your payment details. Your seven-day trial begins when your recurring payment authorization is confirmed.</p>
         </div>
         <BillingPeriod billing={billing} onChange={(event) => setBilling(event.target.value)} />
       </div>
     </section>
     <section className="landing-wrap pricing-plans" aria-label="BurnRate plans">
-      <div className="pricing-grid">{plans.map((plan) => <PlanCard key={plan.id} plan={plan} billing={billing} trialEnabled={trialEnabled} />)}</div>
+      <div className="pricing-grid">{plans.map((plan) => <PlanCard key={plan.id} plan={plan} billing={billing} />)}</div>
       <div className="pricing-plan-notes" data-reveal>
-        <p>Prices are in INR per workspace. Applicable GST is extra.{trialEnabled && ' Cancel before your trial ends to prevent renewal.'}</p>
+        <p>Prices are in INR per workspace. Applicable GST is extra. Cancel before your trial ends to prevent renewal.</p>
         <a className="pricing-text-link" href="#compare-plans">Compare all features <ArrowDown size={17} aria-hidden="true" /></a>
       </div>
     </section>

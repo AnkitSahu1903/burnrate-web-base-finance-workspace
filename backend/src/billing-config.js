@@ -21,10 +21,11 @@ export function billingConfig() {
   const methods = razorpay ? ['enach'] : (process.env.CASHFREE_ZERO_AUTH_METHODS || '').split(',').map((method) => method.trim()).filter(Boolean);
   const taxSetting = process.env.BILLING_TAX_BPS;
   const taxBps = Number(taxSetting || 0);
+  const taxConfigured = Boolean(taxSetting?.trim()) && Number.isInteger(taxBps) && taxBps >= 0 && taxBps <= 10000;
   const graceHours = Number(process.env.BILLING_GRACE_HOURS ?? 96);
   const trialPolicy = process.env.BILLING_TRIAL_POLICY || 'account';
   const upiLimit = Number(process.env.CASHFREE_UPI_LIMIT_INR ?? 15000);
-  if (mode === 'disabled') return { mode, provider, enabled: false, taxBps: 0 };
+  if (mode === 'disabled') return { mode, provider, enabled: false, taxConfigured, taxBps: taxConfigured ? taxBps : 0 };
   if (!['cashfree', 'razorpay'].includes(provider) || !['sandbox', 'production'].includes(mode) || !Number.isInteger(taxBps) || taxBps < 0 || taxBps > 10000 ||
       !Number.isInteger(graceHours) || graceHours < 24 || graceHours > 720 ||
       !Number.isFinite(upiLimit) || upiLimit < 1 || !['account', 'business'].includes(trialPolicy) || methods.some((method) => !['upi', 'card', 'enach'].includes(method))) {
@@ -33,9 +34,9 @@ export function billingConfig() {
   const razorpayReady = !razorpay || (clientId?.startsWith(mode === 'production' ? 'rzp_live_' : 'rzp_test_') &&
     (mode === 'sandbox' || (webhookSecret && process.env.RAZORPAY_EMANDATE_CONFIRMED === 'true')));
   const enabled = Boolean(clientId && secret && methods.length && razorpayReady && (mode === 'sandbox' ||
-    (taxSetting !== undefined && taxSetting !== '' && process.env.APP_URL?.startsWith('https://') && process.env.BILLING_LIVE_CONFIRMED === 'true')));
+    (taxConfigured && process.env.APP_URL?.startsWith('https://') && process.env.BILLING_LIVE_CONFIRMED === 'true')));
   if (!razorpay && mode === 'production' && (/^test/i.test(clientId ?? '') || /^test/i.test(secret ?? ''))) throw new Error('Use production Cashfree credentials in production billing mode.');
-  return { mode, provider, enabled, clientId, secret, webhookSecret, methods, taxBps, graceHours, upiLimit };
+  return { mode, provider, enabled, clientId, secret, webhookSecret, methods, taxConfigured, taxBps, graceHours, upiLimit };
 }
 
 export function currentTerms(selection, config = billingConfig()) {

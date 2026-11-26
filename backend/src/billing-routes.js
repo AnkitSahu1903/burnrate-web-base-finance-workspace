@@ -1,6 +1,6 @@
 import express from 'express';
 import { billingCycles, plans } from '../../shared/billing.js';
-import { billingConfig, currentTerms, eligiblePaymentMethods } from './billing-config.js';
+import { billingConfig, currentTerms, eligiblePaymentMethods, selectedPlan } from './billing-config.js';
 import { BillingDraft, BillingMandate, BillingPayment, BillingSubscription } from './billing-models.js';
 import { assertBillingOwner, beginCheckout, cancelSubscription, discardMandate, pendingMandate, reconcileMandate, subscriptionView } from './billing-subscriptions.js';
 import { processBillingWebhook, processRazorpayWebhook, retryCharge } from './billing-lifecycle.js';
@@ -19,7 +19,8 @@ async function billingState(user, company) {
   const payments = manageable && subscription ? await BillingPayment.find({ subscription: subscription._id })
     .sort({ createdAt: -1 }).limit(50).select('terms dueAt scheduledAt status settledAt createdAt').lean() : [];
   return {
-    mode: config.mode, provider: config.provider, checkoutAvailable: config.enabled, graceHours: config.graceHours, manageable, managed: Boolean(company?.billingManaged),
+    mode: config.mode, provider: config.provider, checkoutAvailable: config.enabled, taxConfigured: config.taxConfigured,
+    graceHours: config.graceHours, manageable, managed: Boolean(company?.billingManaged),
     subscription: subscriptionView(subscription, currentMandate), draft, payments,
     pending: pending ? { status: pending.status, terms: { ...pending.terms, methods: pending.methods }, expiresAt: pending.checkoutExpires } : null,
     canRetry: subscription?.status === 'past_due' && !subscription.retryRequested &&
@@ -63,6 +64,13 @@ export function registerBillingCallbacks(api, wrap) {
 
 export function registerBillingRoutes(api, { accountAuth, wrap, limit, origin }) {
   const mutationLimit = limit(60_000, 30, (req) => String(req.user._id));
+  api.get('/billing/quote', wrap((req, res) => {
+    const selection = selectedPlan({ plan: req.query.plan, cycle: req.query.billing });
+    const config = billingConfig();
+    const terms = currentTerms(selection, config);
+    res.json({ terms, taxConfigured: config.taxConfigured, provider: config.provider,
+      checkoutAvailable: config.enabled && eligiblePaymentMethods(terms, config).length > 0 });
+  }));
   api.get('/billing', accountAuth, wrap(async (req, res) => res.json(await billingState(req.user, req.company))));
   api.patch('/billing/onboarding', accountAuth, mutationLimit, wrap(async (req, res) => {
     if (req.company) throw new HttpError(409, 'Your workspace is already set up.');

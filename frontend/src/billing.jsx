@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, CheckCircle2, CreditCard, ShieldCheck } from 'lucide-react';
-import { billingSelection, planById, plans } from '../../shared/billing.js';
+import { billingSelection, planById, plans, trialDays, trialHref } from '../../shared/billing.js';
 import { currencies } from '../../shared/constants.js';
 import { businessTypes, countries, industries, monthsOfYear } from '../../shared/onboarding.js';
 import { api, money, useData } from './api.js';
@@ -38,7 +38,7 @@ function useBillingAction(refresh) {
   return { busy, error, run };
 }
 
-function CheckoutSummary({ terms, trial, subscription }) {
+function CheckoutSummary({ terms, trial, subscription, taxConfigured = true }) {
   const remainingAccess = Math.max(+new Date(subscription?.trialEnd || 0), +new Date(subscription?.paidThrough || 0));
   const renewsAt = subscription?.nextBillAt ?? (remainingAccess > Date.now() ? remainingAccess : null);
   return <dl className="billing-summary">
@@ -47,9 +47,9 @@ function CheckoutSummary({ terms, trial, subscription }) {
       <div><dt>Subscription price</dt><dd>{money(terms.baseCents, 'INR')}</dd></div>
       <div><dt>Applicable GST</dt><dd>{money(terms.taxCents, 'INR', 2)}</dd></div>
     </>}
-    <div><dt>Automatic renewal</dt><dd>{money(terms.amountCents, 'INR')} / {terms.cycle === 'yearly' ? 'year' : 'month'}</dd></div>
+    <div><dt>Automatic renewal</dt><dd>{money(terms.amountCents, 'INR')} / {terms.cycle === 'yearly' ? 'year' : 'month'}{!taxConfigured && ' + applicable GST'}</dd></div>
     <div><dt>Payable today</dt><dd className="billing-zero">₹0</dd></div>
-    <div><dt>{trial ? 'Trial duration' : 'Next billing date'}</dt><dd>{trial ? '7 days after authorization' : renewsAt ? dateTime(renewsAt) : 'After authorization'}</dd></div>
+    <div><dt>{trial ? 'Trial duration' : 'Next billing date'}</dt><dd>{trial ? `${trialDays} days after authorization` : renewsAt ? dateTime(renewsAt) : 'After authorization'}</dd></div>
   </dl>;
 }
 
@@ -84,7 +84,7 @@ function PaymentSetup({ billing, selection, onChange, refresh, verified, trial }
   return <div className="form-stack" aria-busy={busy}>
     {billing.mode === 'sandbox' && <p className="billing-callout">{gateway} sandbox · test authorizations only</p>}
     {onChange && !billing.pending && <ChoosePlan selection={selection} onChange={onChange} />}
-    <CheckoutSummary terms={terms} trial={trial} subscription={billing.subscription} />
+    <CheckoutSummary terms={terms} trial={trial} subscription={billing.subscription} taxConfigured={billing.taxConfigured || Boolean(billing.pending)} />
     <p>{trial ? `Your trial begins once ${gateway} confirms your mandate. ` : `${gateway} confirms the new mandate before applying your selection. `}
       Collection may take place after the renewal date due to bank processing. Cancel in Subscription & Billing before renewal to stop future billing.</p>
     {billing.pending && <div className="billing-callout">
@@ -98,8 +98,8 @@ function PaymentSetup({ billing, selection, onChange, refresh, verified, trial }
       </div>
     </div>}
     {billing.checkoutAvailable && terms.methods?.length > 0 && <p>Supported for this price · {terms.methods.map((method) => methodNames[method]).join(', ')}</p>}
-    <ErrorBox>{error || (!billing.checkoutAvailable ? 'Payment authorization is unavailable in this environment. Your selection can be saved and resumed later.' :
-      !supported ? 'Choose another billing period or contact BurnRate for a payment method that supports this price.' : '')}</ErrorBox>
+    {!billing.checkoutAvailable && <p className="billing-callout" role="status">Payment authorization is temporarily unavailable. Return here to continue when it opens.</p>}
+    <ErrorBox>{error || (billing.checkoutAvailable && !supported ? 'Choose another billing period or contact BurnRate for a payment method that supports this price.' : '')}</ErrorBox>
     {billing.checkoutAvailable && supported && (!billing.pending || pending) && <form className="form-stack" onSubmit={checkout}>
       <label>Indian mobile number<input name="phone" type="tel" inputMode="numeric" autoComplete="tel-national" pattern="[6-9][0-9]{9}" maxLength={10} placeholder="10-digit mobile number" required /></label>
       <label className="checkbox-label"><input type="checkbox" required /> I authorize recurring payments of {money(terms.amountCents, 'INR')} {terms.cycle} once billing begins, unless I cancel.</label>
@@ -151,6 +151,29 @@ export function BillingShell({ children, logout }) {
     <header><a href="/" aria-label="BurnRate home"><Brand /></a>{logout && <button className="button secondary" type="button" onClick={logout}>Sign out</button>}</header>
     <main><CornerOrbits /><section className="panel billing-card">{children}</section></main>
   </div>;
+}
+
+export function PaymentReview({ selection }) {
+  const query = selection ? new URLSearchParams({ plan: selection.plan, billing: selection.cycle }) : null;
+  const { data, error, loading } = useData(query ? `/billing/quote?${query}` : null);
+  useEffect(() => { document.title = 'Payment | BurnRate'; }, []);
+
+  return <BillingShell>
+    <span className="feature-icon purple"><CreditCard aria-hidden="true" size={24} /></span>
+    <h1>Review your payment</h1>
+    {selection ? <>
+      <p>Review the {planById(selection.plan).name} package, then continue to your account and company details.</p>
+      <ErrorBox>{error}</ErrorBox>
+      {loading && <p role="status">Loading your payment summary…</p>}
+      {data && <div className="form-stack">
+        <CheckoutSummary terms={data.terms} trial taxConfigured={data.taxConfigured} />
+        <p>Your trial starts when {gatewayName(data.provider)} confirms your payment authorization. Cancel before the trial ends to stop automatic renewal.</p>
+        {!data.checkoutAvailable && <p className="billing-callout">You can save your account and company details now. Payment authorization will be available once payment setup is complete.</p>}
+        <a className="button primary" href={trialHref(selection)}>Continue setup <ArrowRight aria-hidden="true" size={17} /></a>
+      </div>}
+    </> : <p>Choose a package and billing period to see your payment details.</p>}
+    <a className="text-link" href="/pricing">Back to pricing</a>
+  </BillingShell>;
 }
 
 export function Onboarding({ session, requested, replace, logout, returned }) {
@@ -326,7 +349,7 @@ export function SubscriptionPage({ billing, requested, refresh, returned }) {
       <p>{billing.checkoutAvailable ? 'This workspace uses its original access. The owner can select a subscription to start managed billing.' : 'This workspace uses its original access. Subscription enrollment opens after payment setup is complete.'}</p>
       {billing.checkoutAvailable && billing.manageable && !showPayment && <button className="button primary" type="button" onClick={() => setShowPayment(true)}>Choose plan</button>}
     </section>}
-    {billing.manageable && (billing.pending || (billing.checkoutAvailable && showPayment)) && <section className="panel panel-padding billing-panel">
+    {billing.manageable && (billing.pending || showPayment) && <section className="panel panel-padding billing-panel">
       <h2>{subscription ? 'Authorize your billing selection' : 'Authorize your plan'}</h2>
       {subscription && <p>Plan changes take effect after authorization. Your current access window stays in place and the new price applies to the next eligible renewal. The new authorization costs ₹0 today. Prices apply without proration.</p>}
       <PaymentSetup billing={billing} selection={billingSelection(selected.plan, selected.cycle)} onChange={setSelected}

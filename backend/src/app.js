@@ -228,7 +228,6 @@ export function createApp() {
     const email = emailAddress(input.email);
     const name = string(input.name, 'Name', 80);
     const trial = input.trial ? selectedPlan(input.trial) : null;
-    if (trial && !trialEnrollmentEnabled()) deny(503, 'Trial enrollment is currently unavailable.', 'BILLING_UNAVAILABLE');
     if (!trial && billingRequired()) deny(400, 'Choose a plan to create a BurnRate account.', 'PLAN_REQUIRED');
     if (trial && !(await supportsTransactions())) deny(503, 'Trial signup requires a MongoDB replica set.', 'BILLING_UNAVAILABLE');
     const companyName = trial ? undefined : string(input.company, 'Company name', 80);

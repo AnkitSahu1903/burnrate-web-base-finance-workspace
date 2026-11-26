@@ -331,28 +331,37 @@ test('verified trial onboarding, renewal, cancellation, ownership and plan limit
   });
 });
 
-test('production keeps trial enrollment closed until Cashfree is configured', async () => {
+test('payment review quotes a plan and onboarding can be saved while authorization is unavailable', async (t) => {
+  if (!canTransact) return t.skip('Trial signup requires a replica set.');
   const previousNodeEnv = process.env.NODE_ENV;
   const previousMode = process.env.BILLING_MODE;
-  const previousSecret = process.env.CASHFREE_CLIENT_SECRET;
+  const previousTax = process.env.BILLING_TAX_BPS;
   try {
     process.env.NODE_ENV = 'production';
-    process.env.BILLING_MODE = 'production';
-    delete process.env.CASHFREE_CLIENT_SECRET;
+    process.env.BILLING_MODE = 'disabled';
+    process.env.BILLING_TAX_BPS = '1800';
     const browser = new Browser();
     const options = await browser.request('/auth/options', 200);
     assert.equal(options.trialEnrollmentEnabled, false);
     assert.equal(options.billingRequired, false);
-    const email = 'closed-trial@example.test';
-    const result = await browser.request('/auth/register', 503, 'POST', {
-      email, name: 'Closed Trial', password: accountPassword, trial: { plan: 'starter', cycle: 'monthly' },
+    const quote = await browser.request('/billing/quote?plan=growth&billing=yearly', 200);
+    assert.deepEqual(quote.terms, { plan: 'growth', cycle: 'yearly', baseCents: 958800, taxCents: 172584, amountCents: 1131384 });
+    assert.equal(quote.taxConfigured, true);
+    assert.equal(quote.checkoutAvailable, false);
+    await browser.request('/billing/quote?plan=unknown&billing=yearly', 400);
+
+    process.env.NODE_ENV = 'test'; // Local verification links keep mail off during tests.
+    const draft = await startAccount('growth', 'yearly');
+    const result = await draft.browser.request('/billing/checkout', 503, 'POST', {
+      selection: draft.selection, amountCents: quote.terms.amountCents, phone: '9876543210',
     });
     assert.equal(result.code, 'BILLING_UNAVAILABLE');
-    assert.equal(await User.countDocuments({ email }), 0);
+    assert.equal(await Company.countDocuments({ owner: draft.identity.user.id }), 0);
+    assert.equal(await BillingMandate.countDocuments({ user: draft.identity.user.id }), 0);
   } finally {
     process.env.NODE_ENV = previousNodeEnv;
     process.env.BILLING_MODE = previousMode;
-    process.env.CASHFREE_CLIENT_SECRET = previousSecret;
+    process.env.BILLING_TAX_BPS = previousTax;
   }
 });
 

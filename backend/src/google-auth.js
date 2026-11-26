@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
 import { trialHref } from '../../shared/billing.js';
 import { BillingDraft } from './billing-models.js';
-import { billingRequired, selectedPlan, trialEnrollmentEnabled } from './billing-config.js';
+import { billingRequired, selectedPlan } from './billing-config.js';
 import { currencies } from '../../shared/constants.js';
 import { authenticate, beginSession, digest, token } from './auth.js';
 import { withRegistrationTransaction } from './database.js';
@@ -112,7 +112,7 @@ export async function completeGoogle(req, res) {
     }
     if (!account.gmail && !account.hosted) return finish('/#login=google-verify');
     const { subject, email, name } = account;
-    if ((billingRequired() && !flow.trial?.plan) || (flow.trial?.plan && !trialEnrollmentEnabled())) return finish('/pricing');
+    if (billingRequired() && !flow.trial?.plan) return finish('/pricing');
     await createFlow(res, { subject, email, name, trial: flow.trial });
     return res.redirect(303, '/#google-setup');
   } catch (error) {
@@ -138,7 +138,6 @@ export async function finishGoogleSetup(req, res) {
   const query = setupQuery(req);
   const preview = await GoogleFlow.findOne(query).select('trial').lean();
   const trial = preview?.trial?.plan ? selectedPlan(preview.trial) : null;
-  if (trial && !trialEnrollmentEnabled()) throw new HttpError(503, 'Trial enrollment is currently unavailable.', 'BILLING_UNAVAILABLE');
   if (!trial && billingRequired()) throw new HttpError(400, 'Choose a plan to create a BurnRate account.');
   const companyName = trial ? undefined : string(req.body.company, 'Company name', 80);
   const currency = trial ? undefined : choice(req.body.currency || 'USD', currencies, 'currency');

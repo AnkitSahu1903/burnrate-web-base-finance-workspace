@@ -2,8 +2,8 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/manrope';
-import { trialHref } from '../../shared/billing.js';
-import { HostedCheckout, Onboarding } from './billing.jsx';
+import { billingSelection, trialHref } from '../../shared/billing.js';
+import { HostedCheckout, Onboarding, PaymentReview } from './billing.jsx';
 import { savedTrial, storeTrial, trialFromHash } from './trial-intent.js';
 import { api } from './api.js';
 import { AuthScreen } from './auth.jsx';
@@ -17,6 +17,10 @@ const authRoutes = ['login', 'register', 'invite', 'verify', 'verify-trial', 'fo
 const readLocation = () => {
   const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
   const value = window.location.hash.slice(1);
+  if (pathname === '/payment') {
+    const query = new URLSearchParams(window.location.search);
+    return { route: 'payment', payment: billingSelection(query.get('plan'), query.get('billing')) };
+  }
   if (pathname === '/checkout') return { route: 'checkout' };
   const page = marketingPages.find(({ path, legacyHash }) => path === pathname || (pathname === '/' && legacyHash === value));
   if (page || !value || value === 'landing-main' || value === 'burn-rate') return { route: 'landing', page };
@@ -43,7 +47,7 @@ function App() {
   const [options, setOptions] = useState({});
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
-  const { route, token, page } = location;
+  const { route, token, page, payment } = location;
   const selected = route === 'start-trial' ? trialFromHash(token) : null;
   const [intent, setIntent] = useState(() => selected || savedTrial());
 
@@ -114,8 +118,9 @@ function App() {
   }, [ready, route, options.billingRequired, intent]);
 
   if (route === 'landing') return <MarketingLayout key={page?.path || '/'} page={page} hasSession={Boolean(session)} trialEnabled={options.trialEnrollmentEnabled === true} signupHref={options.billingRequired ? "/pricing" : "/#register"} />;
+  if (route === 'payment') return <PaymentReview selection={payment} />;
   if (!ready) return <AppLoading />;
-  if (route === 'start-trial' && (!selected || options.trialEnrollmentEnabled === false)) return <div className="app-loading"><Brand /><a className="button primary" href="/pricing">Choose a BurnRate plan</a></div>;
+  if (route === 'start-trial' && !selected) return <div className="app-loading"><Brand /><a className="button primary" href="/pricing">Choose a BurnRate plan</a></div>;
   if (route === 'register' && options.billingRequired && !intent) return <AppLoading />;
   if (!session || authRoutes.includes(route) || (selected && session.company?.demo)) {
     const authRoute = authRoutes.includes(route) ? route : selected && !recognizedBrowser() ? 'register' : 'login';

@@ -86,3 +86,7 @@ export function planAccess(plan) {
 export function trialHref({ plan, cycle }) {
   return `/#start-trial=${plan}.${cycle}`;
 }
+
+export function paymentHref({ plan, cycle }) {
+  return `/payment?${new URLSearchParams({ plan, billing: cycle })}`;
+}

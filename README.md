@@ -135,6 +135,7 @@ Deploy against MongoDB Atlas, a replica set, or a sharded cluster. Startup initi
 
 | Method and path | Purpose |
 | --- | --- |
+| `GET /api/billing/quote?plan=…&billing=…` | Provide a public payment summary for the selected plan and billing period without exposing credentials |
 | `GET /api/auth/options` | Report whether trial enrollment is available and whether new accounts should select a plan first |
 | `POST /api/auth/register`, `POST /api/auth/verify`, `POST /api/auth/login`, `GET /api/auth/me` | Support pre-workspace accounts, verification, and selected plans alongside the original signup flow |
 | `POST /api/auth/google/start`, Google callback and setup endpoints | Carry trial selection through Google sign-in and setup |
@@ -160,7 +161,7 @@ The trial ends 168 hours after server confirmation. The worker requests the rene
 
 ### Configure and deploy on Render
 
-1. Deploy with the existing Render build and start commands, HTTPS `APP_URL` and a replica-set `MONGODB_URI`. When adding billing to an existing service, start with `BILLING_MODE=disabled`. The live pricing page shows plan enquiries until checkout is ready, and the original signup flow remains available. Vercel continues to redirect to the Render origin.
+1. Deploy with the existing Render build and start commands, HTTPS `APP_URL` and a replica-set `MONGODB_URI`. When adding billing to an existing service, start with `BILLING_MODE=disabled`. Package buttons open the payment summary, then allow prospective customers to create an account and save their company details. Only confirmed gateway authorization can activate their trial and create a workspace. Vercel continues to redirect to the Render origin.
 2. Create a separate staging service and database. Set `BILLING_MODE=sandbox`, `CASHFREE_CLIENT_ID` and `CASHFREE_CLIENT_SECRET` to the Cashfree sandbox credentials, and set `CASHFREE_ZERO_AUTH_METHODS` to the supported rails that have been confirmed to authorize at ₹0. Supported adapter values are `upi`, `card` and `enach`. Checkout fails closed when a plan total exceeds all enabled payment limits. `CASHFREE_UPI_LIMIT_INR` defaults to 15000. Check Team yearly with tax in particular.
 3. Add the exact staging origin to any required Cashfree domain allowlist. In Cashfree's sandbox dashboard, set the subscription webhook URL to `APP_URL/api/billing/cashfree/webhook` and select the 2026-01-01 events `SUBSCRIPTION_AUTH_STATUS`, `SUBSCRIPTION_STATUS_CHANGED`, `SUBSCRIPTION_PAYMENT_SUCCESS`, `SUBSCRIPTION_PAYMENT_FAILED`, and `SUBSCRIPTION_PAYMENT_CANCELLED`. Webhook signatures use the matching Cashfree PG secret.
 4. Set `RESEND_API_KEY` and `MAIL_FROM` for verification and the billing emails. Configure `BILLING_TAX_BPS` explicitly for live quotes, `BILLING_GRACE_HOURS` for the grace period, and `BILLING_TRIAL_POLICY` to `account` or `business`. Business policy uses country plus tax ID or a normalized company name and can match businesses with identical names. Choose the policy before opening enrollment, since it defines how future eligibility keys are calculated.
