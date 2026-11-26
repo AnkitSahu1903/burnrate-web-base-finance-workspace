@@ -5,16 +5,18 @@ import { roles } from '../../shared/constants.js';
 import { project } from '../../shared/finance.js';
 import { api, cashFlowLabel, dateLabel, money, projectedMonthlyCashLabel, runwayLabel, signedMoney, today, useData } from './api.js';
 import { Categories, Trends } from './dashboard.jsx';
+import { Recommendations } from './recommendations.jsx';
 import { TransactionBreakdown } from './transactions.jsx';
 import { Empty, ErrorBox, Forward, Modal, PageTitle } from './ui.jsx';
 
-export function Analytics({ stats, company, months, setMonths }) {
+export function Analytics({ stats, company, months, setMonths, refreshing }) {
   const [quarterly, setQuarterly] = useState(false);
   const [bar, setBar] = useState(false);
   return <>
     <PageTitle title="Analytics" description="Explore cash trends and see where your money goes.">
       <div className="segmented" aria-label="Trend grouping"><button className={!quarterly ? 'selected' : ''} aria-pressed={!quarterly} onClick={() => setQuarterly(false)}>Monthly</button><button className={quarterly ? 'selected' : ''} aria-pressed={quarterly} onClick={() => setQuarterly(true)}>Quarterly</button></div>
     </PageTitle>
+    <Recommendations stats={stats} currency={company.currency} detailed refreshing={refreshing} />
     <div className="analytics-grid">
       <Trends stats={stats} currency={company.currency} months={months} setMonths={setMonths} quarterly={quarterly} />
       <div className="analytics-category"><div className="section-controls"><div className="segmented" aria-label="Category chart style"><button className={!bar ? 'selected' : ''} aria-pressed={!bar} onClick={() => setBar(false)}>Donut</button><button className={bar ? 'selected' : ''} aria-pressed={bar} onClick={() => setBar(true)}>Bar</button></div></div><Categories stats={stats} currency={company.currency} bar={bar} /></div>

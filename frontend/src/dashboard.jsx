@@ -2,6 +2,7 @@ import { ArrowDownToLine, ArrowRight, CalendarDays, CircleDollarSign, Flame, Hou
 import { useSyncExternalStore } from 'react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { cashFlowLabel, dateLabel, money, projectedMonthlyCashLabel, runwayLabel, shortMoney, signedMoney } from './api.js';
+import { Recommendations } from './recommendations.jsx';
 import { Delta, Empty, Forward, PageTitle } from './ui.jsx';
 import { Ledger, TransactionBreakdown } from './transactions.jsx';
 
@@ -21,7 +22,7 @@ function useChartMotion() {
 function ScenarioPreview({ scenarios, target }) {
   const scale = Math.max(1, ...scenarios.map(({ months }) => months ?? 0));
   return <div className="scenario-preview">
-    <h3>Runway by scenario</h3>
+    <h3>Runway estimates by scenario</h3>
     <ul>
       {scenarios.map((scenario) => {
         const { change, months, net, status } = scenario;
@@ -47,7 +48,7 @@ function ForecastBanner({ stats, company, growth }) {
     `${projectedMonthlyCashLabel(cashFlow, company.currency)}.`;
   return <section className="runway-banner">
     <div className="runway-content">
-      <div className="runway-label"><span className="runway-icon"><Hourglass size={15} /></span><h2>Cash runway</h2>
+      <div className="runway-label"><span className="runway-icon"><Hourglass size={15} /></span><h2>Estimated cash runway</h2>
         {gap !== null && <span className={`health ${gap < 0 ? 'risk' : gap === 0 ? 'at-target' : ''}`}><i aria-hidden="true" />{thresholdLabel}</span>}
       </div>
       <div className="runway-value">{forecast.months === null ? runwayLabel(forecast) : <>{forecast.months.toFixed(1)} <span>months</span></>}</div>
@@ -137,7 +138,7 @@ export function Categories({ stats, currency, bar = false, growth = true }) {
   </section>;
 }
 
-export function Dashboard({ stats, company, months, setMonths, recent, canEdit, open, edit, features }) {
+export function Dashboard({ stats, company, months, setMonths, canEdit, open, edit, features, refreshing }) {
   const { currency } = company;
   const { cash } = stats;
   const currentFlow = -stats.current.net;
@@ -163,6 +164,7 @@ export function Dashboard({ stats, company, months, setMonths, recent, canEdit, 
         <Metric icon={CircleDollarSign} color="green" title="Operating income" value={money(stats.current.income, currency)}>{features.growth && <Delta current={stats.current.income} previous={stats.previous.income} goodWhenUp />}</Metric>
       </div>
     </section>
+    <Recommendations stats={stats} currency={currency} refreshing={refreshing} />
     <div className="dashboard-charts">
       {features.growth && <Trends stats={stats} currency={currency} months={months} setMonths={setMonths} />}
       <Categories stats={stats} currency={currency} growth={features.growth} />
@@ -170,7 +172,7 @@ export function Dashboard({ stats, company, months, setMonths, recent, canEdit, 
     <TransactionBreakdown rows={stats.transactionCategories} currency={currency} title="Cash movement by category" description="All recorded transactions" />
     <section className="panel recent-panel">
       <div className="panel-heading"><div><h2>Recent transactions</h2><p>The latest activity in your workspace</p></div><Forward href="#transactions">View all</Forward></div>
-      <Ledger records={recent} currency={currency} canEdit={canEdit} open={edit} />
+      <Ledger records={stats.recent} currency={currency} canEdit={canEdit} open={edit} />
     </section>
   </>;
 }

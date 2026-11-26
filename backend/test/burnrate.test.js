@@ -160,6 +160,75 @@ test('isolated demo returns historical runway and a seeded ledger', async () => 
   assert.equal((await demo.request('/transactions?size=3', 200)).records.length, 3);
 });
 
+test('transaction changes invalidate open workspace views and refresh the shared analytics snapshot', async () => {
+  const company = await Company.create({ name: 'Live ledger' });
+  const editor = await clientFor(company, 'live-editor', 'finance');
+  const viewer = await clientFor(company, 'live-viewer', 'viewer');
+  const other = await clientFor(await Company.create({ name: 'Other ledger' }), 'other-viewer', 'viewer');
+  const path = '/transactions/changes';
+  await new Client().request(path, 401);
+  await other.request(`${path}?workspace=${company.id}`, 403);
+
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5_000)]);
+  const feed = await fetch(`${origin}/api${path}`, { headers: { Cookie: viewer.cookie }, signal });
+  assert.equal(feed.status, 200);
+  assert.match(feed.headers.get('content-type'), /^text\/event-stream/);
+  const events = feed.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  async function nextEvent() {
+    while (!buffer.includes('\n\n')) {
+      const { value, done } = await events.read();
+      assert.equal(done, false);
+      buffer += value;
+    }
+    const boundary = buffer.indexOf('\n\n');
+    const event = buffer.slice(0, boundary);
+    buffer = buffer.slice(boundary + 2);
+    return event;
+  }
+
+  try {
+    assert.match(await nextEvent(), /^retry:/);
+    const snapshot = () => viewer.request('/analytics?months=6', 200);
+    assert.deepEqual((await snapshot()).recent, []);
+    const expense = { date, description: 'Cloud hosting', amount: '50', type: 'expense', category: 'Infrastructure' };
+    const saved = await editor.request('/transactions', 201, 'POST', expense);
+    assert.equal(await nextEvent(), 'event: ledger\ndata: changed');
+    const added = await snapshot();
+    assert.equal(added.recent[0].id, saved.id);
+    assert.equal(added.current.expense, saved.cents);
+    assert.deepEqual(added.periodExpenses, [{ name: 'Infrastructure', cents: 5000 }]);
+
+    await editor.request(`/transactions/${saved.id}`, 200, 'PATCH', { ...expense, amount: '75', excludeFromBurn: true });
+    assert.match(await nextEvent(), /^event: ledger/);
+    const edited = await snapshot();
+    assert.equal(edited.recent[0].cents, 7500);
+    assert.equal(edited.cash.ledger.expense, 7500);
+    assert.deepEqual(edited.periodExpenses, []);
+
+    const earlier = monthStart(now, -4).toISOString().slice(0, 10);
+    const csv = `description,category,date,amount,type\nOps,Operations,${earlier},125,expense\n`;
+    assert.equal((await editor.request('/transactions/import', 200, 'POST', { csv })).imported, 1);
+    assert.match(await nextEvent(), /^event: ledger/);
+    assert.deepEqual((await snapshot()).periodExpenses, [{ name: 'Operations', cents: 12500 }]);
+    assert.deepEqual((await viewer.request('/analytics?months=3', 200)).periodExpenses, []);
+
+    await editor.request('/transactions/import/bank', 200, 'POST', { records: [{ date, description: 'Client invoice', amount: '200', type: 'income', category: 'Sales' }] });
+    assert.match(await nextEvent(), /^event: ledger/);
+    assert.equal((await snapshot()).current.income, 20000);
+
+    await editor.request(`/transactions/${saved.id}`, 204, 'DELETE');
+    assert.match(await nextEvent(), /^event: ledger/);
+    const deleted = await snapshot();
+    assert.equal(deleted.cash.ledger.expense, 12500);
+    assert.ok(deleted.recent.every((record) => record.id !== saved.id));
+  } finally {
+    controller.abort();
+    await events.cancel().catch(() => {});
+  }
+});
+
 test('verification, tenant boundaries, roles, ledger, CSV, runway, alerts and exports', async () => {
   const admin = await register('Studio');
   const outsider = await register('Separate');

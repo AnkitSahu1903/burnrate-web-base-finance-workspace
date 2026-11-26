@@ -19,14 +19,8 @@ function baseline(months) {
   ]));
 }
 
-async function cashPosition(company, cutoff) {
+function cashPosition(company, totals) {
   const reconciledAsOf = company.cashAsOf?.toISOString().slice(0, 10) ?? null;
-  const afterClosing = company.cashAsOf ? { $gte: ['$date', nextUtcDay(company.cashAsOf)] } : true;
-  const totals = await Entry.aggregate([
-    { $match: { company: company._id, ...activeEntries, date: { $lt: cutoff } } },
-    { $group: { _id: { type: '$type', name: '$category' }, cents: { $sum: '$cents' }, count: { $sum: 1 },
-      later: { $sum: { $cond: [afterClosing, '$cents', 0] } } } },
-  ]);
   const ledger = blank();
   const sinceClosing = blank();
   const transactionCategories = totals.map(({ _id, cents, count, later }) => {
@@ -64,33 +58,48 @@ function alertsFor(target, forecast, current, history) {
   return alerts;
 }
 
-export async function summarize(company, months = 6, now = new Date()) {
+export async function summarize(company, months = 6, now = new Date(), includeLedger = false) {
   now = businessDay(company, now);
   const currentStart = monthStart(now);
+  const rangeStart = monthStart(now, -(months - 1));
   const earliest = monthStart(now, -(Math.max(months, 4) - 1));
   const nextDay = nextUtcDay(now);
   const previousStart = monthStart(now, -1);
   const priorCutoff = new Date(Math.min(+currentStart, +previousStart + now.getUTCDate() * DAY));
+  const afterClosing = company.cashAsOf ? { $gte: ['$date', nextUtcDay(company.cashAsOf)] } : true;
 
-  const [[stats], { cash, transactionCategories }, hadEarlierActivity] = await Promise.all([Entry.aggregate([
-    { $match: { company: company._id, ...operatingEntries, date: { $gte: earliest, $lt: nextDay } } },
+  const [stats] = await Entry.aggregate([
+    { $match: { company: company._id, ...activeEntries, ...(!includeLedger && { date: { $lt: nextDay } }) } },
+    ...(includeLedger ? [{ $sort: { date: -1, createdAt: -1, _id: -1 } }] : []),
     { $facet: {
+      cash: [
+        { $match: { date: { $lt: nextDay } } },
+        { $group: { _id: { type: '$type', name: '$category' }, cents: { $sum: '$cents' }, count: { $sum: 1 },
+          later: { $sum: { $cond: [afterClosing, '$cents', 0] } } } },
+      ],
       monthly: [
+        { $match: { ...operatingEntries, date: { $gte: earliest, $lt: nextDay } } },
         { $group: {
           _id: { month: { $dateToString: { format: '%Y-%m', date: '$date' } }, type: '$type' },
           cents: { $sum: '$cents' }, count: { $sum: 1 },
         } },
       ],
       categories: [
-        { $match: { date: { $gte: currentStart }, type: 'expense' } },
-        { $group: { _id: '$category', cents: { $sum: '$cents' } } },
+        { $match: { ...operatingEntries, date: { $gte: rangeStart, $lt: nextDay }, type: 'expense' } },
+        { $group: { _id: '$category', cents: { $sum: '$cents' },
+          current: { $sum: { $cond: [{ $gte: ['$date', currentStart] }, '$cents', 0] } } } },
       ],
       previous: [
-        { $match: { date: { $gte: previousStart, $lt: priorCutoff } } },
+        { $match: { ...operatingEntries, date: { $gte: previousStart, $lt: priorCutoff } } },
         { $group: { _id: '$type', cents: { $sum: '$cents' } } },
       ],
+      earlier: [{ $match: { ...operatingEntries, date: { $lt: monthStart(now, -3) } } }, { $limit: 1 }, { $project: { _id: 1 } }],
+      ...(includeLedger && { recentEntries: [{ $limit: 5 }, { $project: {
+        description: 1, category: 1, date: 1, type: 1, cents: 1, notes: 1, excludeFromBurn: 1, createdBy: 1, updatedBy: 1,
+      } }] }),
     } },
-  ]), cashPosition(company, nextDay), Entry.exists({ company: company._id, ...operatingEntries, date: { $lt: monthStart(now, -3) } })]);
+  ]);
+  const { cash, transactionCategories } = cashPosition(company, stats.cash);
 
   const byMonth = new Map();
   for (const row of stats.monthly) {
@@ -110,7 +119,7 @@ export async function summarize(company, months = 6, now = new Date()) {
 
   const completed = [-3, -2, -1].map(monthAt);
   const first = completed.findIndex((period) => period.count > 0);
-  const history = hadEarlierActivity ? completed : first >= 0 ? completed.slice(first) : [];
+  const history = stats.earlier.length ? completed : first >= 0 ? completed.slice(first) : [];
   const provisional = first < 0 && current.count > 0;
   const pace = (monthStart(now, 1) - currentStart) / DAY / now.getUTCDate();
   const estimate = provisional ? { income: Math.round(current.income * pace), expense: Math.round(current.expense * pace) } : baseline(history);
@@ -120,12 +129,15 @@ export async function summarize(company, months = 6, now = new Date()) {
     asOf: now.toISOString().slice(0, 10),
     cash,
     transactionCategories,
+    recentEntries: stats.recentEntries,
     current,
     previous,
     trend: Array.from({ length: months }, (_, index) => monthAt(index - months + 1)),
     categories: categories.map((category) => ({
-      ...category, cents: stats.categories.find((row) => row._id === category.name)?.cents ?? 0,
+      ...category, cents: stats.categories.find((row) => row._id === category.name)?.current ?? 0,
     })).filter((category) => category.cents > 0).sort((a, b) => b.cents - a.cents),
+    periodExpenses: stats.categories.map(({ _id, cents }) => ({ name: _id, cents }))
+      .sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name)),
     forecast: { ...forecast, historyMonths: provisional ? 0 : history.length, provisional, target },
     scenarios: [15, 0, -15].map((change) => ({
       change,

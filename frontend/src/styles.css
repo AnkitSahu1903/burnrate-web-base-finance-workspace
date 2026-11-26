@@ -197,6 +197,20 @@ small { font-size: .82em; }
 .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-width: 0; }
 .panel-heading h2, .settings-heading h2, .scenario h2, .explanatory h2 { font-size: 17px; font-weight: 800; letter-spacing: -.026em; }
 .panel-heading p, .settings-heading p { color: var(--muted); margin-top: 4px; font-size: 11px; line-height: 1.4; }
+.recommendations { margin-bottom: 16px; }
+.recommendations-heading { display: flex; align-items: center; min-height: 44px; padding: 0 14px; font-size: 15px; font-weight: 800; letter-spacing: -.026em; }
+.recommendations-heading:has(.recommendations-toggle) { padding: 0; }
+.recommendations-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 8px 14px; border: 0; border-radius: 11px; background: transparent; color: inherit; letter-spacing: inherit; text-align: left; }
+.recommendations-toggle:hover { background: #faf9fd; }
+.recommendations-chevron { color: var(--accent-dark); }
+.recommendations-toggle[aria-expanded="true"] .recommendations-chevron { transform: rotate(180deg); }
+.recommendations-content { padding: 0 14px 14px; }
+.recommendations-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; color: var(--muted); font-size: 11px; }
+.recommendations-period { margin-top: 4px; color: var(--muted); font-size: 11px; }
+.recommendations-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 9px; margin: 10px 0 0; padding: 0; list-style: none; }
+.recommendations-list li { padding: 11px 12px; border: 1px solid #ebe7f5; border-radius: 9px; background: #faf9fd; overflow-wrap: anywhere; }
+.recommendations-list h3 { font-size: 13px; font-weight: 800; }
+.recommendations-list p { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .range-select { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; border: 1px solid #ececf2; border-radius: 7px; padding: 0 7px; height: 32px; font-size: 11px; color: #505366; background: #fff; }
 .range-select select { border: none; color: inherit; padding: 3px 1px; background: transparent; min-width: 0; }
 .trend-legend { display: flex; gap: 6px; margin: 13px 0 3px; font-size: 11px; color: var(--muted); }

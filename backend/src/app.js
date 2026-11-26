@@ -149,6 +149,22 @@ async function saveImportedEntries(req, entries, { batchId = '', bank = false } 
 
 export function createApp() {
   const app = express();
+  const ledgerStreams = new Map();
+  const ledgerChanged = (company) => {
+    for (const stream of ledgerStreams.get(String(company)) ?? []) {
+      if (!stream.write('event: ledger\ndata: changed\n\n')) stream.end();
+    }
+  };
+  const importEntries = async (req, res, entries, options) => {
+    try {
+      const result = await saveImportedEntries(req, entries, options);
+      if (result.imported) ledgerChanged(req.company._id);
+      res.json(result);
+    } catch (error) {
+      if (error.result?.upsertedCount) ledgerChanged(req.company._id);
+      throw error;
+    }
+  };
   app.disable('x-powered-by');
   const proxy = process.env.TRUST_PROXY || (process.env.RENDER === 'true' ? '1' : '');
   if (proxy) app.set('trust proxy', /^\d+$/.test(proxy) ? Number(proxy) : proxy);
@@ -439,12 +455,35 @@ export function createApp() {
 
   api.get('/analytics', workspaceAuth, wrap(async (req, res) => {
     const months = monthCount(req.query.months);
-    const stats = await summarize(req.company, req.access.growth ? months : 3);
-    if (req.access.growth) return res.json(stats);
-    const { trend, scenarios, alerts, previous, forecast: { target, ...forecast }, ...baseline } = stats;
-    res.json({ ...baseline, forecast });
+    const { recentEntries, ...stats } = await summarize(req.company, req.access.growth ? months : 3, new Date(), true);
+    const recent = recentEntries.map(row);
+    if (req.access.growth) return res.json({ ...stats, recent });
+    const { trend, scenarios, alerts, previous, periodExpenses, forecast: { target, ...forecast }, ...baseline } = stats;
+    res.json({ ...baseline, forecast, recent });
   }));
   api.get('/alerts', workspaceAuth, withFeature('growth'), wrap(async (req, res) => res.json({ alerts: (await summarize(req.company, 3)).alerts })));
+
+  api.get('/transactions/changes', (req, _res, next) => {
+    if (typeof req.query.workspace === 'string') req.headers['x-burnrate-workspace'] = req.query.workspace;
+    next();
+  }, workspaceAuth, (req, res) => {
+    const company = String(req.company._id);
+    const streams = ledgerStreams.get(company) ?? new Set();
+    streams.add(res);
+    ledgerStreams.set(company, streams);
+    const heartbeat = setInterval(() => { if (!res.write(': heartbeat\n\n')) res.end(); }, 15_000);
+    // Reconnect regularly to recheck workspace access and catch up after interruptions.
+    const expiry = setTimeout(() => res.end(), 60_000);
+    res.on('close', () => {
+      clearInterval(heartbeat);
+      clearTimeout(expiry);
+      streams.delete(res);
+      if (!streams.size) ledgerStreams.delete(company);
+    });
+    res.set({ 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    res.write('retry: 2500\n\n');
+  });
 
   api.get('/transactions', workspaceAuth, wrap(async (req, res) => {
     const { q, type, category, from, to } = req.query;
@@ -493,6 +532,7 @@ export function createApp() {
       ...entryFields(req.body, req.company), company: req.company._id, expiresAt: req.company.expiresAt,
       createdBy: actorOf(req.user), activity: [eventFor(req.user, 'created')], revision: 0,
     });
+    ledgerChanged(req.company._id);
     if (req.company.runwayEmail) queueRunwayEmail(req.company._id);
     res.status(201).json(row(saved));
   }));
@@ -508,6 +548,7 @@ export function createApp() {
       $set: { ...fields, updatedBy: actorOf(req.user) }, $inc: { revision: 1 }, $push: { activity: eventFor(req.user, 'edited', changes) },
     }, { new: true });
     if (!saved) deny(409, 'This transaction changed. Reload it before editing again.');
+    ledgerChanged(req.company._id);
     if (req.company.runwayEmail) queueRunwayEmail(req.company._id);
     res.json(row(saved));
   }));
@@ -517,6 +558,7 @@ export function createApp() {
       $set: { deletedAt: new Date(), updatedBy: actorOf(req.user) }, $inc: { revision: 1 }, $push: { activity: eventFor(req.user, 'deleted') },
     });
     if (!removed) deny(404, 'Transaction not found.');
+    ledgerChanged(req.company._id);
     if (req.company.runwayEmail) queueRunwayEmail(req.company._id);
     res.sendStatus(204);
   }));
@@ -542,7 +584,7 @@ export function createApp() {
       }
     }
     const batchId = req.body.batchId === undefined ? '' : string(req.body.batchId, 'Import batch', 64);
-    res.json(await saveImportedEntries(req, entries, { batchId }));
+    await importEntries(req, res, entries, { batchId });
   }));
 
   api.post('/transactions/import/bank', workspaceAuth, editor, wrap(async (req, res) => {
@@ -561,7 +603,7 @@ export function createApp() {
         deny(400, `Bank transaction ${index + 1}: ${error.message}`);
       }
     });
-    res.json(await saveImportedEntries(req, entries, { bank: true }));
+    await importEntries(req, res, entries, { bank: true });
   }));
 
   api.patch('/company', workspaceAuth, admin, wrap(async (req, res) => {
@@ -593,6 +635,7 @@ export function createApp() {
       if (patch.currency !== req.company.currency) deny(400, 'The base currency is fixed when the workspace is created.');
     }
     const company = await Company.findByIdAndUpdate(req.company._id, { $set: patch, ...(runwayEmail === false ? { $unset: { runwayEmailState: '' } } : {}) }, { new: true });
+    ledgerChanged(req.company._id);
     if (company.runwayEmail) queueRunwayEmail(company._id);
     res.json(identity(company.billingRoot ? { ...company.toObject(), owner: req.billingCompany.owner } : company, req.user));
   }));

@@ -47,13 +47,39 @@ export function useData(path, version = 0) {
     const controller = new AbortController();
     setState((previous) => ({ ...previous, loading: true, error: '', status: undefined }));
     api(path, { signal: controller.signal })
-      .then((data) => setState({ loading: false, data, error: '' }))
+      .then((data) => {
+        if (!controller.signal.aborted) setState({ loading: false, data, error: '' });
+      })
       .catch((error) => {
         if (!controller.signal.aborted) setState({ loading: false, data: null, error: error.message, status: error.status });
       });
     return () => controller.abort();
   }, [path, version]);
   return state;
+}
+
+export function useLedgerRefresh(enabled) {
+  const [version, setVersion] = useState(0);
+  const refresh = () => setVersion((value) => value + 1);
+  useEffect(() => {
+    if (!enabled) return;
+    const workspace = workspaceHeaders()['X-BurnRate-Workspace'];
+    const path = '/api/transactions/changes' + (workspace ? `?${new URLSearchParams({ workspace })}` : '');
+    const feed = !native && typeof EventSource === 'function' ? new EventSource(path) : null;
+    const refreshVisible = () => { if (document.visibilityState === 'visible') refresh(); };
+    feed?.addEventListener('ledger', refresh);
+    feed?.addEventListener('open', refresh);
+    document.addEventListener('visibilitychange', refreshVisible);
+    window.addEventListener('online', refreshVisible);
+    const fallback = setInterval(() => { if (!feed || feed.readyState !== EventSource.OPEN) refreshVisible(); }, 15_000);
+    return () => {
+      clearInterval(fallback);
+      document.removeEventListener('visibilitychange', refreshVisible);
+      window.removeEventListener('online', refreshVisible);
+      feed?.close();
+    };
+  }, [enabled]);
+  return [version, refresh];
 }
 
 export function money(value, currency = 'USD', digits = value % 100 === 0 ? 0 : 2) {

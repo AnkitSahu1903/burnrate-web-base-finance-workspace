@@ -2,7 +2,7 @@ import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, Chevro
 import { useEffect, useRef, useState } from 'react';
 import { isPlanUpgrade, planAccess, planById } from '../../shared/billing.js';
 import { PlanDetails, SubscriptionBanner, SubscriptionPage } from './billing.jsx';
-import { api, useData } from './api.js';
+import { api, useData, useLedgerRefresh } from './api.js';
 import { Dashboard } from './dashboard.jsx';
 import { Alerts, Analytics, Runway, Settings } from './pages.jsx';
 import { Reports } from './reports.jsx';
@@ -103,11 +103,9 @@ function Header({ route, user, company, count, logout, setMobile, showAlerts }) 
 export default function Workspace({ route: requestedRoute, token, session, replace, logout, options, requestedPlan, clearTrial }) {
   const { user, company } = session;
   const [months, setMonths] = useState(6);
-  const [version, setVersion] = useState(0);
   const [mobile, setMobile] = useState(false);
   const [modal, setModal] = useState(null);
   const [toast, setToast] = useState('');
-  const changed = () => setVersion((value) => value + 1);
   const [billingVersion, setBillingVersion] = useState(0);
   const refreshBilling = () => setBillingVersion((value) => value + 1);
   const billingRequest = useData(company.demo ? null : '/billing', billingVersion);
@@ -132,8 +130,9 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     (!allowed && !accountPage && !waitingForBilling) || (company.demo && requestedRoute === 'billing') ? 'profile' :
       Object.hasOwn(workspacePages, requestedRoute) ? requestedRoute : 'overview';
   const lockedRoute = allowed && growthPages.includes(route) && !features.growth;
-  const stats = useData(allowed && !lockedRoute && !['billing', 'profile'].includes(route) ? `/analytics?months=${months}` : null, `${version}:${features.growth}`);
-  const recent = useData(allowed && route === 'overview' ? '/transactions?size=5' : null, version);
+  const showWorkspaceData = allowed && !lockedRoute && !['billing', 'profile'].includes(route);
+  const [version, changed] = useLedgerRefresh(showWorkspaceData);
+  const stats = useData(showWorkspaceData ? `/analytics?months=${months}` : null, `${version}:${features.growth}`);
   const canEdit = allowed && user.role !== 'viewer';
 
   useEffect(() => {
@@ -193,18 +192,6 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   }, [toast]);
 
   useEffect(() => { window.scrollTo(0, 0); }, [route]);
-  useEffect(() => {
-    if (!native) return;
-    const refresh = () => {
-      if (document.visibilityState === 'visible') changed();
-    };
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('online', refresh);
-    return () => {
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('online', refresh);
-    };
-  }, []);
   const complete = (message) => { setModal(null); changed(); setToast(message); };
   const profile = <Profile session={session} billing={billing} workspacePaused={Boolean(billing && !allowed)} replace={replace} notice={setToast}
     googleEnabled={!native && options.googleEnabled} result={requestedRoute === 'profile' ? token : undefined} embedded={route === 'settings'} />;
@@ -228,11 +215,11 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   else if (stats.error) content = <div className="panel panel-padding"><ErrorBox>{stats.error}</ErrorBox><button className="button secondary" onClick={changed}>Retry</button></div>;
   else if (!stats.data || (features.growth && !stats.data.trend)) content = <div className="panel"><Empty title="Loading workspace…" /></div>;
   else {
-    const props = { stats: stats.data, company, months, setMonths, features };
+    const props = { stats: stats.data, company, months, setMonths, features, refreshing: stats.loading };
     if (route === 'analytics') content = <Analytics {...props} />;
     else if (route === 'runway') content = <Runway {...props} />;
     else if (route === 'alerts') content = <Alerts {...props} />;
-    else content = <Dashboard {...props} recent={recent.data?.records} canEdit={canEdit} open={setModal} edit={(record) => setModal({ kind: 'entry', record })} />;
+    else content = <Dashboard {...props} canEdit={canEdit} open={setModal} edit={(record) => setModal({ kind: 'entry', record })} />;
   }
   const count = stats.data?.alerts?.length ?? 0;
   return <div className="app-shell">
