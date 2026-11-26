@@ -184,6 +184,7 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
             {(register || invitation || googleSetup) && <label>Full name<input name="name" defaultValue={setup.data?.name} maxLength={80} autoComplete="name" required /></label>}
             {(register || googleSetup) && !accountSetup && <div className="form-row"><label>Company name<input name="company" autoComplete="organization" maxLength={80} required /></label><label>Base currency<select name="currency" defaultValue="USD">{currencies.map((item) => <option key={item}>{item}</option>)}</select></label></div>}
             {googleSetup ? <label>Google email<input value={setup.data.email} readOnly /></label> : !invitation && !verification && !reset && <label>Email address<input name="email" type="email" maxLength={254} autoComplete={login ? 'username' : 'email'} autoCapitalize="none" spellCheck={false} required /></label>}
+            {(register || googleSetup) && <label>Phone number<input name="phone" type="tel" autoComplete="tel" maxLength={30} placeholder="+91 98765 43210" required /></label>}
             {(!register || trialSignup) && !forgot && !googleSetup && !verifyTrial && <div className="auth-password">
               <div className="auth-password-heading"><label htmlFor="auth-password">Password</label>
                 {login && <a className="text-link" href="#forgot">Forgot password?</a>}
@@ -211,5 +212,37 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
         {(googleSetup || forgot && !delivery) && <p className="auth-switch"><a href="#login">Back to sign in</a></p>}
       </div>
     </main>
+  </div>;
+}
+
+export function EmailChangeScreen({ token, hasSession, onChanged }) {
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function confirm() {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await api('/auth/profile/email/confirm', { method: 'POST', body: { token } });
+      setResult(response);
+      if (response.status === 'changed') await onChanged();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const done = result?.status === 'changed';
+  return <div className="billing-shell">
+    <header><a href="/" aria-label="BurnRate home"><Brand /></a></header>
+    <main><CornerOrbits /><section className="panel billing-card">
+      <h1>{done ? 'Email updated' : result ? 'Verify your new email' : 'Confirm your email change'}</h1>
+      <ErrorBox>{error}</ErrorBox>
+      {done ? <p>Use your new email address the next time you sign in.</p> : result ? <p>{result.link ? 'Open the local link to verify the new address.' : 'Check your new inbox for the verification link.'}</p> :
+        <p>Confirm this request to continue updating your BurnRate account.</p>}
+      {!result && <button type="button" className="button primary" disabled={busy} onClick={confirm}>{busy ? 'Confirming…' : 'Confirm email change'}</button>}
+      {result?.link && <a className="button primary" href={result.link}>Open verification link <ArrowRight size={16} /></a>}
+      <a className="text-link" href={hasSession ? '/#profile' : '/#login'}>{hasSession ? 'Back to profile' : 'Back to sign in'}</a>
+    </section></main>
   </div>;
 }

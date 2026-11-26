@@ -2,7 +2,7 @@ import { ArrowDownLeft, ArrowDownToLine, ArrowUpRight, CalendarDays, FileSpreads
 import { useEffect, useRef, useState } from 'react';
 import { monthStart } from '../../shared/finance.js';
 import { reportScopes } from '../../shared/report-scopes.js';
-import { dateLabel, money, useData } from './api.js';
+import { dateLabel, money, useData, workspaceHeaders } from './api.js';
 import { ErrorBox, PageTitle } from './ui.jsx';
 
 const scopeOptions = [
@@ -29,7 +29,7 @@ function previewReport(history, months, scope) {
   return { start: since ?? matching[0]?.firstDate, end, count, cents };
 }
 
-export function Reports({ company, version, passwordProtection = true }) {
+export function Reports({ company, version, passwordProtection = true, showUpgrade }) {
   const [duration, setDuration] = useState(null);
   const [scope, setScope] = useState('all');
   const [encryptPdf, setEncryptPdf] = useState(false);
@@ -57,7 +57,7 @@ export function Reports({ company, version, passwordProtection = true }) {
     setError('');
     setBusy(format);
     try {
-      const res = await fetch(`/api/reports/${format}?${query}`, { signal });
+      const res = await fetch(`/api/reports/${format}?${query}`, { signal, headers: workspaceHeaders() });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
         throw new Error(data?.message || 'Could not download the report.');
@@ -153,7 +153,8 @@ export function Reports({ company, version, passwordProtection = true }) {
             <button type="button" className="button primary" disabled={!canDownload} onClick={() => download('pdf')}>
               <ArrowDownToLine size={16} aria-hidden="true" />{busy === 'pdf' ? 'Preparing PDF…' : 'Download PDF'}
             </button>
-            {passwordProtection && <label className="report-protection"><input type="checkbox" checked={encryptPdf} onChange={(event) => setEncryptPdf(event.target.checked)} disabled={Boolean(busy)} /> Password-protect PDF</label>}
+            {passwordProtection ? <label className="report-protection"><input type="checkbox" checked={encryptPdf} onChange={(event) => setEncryptPdf(event.target.checked)} disabled={Boolean(busy)} /> Password-protect PDF</label> :
+              <button type="button" className="button secondary" onClick={() => showUpgrade('Password-protect PDF', 'team')}>Password-protect PDF</button>}
           </div>
           <div className="report-format">
             <span className="feature-icon green" aria-hidden="true"><FileSpreadsheet size={19} /></span>

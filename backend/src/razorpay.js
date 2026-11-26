@@ -8,6 +8,7 @@ const year = 365 * 24 * 60 * 60;
 const idPattern = {
   invoice: /^inv_[A-Za-z0-9]+$/, order: /^order_[A-Za-z0-9]+$/,
   payment: /^pay_[A-Za-z0-9]+$/, token: /^token_[A-Za-z0-9]+$/, customer: /^cust_[A-Za-z0-9]+$/,
+  link: /^plink_[A-Za-z0-9]+$/,
 };
 
 export function razorpayId(type, value) {
@@ -38,6 +39,7 @@ function hostedUrl(value) {
 
 const reference = (mandate) => `brm-${mandate._id}`;
 const receipt = (payment) => `brp-${payment._id}`;
+const upgradeReference = (upgrade) => `bru-${upgrade._id}`;
 const epoch = (date) => Math.floor(+date / second);
 
 export function razorpayClient(config, transport = fetch) {
@@ -120,6 +122,27 @@ export function razorpayClient(config, transport = fetch) {
   }
 
   return {
+    async createUpgradeLink(upgrade, callbackUrl) {
+      return request('/payment_links', {
+        amount: upgrade.terms.amountCents, currency: 'INR', accept_partial: false,
+        reference_id: upgradeReference(upgrade), expire_by: epoch(upgrade.expiresAt),
+        description: `BurnRate ${planById(upgrade.terms.plan).name} · ${upgrade.terms.cycle} upgrade`,
+        notify: { sms: false, email: false }, reminder_enable: false, callback_url: callbackUrl, callback_method: 'get',
+      });
+    },
+    async getUpgradeLink(upgrade) {
+      if (upgrade.gatewayId) {
+        if (!razorpayId('link', upgrade.gatewayId)) invalid('The Razorpay upgrade link is invalid.');
+        return request(`/payment_links/${upgrade.gatewayId}`);
+      }
+      const { payment_links: links } = await request('/payment_links?' + new URLSearchParams({ reference_id: upgradeReference(upgrade) }));
+      if (!Array.isArray(links) || links.length > 1) invalid('Razorpay could not identify the upgrade link.');
+      return links[0];
+    },
+    cancelUpgradeLink(id) {
+      if (!razorpayId('link', id)) invalid('The Razorpay upgrade link is invalid.');
+      return request(`/payment_links/${id}/cancel`, {});
+    },
     async create(mandate, user, phone) {
       const expiry = epoch(mandate.checkoutExpires);
       const invoice = await request('/subscription_registration/auth_links', {
@@ -197,6 +220,27 @@ export function razorpayClient(config, transport = fetch) {
       };
     },
   };
+}
+
+export function upgradeLinkSnapshot(upgrade, link) {
+  if (!link || !razorpayId('link', link.id) || (upgrade.gatewayId && upgrade.gatewayId !== link.id) ||
+      link.reference_id !== upgradeReference(upgrade) || link.amount !== upgrade.terms.amountCents || link.currency !== 'INR' ||
+      !['created', 'expired', 'cancelled', 'paid'].includes(link.status)) invalid('Razorpay returned a payment link that differs from this upgrade.');
+  const payment = link.status === 'paid' && Array.isArray(link.payments) ? link.payments.find((row) =>
+    row.status === 'captured' && row.plink_id === link.id && row.amount === link.amount && razorpayId('payment', row.payment_id)) : null;
+  if (link.status === 'paid' && (link.amount_paid !== link.amount || !payment)) invalid('Razorpay has not confirmed the full upgrade payment.');
+  const url = link.status === 'created' ? hostedUrl(link.short_url) : null;
+  if (link.status === 'created' && !url) invalid('Razorpay returned an invalid checkout URL.');
+  return { id: link.id, status: link.status, url, paymentId: payment?.payment_id };
+}
+
+export function verifiedUpgradeReturn(query, secret) {
+  const { razorpay_payment_link_id: id, razorpay_payment_link_reference_id: reference,
+    razorpay_payment_link_status: status, razorpay_payment_id: payment, razorpay_signature: signature } = query;
+  if (!secret || !razorpayId('link', id) || !razorpayId('payment', payment) || status !== 'paid' ||
+      typeof reference !== 'string' || !/^bru-[a-f0-9]{24}$/.test(reference) || typeof signature !== 'string' || !/^[a-f0-9]{64}$/i.test(signature)) return null;
+  const expected = createHmac('sha256', secret).update([id, reference, status, payment].join('|')).digest();
+  return timingSafeEqual(expected, Buffer.from(signature, 'hex')) ? { id, upgradeId: reference.slice(4) } : null;
 }
 
 export function verifiedRazorpayWebhook(raw, signature, secret) {

@@ -52,7 +52,7 @@ function ForecastBanner({ stats, company, growth }) {
       </div>
       <div className="runway-value">{forecast.months === null ? runwayLabel(forecast) : <>{forecast.months.toFixed(1)} <span>months</span></>}</div>
       <p>{message}{forecast.provisional && ' Based on this month’s pace.'}{gap !== null && ` Alert threshold ${target} months.`}</p>
-      {growth && <a className="button runway-button" href="#runway">View forecast <ArrowRight size={16} /></a>}
+      <a className="button runway-button" href="#runway">View forecast <ArrowRight size={16} /></a>
     </div>
     {growth && forecast.net !== null && <ScenarioPreview scenarios={stats.scenarios} target={target} />}
   </section>;
@@ -143,7 +143,7 @@ export function Dashboard({ stats, company, months, setMonths, recent, canEdit, 
   const currentFlow = -stats.current.net;
   return <>
     <PageTitle title="Financial overview" description="Track spending, monitor cash, and plan your runway.">
-      {features.growth && <a className="button secondary" href="#reports"><ArrowDownToLine size={16} /> Reports</a>}
+      <a className="button secondary" href="#reports"><ArrowDownToLine size={16} /> Reports</a>
       {canEdit && <button className="button primary" onClick={() => open({ kind: 'entry' })}><Plus size={18} /> Add transaction</button>}
     </PageTitle>
     <ForecastBanner stats={stats} company={company} growth={features.growth} />

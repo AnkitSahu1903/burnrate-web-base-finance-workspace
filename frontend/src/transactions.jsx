@@ -43,7 +43,7 @@ export function TransactionBreakdown({ rows, currency, title, description }) {
   </section>;
 }
 
-export function Transactions({ company, version, canEdit, open, activity = true }) {
+export function Transactions({ company, version, canEdit, open, activity = true, showUpgrade }) {
   const [q, setQ] = useState('');
   const [type, setType] = useState('');
   const [category, setCategory] = useState('');
@@ -70,7 +70,7 @@ export function Transactions({ company, version, canEdit, open, activity = true 
 
   return <>
     <PageTitle title="Transactions" description="Record and organize expenses and income for your company.">
-      {activity && <button className="button secondary" onClick={() => setShowActivity(true)}>Activity</button>}
+      <button className="button secondary" onClick={() => activity ? setShowActivity(true) : showUpgrade('Transaction activity', 'team')}>Activity</button>
       {canEdit && <>
         <button className="button secondary" onClick={() => open({ kind: 'import' })}><Upload size={16} /> Import CSV</button>
         <button className="button secondary bank-import-button" onClick={() => open({ kind: 'bank-import' })}><FileUp size={16} /> Import bank file</button>

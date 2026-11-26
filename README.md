@@ -112,9 +112,18 @@ Keep a persistent `INTEGRATION_ENCRYPTION_KEY` in backend secrets. The Render Bl
 
 ## Trials and subscription billing
 
-BurnRate's React application and Express API share one origin. Mongoose is the schema and index layer. Each company is its workspace, a user's company and role represent membership, and the company owner manages billing. New trial accounts are verified before onboarding. Existing workspaces keep their current access until their owner explicitly enables subscription billing.
+BurnRate's React application and Express API share one origin. Each organization has a primary workspace and one subscription managed by its owner. Purchased workspaces have separate ledgers and team access under that subscription. Existing workspaces keep their access until the owner enrolls in subscription billing.
 
-The plan catalog in [shared/billing.js](shared/billing.js) drives both pricing and server entitlements. Starter, Growth, and Team retain their existing prices, reporting options, and limits of 1, 3, and 10 seats including the owner. Pending invitations reserve a seat. Growth permits finance invites. Team adds admin and viewer roles, ownership transfer, activity history, and encrypted PDF exports.
+### Trial to paid workspace
+
+1. Choose Starter, Growth, or Team and a billing period on Pricing. **Start with the Free Trial** carries that selection through signup or sign-in.
+2. Register with a name, email, phone number, and password. Verify the email, then enter organization details including company name, industry, country, and base currency.
+3. Creating the workspace starts the seven-day trial immediately. Users can open their workspace and use the selected plan. Locked features stay visible and link to the relevant upgrade.
+4. Open **Profile → Plan and Billing → Start AutoPay**. Choose the plan, billing period, users per workspace, and number of workspaces. The order summary shows the subtotal, GST, recurring total, and included features before redirecting to Razorpay.
+5. At trial expiry, the workspace pauses until the first payment settles. Profile and its Plan and Billing tab remain accessible. Confirmed payment activates the purchased plan and capacity. Owners can create additional workspaces from the workspace switcher.
+6. To upgrade, open **Profile → Plan and Billing → Upgrade** and choose a higher plan. Razorpay collects the displayed GST-inclusive price for a new term with the current user and workspace quantities. BurnRate unlocks the new plan after verifying the full payment and returns the customer to the dashboard. Set up AutoPay at the new rate for future renewals.
+
+The plan catalog in [shared/billing.js](shared/billing.js) drives both pricing and server entitlements. Starter, Growth, and Team retain their listed rates and limits of 1, 3, and 10 users per workspace including the owner. The subscription subtotal multiplies the selected period’s per-user rate by users per workspace and the number of workspaces. Checkout availability depends on the payment method’s amount limit. Pending invitations reserve a seat. Growth permits finance invites. Team adds admin and viewer roles, ownership transfer, activity history, and encrypted PDF exports.
 
 ### Storage and migration
 
@@ -124,26 +133,29 @@ Deploy against MongoDB Atlas, a replica set, or a sharded cluster. Startup initi
 | --- | --- |
 | `billingdrafts` | One account-specific plan and onboarding draft with the current checkout reference |
 | `billingmandates` | Cashfree subscription reference, merchant customer reference, any customer ID returned by Cashfree, authorization state, confirmed payment rail and optional masked card suffix |
-| `billingsubscriptions` | One subscription per workspace, versioned prices by payment, trial dates, access dates, and unique trial eligibility key |
+| `billingsubscriptions` | One subscription per organization, entitled and upcoming plan terms, trial dates, access dates, and unique trial eligibility key |
 | `billingpayments` | Durable renewal attempts with unique merchant IDs, idempotency keys, quoted amounts, and verified settlement |
 | `billingevents` | Billing and webhook audit events with deduplication keys |
 | `billingnotifications` | Trial and payment messages with send leases and idempotency keys |
 
-`PendingSignup` and Google sign-in can carry the selection into a verified draft. Trial users may have no company until authorization completes. The company, owner assignment, trial, and first notification schedule are written atomically. Existing categories are shared defaults and the workspace uses its configured currency, time zone, and financial-year start month.
+`PendingSignup` and Google sign-in can carry the selection into a verified draft. Verified accounts can sign in and resume onboarding before their workspace exists. The company, owner assignment, trial, and first notification schedule are written atomically. Existing categories are shared defaults and the workspace uses its configured currency, time zone, and financial-year start month.
 
 ### Billing API
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /api/billing/quote?plan=…&billing=…` | Provide a public payment summary for the selected plan and billing period without exposing credentials |
+| `GET /api/billing/quote?plan=…&billing=…&seats=…&workspaces=…` | Quote the selected billing period and quantities |
 | `GET /api/auth/options` | Report whether trial enrollment is available and whether new accounts should select a plan first |
 | `POST /api/auth/register`, `POST /api/auth/verify`, `POST /api/auth/login`, `GET /api/auth/me` | Support pre-workspace accounts, verification, and selected plans alongside the original signup flow |
 | `POST /api/auth/google/start`, Google callback and setup endpoints | Carry trial selection through Google sign-in and setup |
 | `GET /api/billing` | Return billing status, quotes, the account draft, and owner-only payment history |
-| `PATCH /api/billing/onboarding` | Save company details and selection |
-| `POST /api/billing/checkout` | Validate the displayed quote and create or resume Cashfree mandate checkout |
+| `POST /api/billing/onboarding` | Create the primary workspace and start the trial |
+| `POST /api/billing/trial` | Enroll an existing workspace in a trial |
+| `GET /api/workspaces`, `POST /api/workspaces` | List accessible workspaces or create a workspace within paid capacity |
+| `POST /api/billing/checkout` | Validate the displayed quote and create or resume the hosted AutoPay checkout |
+| `POST /api/billing/upgrade` | Create or resume a Razorpay Payment Link for a higher plan |
 | `DELETE /api/billing/checkout` | Abandon pending authorization |
-| `POST /api/billing/reconcile` | Retrieve mandate status directly from Cashfree |
+| `POST /api/billing/reconcile` | Retrieve mandate status directly from the payment gateway |
 | `POST /api/billing/cancel` | Stop renewal and retain access through the current trial or paid period |
 | `POST /api/billing/retry` | Request another attempt after a confirmed failure |
 | `POST /api/billing/cashfree/webhook` | Verify Cashfree HMAC over the raw request and reconcile billing state |
@@ -153,22 +165,22 @@ The analytics, ledger, alerts, team, report, integration, and workspace MCP rout
 
 ### Gateway and charge timing
 
-Cashfree's on-demand subscriptions let BurnRate authorize first and submit its first renewal only after the exact seven-day trial ends. Cashfree handles hosted collection and pre-debit notifications. BurnRate requests ₹0 for the mandate and verifies the returned authorization amount, plan ceiling, payment rail, and status before enabling the workspace. Provider data and card PANs, CVVs, UPI IDs, and bank account numbers stay out of the application database. The browser return URL only routes back to the app. See [Cashfree subscription creation](https://www.cashfree.com/docs/api-reference/payments/latest/subscription/create-subscription), [hosted checkout](https://www.cashfree.com/docs/payments/subscription/hosted-checkout), and [webhook verification](https://www.cashfree.com/docs/payments/online/webhooks/signature-verification).
+The trial lasts 168 hours from workspace creation. Authorizing AutoPay costs ₹0 and schedules the first debit at or after expiry. An expired trial stays locked through bank processing. Payment confirmation starts the paid term. Subsequent renewal grace remains configurable through `BILLING_GRACE_HOURS`.
 
-Razorpay supports future-start subscriptions, but documented card authorization can include a nominal refundable charge. Cashfree was chosen so the merchant can qualify a ₹0 mandate flow and BurnRate can control when each on-demand charge is submitted. Verify zero-debit behavior with Cashfree for each selected rail before enabling public checkout. [Razorpay webhooks](https://razorpay.com/docs/webhooks/subscriptions/) · [Cashfree charge timing](https://www.cashfree.com/docs/payments/subscription/charge)
+Immediate upgrades use Razorpay Payment Links and begin a new paid term at the full displayed price. The previous AutoPay mandate retires after the upgrade payment clears. Changing recurring billing terms or the payment method requires an updated mandate. Reduced workspace capacity pauses the workspaces outside the new limit and preserves their data. Cancellation stops new renewals and requests mandate revocation. A debit already submitted may still settle. [Razorpay Payment Links and callback verification](https://razorpay.com/docs/payments/payment-links/apis)
 
-The trial ends 168 hours after server confirmation. The worker requests the renewal at or after expiry. It schedules the debit 48 hours ahead to allow for bank pre-debit timing, so the scheduled debit date can follow the displayed renewal date. Grace access defaults to 96 hours beyond renewal. Payment confirmation starts the new paid period. A plan change or payment-method replacement uses a fresh mandate. Plan access changes after authorization, and the new price applies on the next eligible renewal with no proration. A downgrade requires fitting the new seat and role limits first. Cancellation prevents new renewals and queues mandate revocation. A debit already submitted may still settle.
+Cashfree remains supported for deployments with an existing Cashfree integration. The Cashfree worker schedules the debit 48 hours ahead for bank pre-debit timing. [Cashfree charge timing](https://www.cashfree.com/docs/payments/subscription/charge)
 
 ### Configure and deploy on Render
 
-1. Deploy with the existing Render build and start commands, HTTPS `APP_URL` and a replica-set `MONGODB_URI`. When adding billing to an existing service, start with `BILLING_MODE=disabled`. Package buttons open the payment summary, then allow prospective customers to create an account and save their company details. Only confirmed gateway authorization can activate their trial and create a workspace. Vercel continues to redirect to the Render origin.
-2. Create a separate staging service and database. Set `BILLING_MODE=sandbox`, `CASHFREE_CLIENT_ID` and `CASHFREE_CLIENT_SECRET` to the Cashfree sandbox credentials, and set `CASHFREE_ZERO_AUTH_METHODS` to the supported rails that have been confirmed to authorize at ₹0. Supported adapter values are `upi`, `card` and `enach`. Checkout fails closed when a plan total exceeds all enabled payment limits. `CASHFREE_UPI_LIMIT_INR` defaults to 15000. Check Team yearly with tax in particular.
+1. Deploy with the existing Render build and start commands, HTTPS `APP_URL` and a replica-set `MONGODB_URI`. Use `BILLING_MODE=disabled` to open trial enrollment while payment authorization is disabled. Follow the Razorpay setup below to enable AutoPay. Vercel continues to redirect to the Render origin.
+2. For Cashfree staging, use a separate service and database. Set `BILLING_PROVIDER=cashfree`, `BILLING_MODE=sandbox`, `CASHFREE_CLIENT_ID` and `CASHFREE_CLIENT_SECRET` to the Cashfree sandbox credentials, and set `CASHFREE_ZERO_AUTH_METHODS` to the supported rails that have been confirmed to authorize at ₹0. Supported adapter values are `upi`, `card` and `enach`. Checkout fails closed when a plan total exceeds all enabled payment limits. `CASHFREE_UPI_LIMIT_INR` defaults to 15000. Check Team yearly with tax in particular.
 3. Add the exact staging origin to any required Cashfree domain allowlist. In Cashfree's sandbox dashboard, set the subscription webhook URL to `APP_URL/api/billing/cashfree/webhook` and select the 2026-01-01 events `SUBSCRIPTION_AUTH_STATUS`, `SUBSCRIPTION_STATUS_CHANGED`, `SUBSCRIPTION_PAYMENT_SUCCESS`, `SUBSCRIPTION_PAYMENT_FAILED`, and `SUBSCRIPTION_PAYMENT_CANCELLED`. Webhook signatures use the matching Cashfree PG secret.
 4. Set `RESEND_API_KEY` and `MAIL_FROM` for verification and the billing emails. Razorpay INR quotes default to 18% GST, and `BILLING_TAX_BPS` overrides that rate. Cashfree live quotes require an explicit rate. Configure `BILLING_GRACE_HOURS` for the grace period and `BILLING_TRIAL_POLICY` to `account` or `business`. Business policy uses country plus tax ID or a normalized company name and can match businesses with identical names. Choose the policy before opening enrollment, since it defines how future eligibility keys are calculated.
 5. Keep an always-on Render web service for the in-process worker, or create a Render Cron Job using the same source branch and database with build command `npm ci --omit=dev`, schedule `* * * * *`, and command `node scripts/billing-worker.js`. Share the billing, MongoDB, and email environment settings with the cron service. Set `BILLING_WEB_WORKER=false` on the web service when using the cron job. [Render Cron Jobs](https://render.com/docs/cronjobs)
-6. Exercise all plans, cycles and enabled rails in the real Cashfree sandbox, including bank pre-debit timing, rescheduling, failure, cancellation, and webhook delivery. Confirm the available rail and maximum amount for every checkout total. After Cashfree merchant approval, configure the live origin, credentials, webhook and worker, then set `BILLING_MODE=production` and `BILLING_LIVE_CONFIRMED=true`. Do not switch an existing sandbox billing database to production.
+6. For Cashfree deployments, exercise all plans, cycles and enabled rails in the real Cashfree sandbox, including bank pre-debit timing, rescheduling, failure, cancellation, and webhook delivery. Confirm the available rail and maximum amount for every checkout total. After Cashfree merchant approval, configure the live origin, credentials, webhook and worker, then set `BILLING_MODE=production` and `BILLING_LIVE_CONFIRMED=true`. Do not switch an existing sandbox billing database to production.
 
-Run `npm test` with `TEST_MONGODB_URI` pointing to a local replica set. The billing suite uses a deterministic Cashfree sandbox HTTP fixture to verify the transaction boundaries and signed event flow with no external charges. A real sandbox walkthrough requires merchant credentials and a reachable callback URL.
+Run `npm test` with `TEST_MONGODB_URI` pointing to a local replica set. The billing suite uses deterministic Cashfree and Razorpay HTTP fixtures to verify signup, checkout, the trial cutoff, settlement, and workspace limits. A real sandbox walkthrough requires merchant credentials and a reachable callback URL.
 
 ### Implementation files
 
@@ -181,8 +193,8 @@ Run `npm test` with `TEST_MONGODB_URI` pointing to a local replica set. The bill
 
 ### Use Razorpay for ₹0 bank mandates
 
-BurnRate can also use Razorpay's on-demand bank eMandate flow for monthly and annual plans. The hosted registration link requests ₹0, creates no first payment, and collects bank and authentication details on Razorpay. BurnRate waits for a captured ₹0 authorization tied to the registration order and for Razorpay's matching token to reach `confirmed`. The exact seven-day trial starts at that point. The worker creates a separate renewal order at or after expiration and reconciles it through Razorpay. A payment submission with an uncertain response is checked against its stored order instead of submitting a second debit. [Razorpay eMandate](https://razorpay.com/docs/payments/recurring-payments/emandate/integrate) · [Razorpay subsequent payments](https://razorpay.com/docs/api/payments/recurring-payments/custom/emandate/create-subsequent-payments)
+BurnRate defaults to Razorpay’s on-demand bank eMandate flow for monthly and annual plans. The hosted registration link requests ₹0, creates no first payment, and collects bank and authentication details on Razorpay. BurnRate waits for a captured ₹0 authorization tied to the registration order and for Razorpay's matching token to reach `confirmed`. Approval enables billing for the existing workspace. The worker creates a separate renewal order at or after expiration and reconciles it through Razorpay. A payment submission with an uncertain response is checked against its stored order instead of submitting a second debit. [Razorpay eMandate](https://razorpay.com/docs/payments/recurring-payments/emandate/integrate) · [Razorpay subsequent payments](https://razorpay.com/docs/api/payments/recurring-payments/custom/emandate/create-subsequent-payments)
 
-1. In an isolated staging database, set `BILLING_PROVIDER=razorpay`, `BILLING_MODE=sandbox`, and use a Razorpay test key in `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. Verify the hosted bank authorization, renewal, and cancellation in Razorpay test mode.
-2. Set a dedicated `RAZORPAY_WEBHOOK_SECRET` in the backend and in the matching Razorpay environment. Configure `POST /api/billing/razorpay/webhook` on the BurnRate origin for `invoice.paid`, `invoice.expired`, `payment.captured`, `payment.failed`, `order.paid`, `token.confirmed`, `token.rejected`, `token.cancelled`, and `token.paused`. The app validates the raw webhook body, then confirms the records directly with Razorpay. [Razorpay recurring webhooks](https://razorpay.com/docs/api/payments/recurring-payments/webhooks/)
+1. In an isolated staging database, set `BILLING_PROVIDER=razorpay`, `BILLING_MODE=sandbox`, and use a Razorpay test key in `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. Verify hosted bank authorization, renewal, cancellation, and the amount limits for the banks your customers will use. [Razorpay eMandate limits](https://razorpay.com/docs/payments/recurring-payments/emandate/faqs)
+2. Set a dedicated `RAZORPAY_WEBHOOK_SECRET` in the backend and in the matching Razorpay environment. Configure `POST /api/billing/razorpay/webhook` on the BurnRate origin for `invoice.paid`, `invoice.expired`, `payment.captured`, `payment.failed`, `order.paid`, `token.confirmed`, `token.rejected`, `token.cancelled`, `token.paused`, `payment_link.paid`, `payment_link.expired`, and `payment_link.cancelled`. The app validates the raw webhook body, then confirms the records directly with Razorpay. [Razorpay recurring webhooks](https://razorpay.com/docs/api/payments/recurring-payments/webhooks/) · [Payment Link webhooks](https://razorpay.com/docs/payments/payment-links/subscribe-to-webhooks/)
 3. On the live Render service, save the live key and dedicated signing secret as environment variables. Set the billing tax rate, configure the recurring worker, and enable production checkout with `BILLING_PROVIDER=razorpay`, `BILLING_MODE=production`, `RAZORPAY_EMANDATE_CONFIRMED=true`, and `BILLING_LIVE_CONFIRMED=true` only after verifying the merchant account and completing the staging flow. BurnRate keeps provider and mode on each subscription and mandate, so a configuration switch requires resolving existing subscriptions with their original provider.

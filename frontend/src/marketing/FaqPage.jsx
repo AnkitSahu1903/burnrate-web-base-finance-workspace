@@ -6,7 +6,7 @@ const questions = [
   ['How does BurnRate estimate runway?', 'The workspace divides its estimated cash balance by projected monthly net burn. It uses up to three completed months of operating history, weighting recent months more heavily. If there is no completed month with activity, it can estimate from the current month’s pace.'],
   ['Do loans and funding count toward burn?', 'Funding and loans can change your cash balance. BurnRate excludes financing transactions from operating burn so you can see how much cash operations are using.'],
   ['Can I bring my existing transactions?', 'Yes. Download the CSV template in Transactions and import up to 1,000 entries per file. You can also enter transactions individually.'],
-  ['How do I open a workspace?', 'Select Sign up, enter your company details, and verify your email. Once you sign in, you can add transactions, record a closing cash balance, and invite teammates.'],
+  ['How do I open a workspace?', 'Choose a plan on the Pricing page, create an account, and verify your email. Enter your organization details to create the workspace and start your seven-day trial.'],
 ];
 const additionalQuestions = [
   ['How do I reconcile the cash balance?', 'In Settings, enter the closing cash balance and statement date. BurnRate uses that balance and transactions dated after the statement to estimate available cash. Earlier transactions still appear in historical reports.'],

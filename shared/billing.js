@@ -71,12 +71,36 @@ export function planById(id) {
   return plans.find((plan) => plan.id === id);
 }
 
+export function isPlanUpgrade(current, next) {
+  const index = plans.findIndex(({ id }) => id === current);
+  return index >= 0 && plans.findIndex(({ id }) => id === next) > index;
+}
+
 export function billingSelection(plan, cycle) {
   return planById(plan) && billingCycles.includes(cycle) ? { plan, cycle } : null;
 }
 
 export function basePrice(selection) {
   return planById(selection.plan)[selection.cycle] * (selection.cycle === 'yearly' ? 1200 : 100);
+}
+
+export const seatCount = (terms) => terms.seats ?? planById(terms.plan).seats;
+export const workspaceCount = (terms) => terms.workspaces ?? 1;
+
+export function validWorkspaceCount(selection) {
+  const { seats = 1, workspaces } = selection;
+  return Number.isSafeInteger(workspaces) && workspaces >= 1 &&
+    Number.isSafeInteger(basePrice(selection) * seats * workspaces * 10000);
+}
+
+export function priceTerms(selection, taxBps) {
+  const baseCents = basePrice(selection) * (selection.seats ?? 1) * workspaceCount(selection);
+  const taxCents = Math.round(baseCents * taxBps / 10000);
+  return { ...selection, baseCents, taxCents, amountCents: baseCents + taxCents };
+}
+
+export function eligiblePaymentMethods(terms, config) {
+  return (config.methods ?? []).filter((method) => terms.amountCents <= (config.paymentLimits?.[method] ?? Infinity));
 }
 
 export function planAccess(plan) {
@@ -87,6 +111,12 @@ export function trialHref({ plan, cycle }) {
   return `/#start-trial=${plan}.${cycle}`;
 }
 
-export function paymentHref({ plan, cycle }) {
-  return `/payment?${new URLSearchParams({ plan, billing: cycle })}`;
+export function nextPeriod(date, cycle) {
+  const result = new Date(date);
+  const originalDay = result.getUTCDate();
+  result.setUTCDate(1);
+  result.setUTCMonth(result.getUTCMonth() + (cycle === 'yearly' ? 12 : 1));
+  const endOfMonth = new Date(Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0)).getUTCDate();
+  result.setUTCDate(Math.min(originalDay, endOfMonth));
+  return result;
 }

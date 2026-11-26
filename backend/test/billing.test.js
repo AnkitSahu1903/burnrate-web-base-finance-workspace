@@ -61,7 +61,7 @@ function gatewayFixture(url, options) {
 
 before(async () => {
   Object.assign(process.env, {
-    NODE_ENV: 'test', BILLING_MODE: 'sandbox', CASHFREE_CLIENT_ID: 'sandbox-unit-test-id',
+    NODE_ENV: 'test', BILLING_MODE: 'sandbox', BILLING_PROVIDER: 'cashfree', CASHFREE_CLIENT_ID: 'sandbox-unit-test-id',
     CASHFREE_CLIENT_SECRET: testSecret, CASHFREE_ZERO_AUTH_METHODS: 'upi', BILLING_GRACE_HOURS: '96', BILLING_TAX_BPS: '0',
   });
   delete process.env.RESEND_API_KEY;
@@ -89,7 +89,7 @@ after(async () => {
 class Browser {
   async request(path, expect, method = 'GET', body) {
     const response = await networkFetch(origin + '/api' + path, {
-      method, headers: { ...(this.cookie && { Cookie: this.cookie }), ...(body && { 'content-type': 'application/json' }) },
+      method, headers: { ...(this.cookie && { Cookie: this.cookie }), ...(this.workspace && { 'X-BurnRate-Workspace': this.workspace }), ...(body && { 'content-type': 'application/json' }) },
       body: body && JSON.stringify(body), redirect: 'manual',
     });
     const cookie = response.headers.get('set-cookie');
@@ -115,11 +115,12 @@ async function startAccount(plan, cycle = 'monthly') {
   const email = `${plan}-${randomUUID()}@example.test`;
   const selection = { plan, cycle };
   const browser = new Browser();
-  const signup = await browser.request('/auth/register', 201, 'POST', { email, name: 'Trial Owner', password: accountPassword, trial: selection });
+  const signup = await browser.request('/auth/register', 201, 'POST', { email, name: 'Trial Owner', phone: '+91 98765 43210', password: accountPassword, trial: selection });
   const [, token] = new URL(signup.link).hash.split('=');
   assert.match(signup.link, /#verify-trial=/);
   const identity = await browser.request('/auth/verify', 200, 'POST', { token });
   assert.equal(identity.company, null);
+  assert.equal(identity.user.phone, '+919876543210');
   assert.equal((await User.findById(identity.user.id)).company, undefined);
   const restored = new Browser();
   await restored.request('/auth/login', 200, 'POST', { email, password: accountPassword });
@@ -129,7 +130,7 @@ async function startAccount(plan, cycle = 'monthly') {
     country: 'IN', currency: 'INR', financialYearStart: 4, address: '', taxId: '' };
   await restored.request('/billing/onboarding', 200, 'PATCH', { business });
   assert.equal((await restored.request('/billing', 200)).draft.business.currency, 'INR');
-  return { browser: restored, selection, identity };
+  return { browser: restored, selection, identity, business };
 }
 
 async function checkout(browser, selection) {
@@ -282,7 +283,8 @@ test('verified trial onboarding, renewal, cancellation, ownership and plan limit
     assert.equal(changed.terms.cycle, 'yearly');
     assert.equal(await BillingSubscription.countDocuments({ company: changed.company }), 1);
     assert.equal((await BillingMandate.findById(trials.starter.mandate._id)).revokeRequested, true);
-    assert.ok((await browser.request('/analytics', 200)).trend);
+    assert.equal((await browser.request('/analytics', 200)).trend, undefined);
+    assert.equal((await browser.request('/billing', 200)).subscription.accessPlan, 'starter');
   });
 
   await t.test('workspace placement rolls back if trial initialization fails and can be retried', async (subtest) => {
@@ -344,12 +346,15 @@ test('payment review quotes a plan and onboarding can be saved while authorizati
     delete process.env.BILLING_TAX_BPS;
     const browser = new Browser();
     const options = await browser.request('/auth/options', 200);
-    assert.equal(options.trialEnrollmentEnabled, false);
-    assert.equal(options.billingRequired, false);
+    assert.equal(options.trialEnrollmentEnabled, true);
+    assert.equal(options.billingRequired, true);
     const quote = await browser.request('/billing/quote?plan=growth&billing=yearly', 200);
     assert.deepEqual(quote.terms, { plan: 'growth', cycle: 'yearly', baseCents: 958800, taxCents: 172584, amountCents: 1131384 });
     assert.equal(quote.taxConfigured, true);
     assert.equal(quote.checkoutAvailable, false);
+    const quantityQuote = await browser.request('/billing/quote?plan=growth&billing=monthly&seats=2&workspaces=3', 200);
+    assert.equal(quantityQuote.terms.baseCents, 599400);
+    assert.equal(quantityQuote.terms.amountCents, 707292);
     await browser.request('/billing/quote?plan=unknown&billing=yearly', 400);
     process.env.BILLING_TAX_BPS = '0';
     const override = await browser.request('/billing/quote?plan=growth&billing=yearly', 200);
@@ -362,7 +367,10 @@ test('payment review quotes a plan and onboarding can be saved while authorizati
       selection: draft.selection, amountCents: quote.terms.amountCents, phone: '9876543210',
     });
     assert.equal(result.code, 'BILLING_UNAVAILABLE');
-    assert.equal(await Company.countDocuments({ owner: draft.identity.user.id }), 0);
+    const { company } = await draft.browser.request('/billing/onboarding', 200, 'POST', { business: draft.business });
+    assert.equal(company.name, draft.business.name);
+    assert.equal((await draft.browser.request('/billing', 200)).subscription.access, true);
+    assert.equal(await Company.countDocuments({ owner: draft.identity.user.id }), 1);
     assert.equal(await BillingMandate.countDocuments({ user: draft.identity.user.id }), 0);
   } finally {
     process.env.NODE_ENV = previousNodeEnv;
@@ -373,13 +381,19 @@ test('payment review quotes a plan and onboarding can be saved while authorizati
   }
 });
 
-test('Razorpay starts a trial only on a verified ₹0 bank mandate and submits each renewal once', async (t) => {
+test('Razorpay bills an immediate trial once and unlocks purchased workspaces after settlement', async (t) => {
   if (!canTransact) return t.skip('Billing activation requires a replica set.');
   const signingSecret = 'razorpay-test-webhook-secret';
   const options = { BILLING_PROVIDER: 'razorpay', RAZORPAY_KEY_ID: 'rzp_test_fixture',
     RAZORPAY_KEY_SECRET: 'razorpay-api-test-fixture', RAZORPAY_WEBHOOK_SECRET: signingSecret };
   Object.assign(process.env, options);
-  t.after(() => { for (const key of Object.keys(options)) delete process.env[key]; });
+  process.env.BILLING_TAX_BPS = '1800';
+  t.after(() => {
+    for (const key of Object.keys(options)) delete process.env[key];
+    process.env.BILLING_PROVIDER = 'cashfree';
+    process.env.BILLING_TAX_BPS = '0';
+  });
+  const total = 117764;
 
   let invoice;
   let tokenStatus = 'initiated';
@@ -398,7 +412,7 @@ test('Razorpay starts a trial only on a verified ₹0 bank mandate and submits e
       assert.equal(body.amount, 0);
       assert.equal(body.currency, 'INR');
       assert.equal(body.subscription_registration.method, 'emandate');
-      assert.equal(body.subscription_registration.max_amount, 49900);
+      assert.equal(body.subscription_registration.max_amount, total);
       assert.equal(body.subscription_registration.first_payment_amount, undefined);
       assert.equal(body.subscription_registration.bank_account, undefined);
       assert.equal(body.sms_notify, false);
@@ -413,7 +427,7 @@ test('Razorpay starts a trial only on a verified ₹0 bank mandate and submits e
         currency: 'INR', method: 'emandate', token_id: 'token_Fixture' });
     }
     if (url.pathname === '/v1/customers/cust_Fixture/tokens') {
-      return answer({ items: [{ id: 'token_Fixture', method: 'emandate', recurring: true, max_amount: 49900,
+      return answer({ items: [{ id: 'token_Fixture', method: 'emandate', recurring: true, max_amount: total,
         recurring_details: { status: tokenStatus }, expired_at: Math.floor(Date.now() / 1000) + 365 * 86400,
         bank_details: { account_number: 'test-only-value-never-saved' } }] });
     }
@@ -422,7 +436,7 @@ test('Razorpay starts a trial only on a verified ₹0 bank mandate and submits e
     }
     if (url.pathname === '/v1/orders') {
       if (settings.method === 'GET') return answer({ items: order ? [order] : [] });
-      assert.equal(body.amount, 49900);
+      assert.equal(body.amount, total);
       order = { id: 'order_Renewal', amount: body.amount, currency: body.currency, receipt: body.receipt };
       return answer(order);
     }
@@ -442,9 +456,33 @@ test('Razorpay starts a trial only on a verified ₹0 bank mandate and submits e
     throw new Error('Unexpected Razorpay API in test: ' + url.pathname);
   });
 
-  const browserAccount = await startAccount('starter');
-  const { browser, selection, identity } = browserAccount;
-  const checkoutBody = { phone: '9876543210', selection, amountCents: 49900 };
+  const { browser, selection, identity, business } = await startAccount('starter');
+  const [first, second] = await Promise.all([
+    browser.request('/billing/onboarding', 200, 'POST', { business }),
+    browser.request('/billing/onboarding', 200, 'POST', { business }),
+  ]);
+  const primary = first.company.id;
+  assert.equal(primary, second.company.id);
+  const trial = (await browser.request('/billing', 200)).subscription;
+  assert.equal(trial.status, 'trialing');
+  assert.equal(trial.plan, selection.plan);
+  assert.equal(trial.authorized, false);
+  assert.equal(trial.nextBillAt, undefined);
+  assert.equal(+new Date(trial.trialEnd) - +new Date(trial.trialStart), trialDuration);
+  assert.equal(await BillingMandate.countDocuments({ user: identity.user.id }), 0);
+  await browser.request('/analytics', 200);
+  await browser.request('/alerts', 403);
+  await browser.request('/workspaces', 409, 'POST', { name: 'Secondary' });
+  assert.equal(await queueCharge(trial.id, new Date(trial.trialEnd)), undefined);
+
+  const quote = await browser.request('/billing/quote?plan=starter&billing=monthly&seats=1&workspaces=2', 200);
+  assert.equal(quote.terms.baseCents, 99800);
+  assert.equal(quote.terms.taxCents, 17964);
+  assert.equal(quote.terms.amountCents, total);
+  await browser.request('/billing/quote?plan=starter&billing=monthly&seats=2&workspaces=2', 400);
+  assert.equal((await browser.request('/billing/quote?plan=team&billing=yearly&seats=10&workspaces=1000', 200)).checkoutAvailable, false);
+  const checkoutBody = { selection: { ...selection, seats: 1, workspaces: 2 }, amountCents: total };
+  await browser.request('/billing/checkout', 409, 'POST', { ...checkoutBody, amountCents: 99800 });
   const checkout = await browser.request('/billing/checkout', 200, 'POST', checkoutBody);
   assert.equal(checkout.provider, 'razorpay');
   assert.match(checkout.url, /^https:\/\/rzp\.io\//);
@@ -465,7 +503,7 @@ test('Razorpay starts a trial only on a verified ₹0 bank mandate and submits e
   invoice.status = 'paid';
   invoice.payment_id = 'pay_Registration';
   await sendEvent(invoiceEvent, 'evt_paid');
-  assert.equal((await browser.request('/auth/me', 200)).company, null);
+  assert.equal((await browser.request('/billing', 200)).subscription.authorized, false);
   const waiting = await BillingMandate.findOne({ user: identity.user.id }).lean();
   assert.ok(waiting.bankApprovalUntil);
   await BillingMandate.updateOne({ _id: waiting._id }, { checkoutExpires: new Date(Date.now() - 60_000) });
@@ -474,7 +512,7 @@ test('Razorpay starts a trial only on a verified ₹0 bank mandate and submits e
   const confirmed = { event: 'token.confirmed', payload: { token: { entity: { id: 'token_Fixture' } } } };
   tokenStatus = 'confirmed';
   await sendEvent(confirmed, 'evt_confirmed', false);
-  assert.equal((await browser.request('/auth/me', 200)).company, null);
+  assert.equal((await browser.request('/billing', 200)).subscription.authorized, false);
   await sendEvent(confirmed, 'evt_confirmed');
   await sendEvent(confirmed, 'evt_confirmed');
   assert.equal((await browser.request('/billing', 200)).subscription.paymentMethod.method, 'enach');
@@ -482,16 +520,28 @@ test('Razorpay starts a trial only on a verified ₹0 bank mandate and submits e
   assert.equal(subscription.provider, 'razorpay');
   assert.equal(+subscription.trialEnd - +subscription.trialStart, trialDuration);
   assert.equal(await Company.countDocuments({ owner: identity.user.id }), 1);
+  assert.equal(subscription.trialEnd.toISOString(), trial.trialEnd);
+  assert.equal(+subscription.nextBillAt, +subscription.trialEnd);
+  assert.equal(subscription.terms.workspaces, 2);
+  assert.equal((await browser.request('/billing', 200)).subscription.workspaceLimit, 1);
+  await browser.request('/workspaces', 409, 'POST', { name: 'Secondary' });
+  const expiry = new Date(Date.now() - 1_000);
+  await BillingSubscription.updateOne({ _id: subscription._id }, { trialEnd: expiry, nextBillAt: expiry });
+  await browser.request('/analytics', 402);
+  await browser.request('/transactions', 402);
+  assert.equal((await browser.request('/auth/me', 200)).company.cashCents, undefined);
+  assert.equal((await browser.request('/billing', 200)).subscription.access, false);
 
-  await runBillingCycle(subscription.trialEnd);
+  await runBillingCycle(expiry);
   assert.equal(renewalRequests, 1);
-  const secondCheck = new Date(+subscription.trialEnd + 2 * 60_000);
+  const secondCheck = new Date(+expiry + 2 * 60_000);
   renewalState = 'authorized';
   await runBillingCycle(secondCheck);
   assert.equal(renewalRequests, 1);
   const pendingPayment = await BillingPayment.findOne({ subscription: subscription._id });
   assert.equal(pendingPayment.status, 'pending');
   assert.equal(pendingPayment.settledAt, undefined);
+  await browser.request('/analytics', 402);
   assert.equal(await BillingNotification.countDocuments({ subscription: subscription._id, type: 'payment-failed' }), 0);
   renewalState = 'captured';
   const orderEvent = { event: 'order.paid', payload: { order: { entity: { id: order.id } } } };
@@ -500,4 +550,136 @@ test('Razorpay starts a trial only on a verified ₹0 bank mandate and submits e
   assert.equal((await BillingSubscription.findById(subscription._id)).status, 'active');
   assert.equal((await BillingPayment.findOne({ subscription: subscription._id })).status, 'paid');
   assert.equal(renewalRequests, 1);
+  await browser.request('/analytics', 200);
+  assert.equal((await browser.request('/billing', 200)).subscription.workspaceLimit, 2);
+  const extra = await browser.request('/workspaces', 201, 'POST', { name: 'Secondary' });
+  await browser.request('/workspaces', 409, 'POST', { name: 'Over the limit' });
+  assert.deepEqual((await browser.request('/workspaces', 200)).items.map(({ id }) => id), [primary, extra.id]);
+
+  browser.workspace = extra.id;
+  assert.equal((await browser.request('/auth/me', 200)).company.id, extra.id);
+  await browser.request('/transactions', 201, 'POST', { description: 'Only in secondary', category: 'Software',
+    type: 'expense', date: new Date().toISOString().slice(0, 10), amount: '10' });
+  assert.equal((await browser.request('/transactions', 200)).records.length, 1);
+  browser.workspace = primary;
+  assert.equal((await browser.request('/transactions', 200)).records.length, 0);
+
+  const unrelated = await startAccount('starter');
+  const denied = await unrelated.browser.request('/analytics', 403);
+  assert.equal(denied.code, 'ONBOARDING_REQUIRED');
+  unrelated.browser.workspace = extra.id;
+  assert.equal((await unrelated.browser.request('/analytics', 403)).code, 'WORKSPACE_UNAVAILABLE');
+});
+
+test('hosted Razorpay upgrades take effect once a full payment is verified', async (t) => {
+  if (!canTransact) return t.skip('Billing requires a replica set.');
+  const secret = 'upgrade-test-api-secret';
+  const webhookSecret = 'upgrade-test-webhook-secret';
+  const settings = { BILLING_PROVIDER: 'razorpay', BILLING_TAX_BPS: '1800', RAZORPAY_KEY_ID: 'rzp_test_upgrade',
+    RAZORPAY_KEY_SECRET: secret, RAZORPAY_WEBHOOK_SECRET: webhookSecret };
+  Object.assign(process.env, settings);
+  t.after(() => {
+    for (const key of Object.keys(settings)) delete process.env[key];
+    process.env.BILLING_PROVIDER = 'cashfree';
+    process.env.BILLING_TAX_BPS = '0';
+  });
+
+  const links = new Map();
+  let creations = 0;
+  t.mock.method(globalThis, 'fetch', (input, options) => {
+    const url = new URL(input);
+    if (url.hostname !== 'api.razorpay.com') return networkFetch(input, options);
+    if (url.pathname === '/v1/payment_links' && options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      assert.equal(body.callback_url, origin + '/api/billing/razorpay/upgrade/return');
+      assert.equal(body.callback_method, 'get');
+      assert.equal(body.accept_partial, false);
+      const id = 'plink_Upgrade' + ++creations;
+      const link = { id, status: 'created', short_url: 'https://rzp.io/rzp/' + id, ...body };
+      links.set(id, link);
+      return Response.json(link);
+    }
+    if (url.pathname === '/v1/payment_links') {
+      return Response.json({ payment_links: [...links.values()].filter((link) => link.reference_id === url.searchParams.get('reference_id')) });
+    }
+    const [, id, cancel] = /^\/v1\/payment_links\/([^/]+)(\/cancel)?$/.exec(url.pathname) ?? [];
+    const link = links.get(id);
+    if (!link) throw new Error('Unexpected Razorpay upgrade request: ' + url.pathname);
+    if (cancel) link.status = 'cancelled';
+    return Response.json(link);
+  });
+
+  const { browser, business, identity } = await startAccount('starter');
+  await browser.request('/billing/onboarding', 200, 'POST', { business });
+  const original = (await browser.request('/billing', 200)).subscription;
+  const quote = { plan: 'growth', amountCents: 117882 };
+  await browser.request('/billing/upgrade', 409, 'POST', { ...quote, amountCents: 1 });
+  const abandoned = await browser.request('/billing/upgrade', 200, 'POST', quote);
+  await browser.request('/billing/upgrade', 204, 'DELETE');
+  assert.equal(links.get('plink_Upgrade1').status, 'cancelled');
+
+  const checkout = await browser.request('/billing/upgrade', 200, 'POST', quote);
+  assert.notEqual(checkout.id, abandoned.id);
+  assert.equal(checkout.url, 'https://rzp.io/rzp/plink_Upgrade2');
+  assert.equal((await browser.request('/billing/upgrade', 200, 'POST', quote)).url, checkout.url);
+  assert.equal(creations, 2);
+  assert.equal((await browser.request('/billing', 200)).subscription.accessPlan, 'starter');
+  await browser.request('/reports/history', 403);
+
+  function callback(link, signatureOverride) {
+    const payment = 'pay_' + link.id.slice(6);
+    const status = 'paid';
+    const signature = createHmac('sha256', secret)
+      .update([link.id, link.reference_id, status, payment].join('|')).digest('hex');
+    const query = new URLSearchParams({ razorpay_payment_link_id: link.id, razorpay_payment_link_reference_id: link.reference_id,
+      razorpay_payment_link_status: status, razorpay_payment_id: payment, razorpay_signature: signatureOverride ?? signature });
+    return networkFetch(origin + '/api/billing/razorpay/upgrade/return?' + query, { redirect: 'manual' });
+  }
+
+  function captured(link, amount = link.amount) {
+    Object.assign(link, { status: 'paid', amount_paid: amount, payments: [{
+      status: 'captured', amount, plink_id: link.id, payment_id: 'pay_' + link.id.slice(6),
+    }] });
+  }
+
+  const growth = links.get('plink_Upgrade2');
+  assert.equal((await callback(growth, '0'.repeat(64))).headers.get('location'), '/#billing=upgrade-unverified');
+  captured(growth, growth.amount - 1);
+  assert.equal((await callback(growth)).headers.get('location'), '/#billing=upgrade-return.' + checkout.id);
+  assert.equal((await browser.request('/billing', 200)).subscription.accessPlan, 'starter');
+  captured(growth);
+  assert.equal((await callback(growth)).headers.get('location'), '/#overview');
+  assert.equal((await callback(growth)).headers.get('location'), '/#overview');
+  const grown = await browser.request('/billing', 200);
+  assert.equal(grown.subscription.id, original.id);
+  assert.equal(grown.subscription.accessPlan, 'growth');
+  assert.equal(grown.subscription.currentTerms.amountCents, quote.amountCents);
+  assert.equal(grown.subscription.status, 'active');
+  assert.ok(+new Date(grown.subscription.paidThrough) > +new Date(original.trialEnd));
+  assert.equal(grown.payments.length, 1);
+  await browser.request('/reports/history', 200);
+  await browser.request('/transactions/activity', 403);
+
+  const workspace = (await browser.request('/auth/me', 200)).company;
+  const oldMandate = await BillingMandate.create({ company: workspace.id, user: identity.user.id, subscription: original.id,
+    terms: grown.subscription.currentTerms, methods: ['enach'], status: 'authorized', mode: 'sandbox', provider: 'razorpay', requestId: randomUUID() });
+  const renewalDue = new Date();
+  await BillingSubscription.updateOne({ _id: original.id }, { $set: { mandate: oldMandate._id, nextBillAt: renewalDue } });
+  const team = await browser.request('/billing/upgrade', 200, 'POST', { plan: 'team', amountCents: 176882 });
+  assert.equal(await queueCharge(original.id, renewalDue), undefined);
+  const teamLink = links.get('plink_Upgrade3');
+  captured(teamLink);
+  const raw = JSON.stringify({ event: 'payment_link.paid', payload: { payment_link: { entity: teamLink } } });
+  const signature = createHmac('sha256', webhookSecret).update(raw).digest('hex');
+  const webhook = await networkFetch(origin + '/api/billing/razorpay/webhook', { method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-razorpay-signature': signature }, body: raw });
+  assert.equal(webhook.status, 204, await webhook.text());
+  assert.equal((await browser.request(`/billing/upgrade/${team.id}/reconcile`, 200, 'POST')).status, 'paid');
+  const upgraded = await browser.request('/billing', 200);
+  assert.equal(upgraded.subscription.currentTerms.plan, 'team');
+  assert.equal(upgraded.subscription.authorized, false);
+  assert.equal((await BillingMandate.findById(oldMandate._id)).revokeRequested, true);
+  assert.equal(upgraded.payments.length, 2);
+  await browser.request('/transactions/activity', 200);
+  await browser.request('/billing/upgrade', 400, 'POST', quote);
 });

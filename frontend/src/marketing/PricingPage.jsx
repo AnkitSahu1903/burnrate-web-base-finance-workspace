@@ -1,4 +1,4 @@
-import { paymentHref } from '../../../shared/billing.js';
+import { trialHref } from '../../../shared/billing.js';
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowRight, ChartNoAxesCombined, Check, Users, Wallet } from 'lucide-react';
 import { MarketingFaq } from './FaqPage.jsx';
@@ -11,7 +11,7 @@ const pricingQuestions = [
   ['How does yearly billing work?', 'Yearly billing covers 12 months in one payment. The yearly prices shown per month are equivalents and save about 20% compared with paying monthly.'],
   ['Who counts towards the user limit?', 'The workspace owner counts towards the plan limit. Growth lets you invite finance users. Team lets you invite admins, finance users, and viewers.'],
   ['What are the limits for transaction imports?', 'Bank statement imports support up to 1,000 transactions and 5 MB per file. PDFs need selectable text. The CSV template also supports up to 1,000 rows per file.'],
-  ['When will I be charged?', 'Your seven-day trial starts when your recurring payment authorization is confirmed. Your selected subscription renews automatically after the trial unless you cancel before it ends.'],
+  ['When will I be charged?', 'Your seven-day trial starts when you create your workspace. In your profile, open Plan and Billing to set up AutoPay. Your first payment is due when the trial ends.'],
 ];
 
 function BillingPeriod({ billing, onChange }) {
@@ -41,10 +41,10 @@ function PlanCard({ plan, billing }) {
     <p className="pricing-card-title">{plan.title}</p>
     <p className="pricing-card-description">{plan.description}</p>
     <div className="pricing-card-rate">
-      <p><strong>{planPrice(plan[billing])}</strong> <span>/ month</span></p>
-      <p>{planPrice(billedPrice)} billed {billing} after the trial</p>
+      <p><strong>{planPrice(plan[billing])}</strong> <span>/ user / month</span></p>
+      <p>{planPrice(billedPrice)} per user, billed {billing} after the trial</p>
     </div>
-    <a className="landing-button pricing-card-action" href={paymentHref({ plan: plan.id, cycle: billing })} aria-label={`Make Payment for ${plan.name}`}>Make Payment<ArrowRight size={16} aria-hidden="true" /></a>
+    <a className="landing-button pricing-card-action" href={trialHref({ plan: plan.id, cycle: billing })} aria-label={`Start with the Free Trial for ${plan.name}`}>Start with the Free Trial<ArrowRight size={16} aria-hidden="true" /></a>
     <div className="pricing-card-features">
       <p className="pricing-trial-label"><Check size={15} aria-hidden="true" /> 7-day free trial · ₹0 today</p>
       <h3>{plan.includes}</h3>
@@ -100,7 +100,7 @@ export function PricingPage() {
       <div className="landing-wrap pricing-hero-inner">
         <div data-reveal>
           <h1 className="landing-page-title" id="pricing-title">Choose your <span className="landing-heading-accent">BurnRate plan</span></h1>
-          <p>Choose a package and review your payment details. Your seven-day trial begins when your recurring payment authorization is confirmed.</p>
+          <p>Choose a plan and set up your workspace to start your seven-day free trial.</p>
         </div>
         <BillingPeriod billing={billing} onChange={(event) => setBilling(event.target.value)} />
       </div>
@@ -108,7 +108,7 @@ export function PricingPage() {
     <section className="landing-wrap pricing-plans" aria-label="BurnRate plans">
       <div className="pricing-grid">{plans.map((plan) => <PlanCard key={plan.id} plan={plan} billing={billing} />)}</div>
       <div className="pricing-plan-notes" data-reveal>
-        <p>Prices are in INR per workspace. Applicable GST is extra. Cancel before your trial ends to prevent renewal.</p>
+        <p>Prices are in INR per user in each workspace. Applicable GST is extra.</p>
         <a className="pricing-text-link" href="#compare-plans">Compare all features <ArrowDown size={17} aria-hidden="true" /></a>
       </div>
     </section>
@@ -129,7 +129,7 @@ export function PricingOverview({ trialEnabled }) {
         <dl>{plans.map(({ id, name, yearly, recommended }) => <div key={id} data-recommended={recommended || undefined}>
           <dt>{name}</dt><dd><strong>{planPrice(yearly)}</strong> <span>/ month</span></dd>
         </div>)}</dl>
-        <p>Per workspace, billed yearly. GST extra.</p>
+        <p>Per user in each workspace, billed yearly. GST extra.</p>
       </div>
     </div>
   </section>;

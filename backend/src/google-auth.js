@@ -8,7 +8,7 @@ import { authenticate, beginSession, digest, token } from './auth.js';
 import { withRegistrationTransaction } from './database.js';
 import { Company, GoogleFlow, User } from './models.js';
 import { verifyIdentityToken } from './oidc.js';
-import { choice, emailAddress, HttpError, string } from './validation.js';
+import { choice, emailAddress, HttpError, phoneNumber, string } from './validation.js';
 
 const cookieName = 'burnrate_google';
 const cookieOptions = () => ({ httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/api/auth/google' });
@@ -138,6 +138,7 @@ export async function finishGoogleSetup(req, res) {
   const query = setupQuery(req);
   const preview = await GoogleFlow.findOne(query).select('trial').lean();
   const trial = preview?.trial?.plan ? selectedPlan(preview.trial) : null;
+  const phone = trial || req.body.phone !== undefined ? phoneNumber(req.body.phone) : undefined;
   if (!trial && billingRequired()) throw new HttpError(400, 'Choose a plan to create a BurnRate account.');
   const companyName = trial ? undefined : string(req.body.company, 'Company name', 80);
   const currency = trial ? undefined : choice(req.body.currency || 'USD', currencies, 'currency');
@@ -146,14 +147,14 @@ export async function finishGoogleSetup(req, res) {
     if (!account) throw new HttpError(401, 'Google setup expired. Continue with Google again.');
     const owner = new mongoose.Types.ObjectId();
     if (trial) {
-      const user = await new User({ _id: owner, trialAccount: true, name, email: account.email, googleSubject: account.subject,
+      const user = await new User({ _id: owner, trialAccount: true, name, phone, email: account.email, googleSubject: account.subject,
         verified: true, role: 'admin' }).save({ session });
       await BillingDraft.create([{ user: owner, selection: trial }], { session });
       return { user, company: null };
     }
     const company = await new Company({ name: companyName, currency, owner }).save({ session });
     try {
-      const user = await new User({ _id: owner, company: company._id, name, email: account.email, googleSubject: account.subject,
+      const user = await new User({ _id: owner, company: company._id, name, phone, email: account.email, googleSubject: account.subject,
         verified: true, role: 'admin' }).save({ session });
       return { user, company };
     } catch (error) {

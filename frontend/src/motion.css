@@ -1,4 +1,10 @@
 @media (prefers-reduced-motion: no-preference) {
+  .profile-hero::before { animation: profile-orbit 9s ease-in-out infinite alternate; }
+  .profile-section { animation: profile-enter 340ms var(--ease-out) both; }
+  .profile-section:nth-child(3) { animation-delay: 65ms; }
+  .profile-section:nth-child(4) { animation-delay: 130ms; }
+  @keyframes profile-orbit { to { transform: translate(-18px, 10px) scale(1.1); } }
+  @keyframes profile-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
   :root {
     --ease-out: cubic-bezier(.22, 1, .36, 1);
   }
@@ -38,6 +44,8 @@
   .google-button[aria-busy='true'] svg { animation: press-google 190ms ease-out; }
 
   .route-content { animation: appear 260ms var(--ease-out); }
+  .settings-section { animation: appear 220ms var(--ease-out); }
+  .settings-tabs a[aria-current] .settings-tab-icon::after { animation: orbit 780ms var(--ease-out); }
   .page-title { animation: enter 340ms var(--ease-out); }
   .runway-banner { animation: enter 480ms var(--ease-out); }
   .metric, .scenario { animation: enter 470ms var(--stagger, 0ms) var(--ease-out) backwards; }

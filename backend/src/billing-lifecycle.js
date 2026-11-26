@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
-import { planById } from '../../shared/billing.js';
+import { nextPeriod, planById } from '../../shared/billing.js';
 import { mailState, sendMail } from './auth.js';
 import { billingConfig } from './billing-config.js';
-import { BillingEvent, BillingMandate, BillingNotification, BillingPayment, BillingSubscription } from './billing-models.js';
+import { BillingEvent, BillingMandate, BillingNotification, BillingPayment, BillingSubscription, BillingUpgrade } from './billing-models.js';
 import { billingTransaction, day, gatewayFor, hour, reconcileMandate, recordEvent, scheduleNotice } from './billing-subscriptions.js';
+import { reconcileUpgrade, upgradeCheckoutEnabled } from './billing-upgrades.js';
 import { mandateId, paymentId } from './cashfree.js';
 import { gatewayFilter, mandateSnapshot, paymentSnapshot, recordProvider } from './billing-gateways.js';
 import { razorpayId } from './razorpay.js';
@@ -14,21 +15,13 @@ import { HttpError } from './validation.js';
 const settled = ['paid', 'failed', 'cancelled'];
 const sameId = (a, b) => a != null && b != null && String(a) === String(b);
 
-export function nextPeriod(date, cycle) {
-  const result = new Date(date);
-  const originalDay = result.getUTCDate();
-  result.setUTCDate(1);
-  result.setUTCMonth(result.getUTCMonth() + (cycle === 'yearly' ? 12 : 1));
-  const endOfMonth = new Date(Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0)).getUTCDate();
-  result.setUTCDate(Math.min(originalDay, endOfMonth));
-  return result;
-}
+export { nextPeriod };
 
 export async function queueCharge(id, now = new Date()) {
   const config = billingConfig();
   return billingTransaction(async (session) => {
     const subscription = await BillingSubscription.findOne({ _id: id, ...gatewayFilter(config),
-      status: { $in: ['trialing', 'active', 'past_due'] }, nextBillAt: { $lte: now } }).session(session);
+      status: { $in: ['trialing', 'active', 'past_due'] }, pendingUpgrade: null, nextBillAt: { $lte: now } }).session(session);
     if (!subscription) return;
     const saved = subscription.payment ? await BillingPayment.findById(subscription.payment).session(session) : null;
     if (saved && (!subscription.retryRequested || saved.status !== 'failed')) return;
@@ -57,6 +50,7 @@ export async function retryCharge(user, company, now = new Date()) {
   if (!company || String(company.owner) !== String(user._id)) throw new HttpError(403, 'Only the owner can retry payment.');
   await billingTransaction(async (session) => {
     const subscription = await BillingSubscription.findOne({ company: company._id, status: 'past_due', ...gatewayFilter(config) }).session(session);
+    if (subscription?.pendingUpgrade) throw new HttpError(409, 'Finish or close your pending upgrade checkout first.');
     const payment = subscription?.payment ? await BillingPayment.findById(subscription.payment).session(session) : null;
     if (payment?.status !== 'failed') throw new HttpError(409, 'A confirmed failed payment is required before retrying.');
     const mandate = await BillingMandate.findOne({ _id: subscription.mandate, status: 'authorized', revokeRequested: { $ne: true } }).session(session);
@@ -103,6 +97,7 @@ async function settlePaymentStatus(payment, mandate, status, gatewayPaymentId, n
     if (status === 'paid') {
       const paidThrough = nextPeriod(new Date(Math.max(+current.dueAt, +now)), current.terms.cycle);
       subscription.paidThrough = paidThrough;
+      subscription.accessTerms = current.terms;
       subscription.payment = undefined;
       subscription.retryRequested = false;
       if (subscription.status !== 'cancelled') {
@@ -323,11 +318,11 @@ export async function processRazorpayWebhook(event, eventId, raw, now = new Date
 const notices = {
   welcome: ['Your BurnRate trial has started', 'Your workspace is ready. Start by recording or importing your transactions.'],
   progress: ['Get more from your BurnRate trial', 'Open your workspace to review your cash balance and runway.'],
-  ending: ['Your BurnRate trial ends soon', 'Review your chosen plan and payment authorization in Subscription & Billing.'],
-  'last-day': ['Your BurnRate trial ends in 24 hours', 'You can cancel from Subscription & Billing before your trial ends.'],
-  expired: ['Your BurnRate trial has ended', 'Your authorized renewal is due. Review the renewal date and payment status in Subscription & Billing.'],
-  paid: ['Your BurnRate payment was received', 'View the payment and renewal date in Subscription & Billing.'],
-  'payment-failed': ['Your BurnRate payment needs attention', 'Open Subscription & Billing to retry the payment or replace your payment method.'],
+  ending: ['Your BurnRate trial ends soon', 'Open Plan and Billing in your profile to review your plan and payment settings.'],
+  'last-day': ['Your BurnRate trial ends in 24 hours', 'Open Plan and Billing in your profile to review AutoPay.'],
+  expired: ['Your BurnRate trial has ended', 'Open Plan and Billing in your profile to set up AutoPay or check your payment. Workspace access resumes after payment clears.'],
+  paid: ['Your BurnRate payment was received', 'Open Plan and Billing in your profile to view your payment and renewal date.'],
+  'payment-failed': ['Your BurnRate payment needs attention', 'Open Plan and Billing in your profile to retry the payment or replace your payment method.'],
 };
 
 async function processNotification(id, now) {
@@ -340,14 +335,14 @@ async function processNotification(id, now) {
   const owner = company ? await User.findOne({ _id: company.owner, company: company._id, verified: true }).select('email').lean() : null;
   const trialReminder = ['progress', 'ending', 'last-day'].includes(notice.type);
   if (!owner || !subscription || !notices[notice.type] ||
-      (trialReminder && (+subscription.trialEnd <= +now || subscription.status === 'cancelled')) ||
-      (notice.type === 'expired' && subscription.status === 'cancelled')) {
+      (trialReminder && (+subscription.trialEnd <= +now || subscription.status === 'cancelled' || subscription.paidThrough)) ||
+      (notice.type === 'expired' && (subscription.status === 'cancelled' || subscription.paidThrough))) {
     await BillingNotification.updateOne({ _id: id }, { $set: { skippedAt: now } });
     return;
   }
   const [subject, message] = notices[notice.type];
   const end = subscription.trialEnd ? `\nTrial ends: ${subscription.trialEnd.toISOString()} UTC.` : '';
-  await sendMail(owner.email, subject, `${message}${end}\n\n${new URL('/#billing', process.env.APP_URL).href}`,
+  await sendMail(owner.email, subject, `${message}${end}\n\n${new URL('/#profile', process.env.APP_URL).href}`,
     { company: company._id, kind: 'billing', idempotencyKey: `burnrate/${notice.key}` });
   await BillingNotification.updateOne({ _id: id }, { $set: { sentAt: now }, $unset: { leaseUntil: '' } });
 }
@@ -363,9 +358,18 @@ async function each(items, action) {
 export async function runBillingCycle(now = new Date()) {
   if (mongoose.connection.readyState !== 1) return;
   const config = billingConfig();
-  if (!config.enabled) return;
+  if (!config.enabled) return processDueNotifications(now);
+  if (upgradeCheckoutEnabled(config)) {
+    const upgrades = await BillingUpgrade.find({ status: 'open', mode: config.mode,
+      $or: [{ checkedAt: null }, { checkedAt: { $lte: new Date(+now - 60_000) } }],
+    }).sort({ checkedAt: 1 }).limit(25).lean();
+    await each(upgrades, async (upgrade) => {
+      const claimed = await BillingUpgrade.updateOne({ _id: upgrade._id, status: 'open', checkedAt: upgrade.checkedAt ?? null }, { $set: { checkedAt: now } });
+      if (claimed.modifiedCount) await reconcileUpgrade(upgrade, undefined, now);
+    });
+  }
   const due = await BillingSubscription.find({ ...gatewayFilter(config), status: { $in: ['trialing', 'active', 'past_due'] },
-    nextBillAt: { $lte: now }, $or: [{ payment: null }, { retryRequested: true }],
+    mandate: { $ne: null }, pendingUpgrade: null, nextBillAt: { $lte: now }, $or: [{ payment: null }, { retryRequested: true }],
   }).sort({ nextBillAt: 1 }).limit(50).select('_id').lean();
   await each(due, ({ _id }) => queueCharge(_id, now));
   const pending = await BillingPayment.find({ status: { $in: ['queued', 'submitting', 'pending'] },
@@ -399,6 +403,10 @@ export async function runBillingCycle(now = new Date()) {
     const claimed = await BillingMandate.updateOne({ _id: mandate._id, revokedAt: null, revokeCheckedAt: mandate.revokeCheckedAt ?? null }, { revokeCheckedAt: now });
     if (claimed.modifiedCount) await revokeMandate(mandate, now);
   });
+  await processDueNotifications(now);
+}
+
+async function processDueNotifications(now) {
   if (!mailState().mail || !process.env.APP_URL) return;
   const messages = await BillingNotification.find({ dueAt: { $lte: now }, sentAt: null, skippedAt: null,
     $or: [{ leaseUntil: null }, { leaseUntil: { $lte: now } }],
@@ -407,7 +415,7 @@ export async function runBillingCycle(now = new Date()) {
 }
 
 export function startBillingWorker() {
-  if (!billingConfig().enabled || process.env.BILLING_WEB_WORKER === 'false') return;
+  if ((!billingConfig().enabled && !mailState().mail) || process.env.BILLING_WEB_WORKER === 'false') return;
   let running = false;
   const run = async () => {
     if (running) return;

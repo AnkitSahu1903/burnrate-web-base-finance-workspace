@@ -17,6 +17,8 @@ const company = new Schema({
   owner: Schema.Types.ObjectId,
   billingManaged: { type: Boolean, default: false },
   billingRevision: Number,
+  billingRoot: Schema.Types.ObjectId,
+  billingSlot: Number,
   businessType: String,
   industry: String,
   country: String,
@@ -30,6 +32,7 @@ const company = new Schema({
   demo: { type: Boolean, default: false },
   expiresAt,
 }, { timestamps: true });
+company.index({ billingRoot: 1, billingSlot: 1 }, { unique: true, partialFilterExpression: { billingRoot: { $type: 'objectId' } } });
 
 const user = new Schema({
   company: { type: Schema.Types.ObjectId, ref: 'Company', required() { return !this.trialAccount; } },
@@ -38,6 +41,7 @@ const user = new Schema({
   photo: { type: Buffer, select: false },
   photoUpdatedAt: Date,
   email: { ...accountEmail, unique: true },
+  phone: String,
   googleSubject: { type: String, unique: true, sparse: true },
   googleWorkspace: {
     subject: String,
@@ -53,6 +57,10 @@ const user = new Schema({
   tokenExpires: Date,
   resetHash: { ...privateString, index: { sparse: true } },
   resetExpires: Date,
+  pendingEmail: {
+    address: String, stage: { type: String, enum: ['current', 'new'] },
+    tokenHash: { ...privateString, index: { sparse: true } }, expiresAt: Date,
+  },
   passwordVersion: Number,
   expiresAt,
 }, { timestamps: true });
@@ -65,7 +73,7 @@ const session = new Schema({
 });
 
 const pendingSignup = new Schema({
-  email: accountEmail, name: String, companyName: String, currency: String,
+  email: accountEmail, name: String, phone: String, companyName: String, currency: String,
   trial: { plan: String, cycle: String },
   password: privateString, tokenHash: { ...privateString, unique: true }, expiresAt,
 }, { timestamps: true });
@@ -87,7 +95,7 @@ const googleFlow = new Schema({
 
 const emailDelivery = new Schema({
   recipient: accountEmail,
-  kind: { type: String, enum: ['verification', 'invitation', 'password-reset', 'runway-alert', 'billing'], required: true },
+  kind: { type: String, enum: ['verification', 'invitation', 'password-reset', 'email-change', 'runway-alert', 'billing'], required: true },
   company: Schema.Types.ObjectId,
   status: { type: String, enum: ['pending', 'accepted', 'rejected', 'unknown'], required: true },
   providerStatus: Number,

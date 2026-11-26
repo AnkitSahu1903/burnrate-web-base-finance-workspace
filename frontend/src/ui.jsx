@@ -70,6 +70,13 @@ export function PageTitle({ title, description, children }) {
   </section>;
 }
 
+export function AccountTabs({ active }) {
+  return <nav className="account-tabs" aria-label="Profile sections">
+    <a href="#profile" aria-current={active === 'profile' ? 'page' : undefined}>Profile</a>
+    <a href="#profile=billing" aria-current={active === 'billing' ? 'page' : undefined}>Plan and Billing</a>
+  </nav>;
+}
+
 export function Delta({ current, previous, goodWhenUp = false }) {
   if (!previous || current === previous) return <span className="metric-detail">{current === previous && current !== 0 ? 'Unchanged vs. last month' : 'Month to date'}</span>;
   const change = Math.round((current - previous) / Math.abs(previous) * 1000) / 10;

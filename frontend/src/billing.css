@@ -8,15 +8,9 @@
 .billing-card > .feature-icon { margin-bottom: .9rem; }
 .billing-card > .text-link, .billing-panel > .text-link { display: block; width: fit-content; margin-top: 1rem; }
 .billing-card .form-stack, .billing-panel .form-stack { min-width: 0; }
-.billing-steps { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: 0 0 1.35rem; padding: 0; list-style: none; color: var(--muted); font-size: .82rem; font-weight: 650; }
-.billing-steps li { display: flex; align-items: center; gap: .38rem; }
-.billing-steps span { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #eee9f8; }
-.billing-steps [aria-current] { color: var(--accent-dark); }
-.billing-steps [aria-current] span { background: var(--accent); color: #fff; }
 .billing-summary { min-width: 0; padding: .5rem .85rem; margin-block: .25rem .75rem; border: 1px solid var(--line); border-radius: 10px; background: #fbf9ff; }
 .billing-summary > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; padding: .57rem 0; font-size: .84rem; line-height: 1.4; }
 .billing-summary > div:first-child { border-top: 0; }
-.billing-zero { color: #167462; font-size: 1.12rem; }
 .billing-callout { padding: .7rem .8rem; border-radius: 9px; color: #403078; background: #eee8fb; font-size: .85rem; line-height: 1.55; }
 .billing-callout .billing-actions { margin-top: .55rem; }
 .billing-optional summary { cursor: pointer; font-size: .85rem; font-weight: 700; }
@@ -30,9 +24,40 @@
 .billing-banner p { margin-top: .2rem; font-size: .83rem; color: var(--muted); }
 .billing-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
 .billing-panel .table-scroll { margin-top: .8rem; }
+.plan-details { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; margin-block: .5rem .8rem; }
+.plan-details dt, .profile-details dt { color: var(--muted); font-size: .76rem; margin-bottom: .2rem; }
+.plan-details dd, .profile-details dd { font-size: .9rem; text-align: left; }
+.plan-empty { color: var(--muted); font-size: .86rem; }
+.upgrade-dialog { width: min(100% - 26px, 970px); }
+.upgrade-context { color: var(--muted); font-size: .82rem; margin-block: .7rem; }
+.upgrade-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; margin-block: .9rem; }
+.upgrade-plan { display: flex; flex-direction: column; gap: .65rem; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; background: #fcfbff; min-width: 0; }
+.upgrade-plan[data-recommended] { border-color: #b5a0f2; background: #f4eeff; }
+.upgrade-plan h3 { font-size: 1.1rem; }
+.upgrade-plan > p, .upgrade-price small { color: var(--muted); font-size: .8rem; }
+.upgrade-price { font-size: 1.07rem; overflow-wrap: anywhere; }
+.upgrade-inclusions { flex: 1; font-size: .8rem; line-height: 1.55; }
+.upgrade-inclusions ul { color: var(--muted); margin: .25rem 0 0; padding-left: 1rem; }
+.upgrade-plan-state { font-size: .84rem; color: var(--muted); font-weight: 650; padding-block: .55rem; }
+.upgrade-plan .button { align-self: flex-start; }
+.billing-checkout-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 340px); align-items: start; gap: 1.25rem; margin: 1rem 0; }
+.billing-checkout-grid p { color: var(--muted); line-height: 1.55; }
+.billing-order-summary { padding: 1rem; background: #fbf9ff; border: 1px solid var(--line); border-radius: 12px; }
+.billing-order-summary .billing-summary { padding: 0; border: 0; background: transparent; }
+.billing-total { font-weight: 750; color: var(--accent-dark); }
+.billing-order-summary h4 { font-size: .85rem; margin-bottom: .4rem; }
+.billing-order-summary ul { margin: 0; padding-left: 1.15rem; color: var(--muted); font-size: .8rem; line-height: 1.5; }
+.billing-order-summary li + li { margin-top: .28rem; }
+.workspace-picker summary { cursor: pointer; }
+.workspace-picker summary::-webkit-details-marker { display: none; }
+.workspace-picker-items { margin: -.45rem 0 .65rem; }
+.workspace-picker-items .nav-link { width: 100%; text-align: left; background: transparent; border: 0; }
+.workspace-picker-items .nav-link:hover, .workspace-picker-items .nav-link[aria-current] { background: #ece7ff; }
+.nav-lock { margin-left: auto; flex-shrink: 0; }
+@media (max-width: 840px) { .billing-checkout-grid { grid-template-columns: 1fr; } .billing-order-summary { grid-row: 1; } }
+@media (max-width: 690px) { .upgrade-grid { grid-template-columns: 1fr; } }
 @media (max-width: 540px) {
-  .billing-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; }
-  .billing-steps li { flex-direction: column; align-items: center; text-align: center; font-size: .76rem; }
   .billing-card .form-row, .billing-panel .form-row { grid-template-columns: 1fr; }
   .billing-summary > div { gap: .35rem; }
+  .plan-details { grid-template-columns: 1fr; }
 }

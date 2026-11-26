@@ -18,7 +18,9 @@ export async function checkRunwayEmail(company, send = sendMail, now = new Date(
     return;
   }
   if (company.runwayEmailState?.sentAt) return;
-  const recipient = await User.findOne({ _id: company.owner, company: company._id, role: 'admin', verified: true }).select('email').lean();
+  const primary = company.billingRoot ? await Company.findById(company.billingRoot).select('owner').lean() : company;
+  if (!primary?.owner) return;
+  const recipient = await User.findOne({ _id: primary.owner, company: primary._id, role: 'admin', verified: true }).select('email').lean();
   if (!recipient) return;
 
   const episode = company.runwayEmailState?.episode ?? token();
@@ -30,6 +32,7 @@ export async function checkRunwayEmail(company, send = sendMail, now = new Date(
   }, { $set: { runwayEmailState: { episode, leaseUntil } } });
   if (!claimed.modifiedCount) return;
   const link = new URL('/#runway', process.env.APP_URL || 'http://127.0.0.1:5173');
+  if (company.billingRoot) link.searchParams.set('workspace', String(company._id));
   await send(recipient.email, 'BurnRate runway alert', `Your projected runway is below the alert threshold. Review your forecast in BurnRate.\n\n${link.href}`, {
     kind: 'runway-alert', company: company._id, idempotencyKey: `runway-${episode}-${recipient._id}`,
   });

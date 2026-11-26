@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { Company, EmailDelivery, Session, User } from './models.js';
 import { HttpError } from './validation.js';
 import { workspaceTimeZone } from '../../shared/finance.js';
+import { workspaceAccess } from './billing-access.js';
 
 const derive = promisify(scrypt);
 const passwordPrefix = 'scrypt-v1:';
@@ -37,21 +38,27 @@ function requestToken(req) {
   return value ? digest(value) : undefined;
 }
 
-export function identity(company, user) {
+export function identity(company, user, canReadCash = true) {
   return {
     user: {
-      id: user.id ?? String(user._id), name: user.name, email: user.email, role: user.role,
+      id: user.id ?? String(user._id), name: user.name, email: user.email, phone: user.phone, role: user.role,
+      pendingEmail: +user.pendingEmail?.expiresAt > Date.now() ? user.pendingEmail.address : undefined,
       photoUpdatedAt: user.photoUpdatedAt ?? null, googleLinked: Boolean(user.googleSubject),
     },
     company: company ? {
       id: company.id ?? String(company._id), name: company.name, currency: company.currency,
-      cashCents: company.cashCents, cashAsOf: company.cashAsOf, threshold: company.threshold, demo: company.demo,
+      ...(canReadCash && { cashCents: company.cashCents, cashAsOf: company.cashAsOf }), threshold: company.threshold, demo: company.demo,
       timeZone: workspaceTimeZone(company), ownerId: company.owner ? String(company.owner) : null, runwayEmail: company.runwayEmail ?? false,
       financialYearStart: company.financialYearStart,
       ...(company.billingManaged && { billingManaged: true }),
+      ...(company.billingSlot && { billingSlot: company.billingSlot }),
     } : null,
     demoEnabled: !production() && process.env.DEMO_MODE !== 'false',
   };
+}
+
+export async function accountIdentity(company, user) {
+  return identity(company, user, !company || (await workspaceAccess(company)).allowed);
 }
 
 export async function beginSession(req, res, user, company) {
@@ -62,7 +69,7 @@ export async function beginSession(req, res, user, company) {
   const previous = requestToken(req);
   if (previous) await Session.deleteOne({ digest: previous });
   res.cookie(cookieName, value, { ...cookieOptions(), maxAge });
-  return identity(workspace, user);
+  return accountIdentity(workspace, user);
 }
 
 export async function endSession(req, res) {
@@ -87,10 +94,25 @@ export async function authenticateAccount(req, _res, next) {
   const session = value ? await Session.findOne({ digest: value, expiresAt: { $gt: new Date() } }).lean() : null;
   const user = session ? await User.findById(session.user).lean() : null;
   if (!user?.verified || (user.passwordVersion ?? 0) !== (session?.passwordVersion ?? 0)) throw new HttpError(401, 'Sign in to continue.');
-  const company = user.company ? await Company.findById(user.company).lean() : null;
-  if ((!company && (user.company || !user.trialAccount)) || (company?.demo && +company.expiresAt <= Date.now())) throw new HttpError(401, 'Sign in to continue.');
+  const home = user.company ? await Company.findById(user.company).lean() : null;
+  if ((!home && (user.company || !user.trialAccount)) || (home?.demo && +home.expiresAt <= Date.now())) throw new HttpError(401, 'Sign in to continue.');
+  const root = home?.billingRoot ? await Company.findById(home.billingRoot).lean() : home;
+  if (home && !root) throw new HttpError(401, 'Your workspace is unavailable.');
+  const billingCompany = root ? await ensureOwner(root) : null;
+  const requested = req.get('x-burnrate-workspace');
+  let company = home?.billingRoot ? { ...home, owner: billingCompany.owner } : billingCompany;
+  if (requested && requested !== String(home?._id)) {
+    if (!/^[a-f\d]{24}$/i.test(requested) || !billingCompany?.owner?.equals(user._id)) {
+      throw new HttpError(403, 'This workspace is unavailable to your account.', 'WORKSPACE_UNAVAILABLE');
+    }
+    const selected = requested === String(billingCompany._id) ? billingCompany :
+      await Company.findOne({ _id: requested, billingRoot: billingCompany._id }).lean();
+    if (!selected) throw new HttpError(403, 'This workspace is unavailable to your account.', 'WORKSPACE_UNAVAILABLE');
+    company = { ...selected, owner: billingCompany.owner };
+  }
   req.user = user;
-  req.company = company ? await ensureOwner(company) : null;
+  req.company = company;
+  req.billingCompany = billingCompany;
   req.sessionId = session._id;
   next();
 }
@@ -134,7 +156,7 @@ export async function sendMail(email, subject, text, { kind, company, idempotenc
   if (!response.ok) throw new Error(`Email provider returned HTTP ${response.status}`);
 }
 
-export async function deliverLink({ email, action, value, appOrigin, company }) {
+export async function deliverLink({ email, action, value, appOrigin, company, emailStage }) {
   const origin = process.env.APP_URL || appOrigin;
   const link = new URL('/', origin);
   link.hash = `${action}=${value}`;
@@ -145,8 +167,9 @@ export async function deliverLink({ email, action, value, appOrigin, company }) 
     throw new HttpError(503, 'Email verification is unavailable. Contact your workspace administrator.');
   }
   try {
-    const actionText = reset ? 'Reset your BurnRate password' : invitation ? 'Accept your BurnRate invitation' : 'Verify your BurnRate email';
-    const kind = reset ? 'password-reset' : invitation ? 'invitation' : 'verification';
+    const actionText = emailStage === 'current' ? 'Confirm your BurnRate email change' : emailStage === 'new' ? 'Verify your new BurnRate email' :
+      reset ? 'Reset your BurnRate password' : invitation ? 'Accept your BurnRate invitation' : 'Verify your BurnRate email';
+    const kind = emailStage ? 'email-change' : reset ? 'password-reset' : invitation ? 'invitation' : 'verification';
     await sendMail(email, actionText, `${actionText} using the link below. This link expires in ${reset ? '30 minutes' : '24 hours'}.\n\n${link.href}`, { kind, company });
     return { delivered: true };
   } catch {

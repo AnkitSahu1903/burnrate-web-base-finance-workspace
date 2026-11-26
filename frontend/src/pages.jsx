@@ -1,5 +1,5 @@
 import { monthsOfYear } from '../../shared/onboarding.js';
-import { AlertTriangle, ArrowRight, Bell, CheckCircle2, Hourglass, ShieldCheck, SlidersHorizontal, Trash2, UserPlus, Wallet } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, CheckCircle2, Hourglass, SlidersHorizontal, Trash2, UserPlus, UserRound, Users, Wallet } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { roles } from '../../shared/constants.js';
 import { project } from '../../shared/finance.js';
@@ -148,11 +148,20 @@ export function Alerts({ stats, company }) {
   </>;
 }
 
-export function Settings({ session, cash, replace, refreshed, notice, features = { growth: true, team: true } }) {
+const settingsSections = [
+  { id: 'workspace', label: 'Workspace', Icon: SlidersHorizontal },
+  { id: 'cash', label: 'Cash balance', Icon: Wallet },
+  { id: 'team', label: 'Team', Icon: Users },
+  { id: 'profile', label: 'Profile', Icon: UserRound },
+];
+
+export function Settings({ section, session, cash, cashError, replace, refreshed, notice, features = { growth: true, team: true }, showUpgrade, profile }) {
   const { user, company } = session;
   const isAdmin = user.role === 'admin';
   const [version, setVersion] = useState(0);
-  const team = useData(isAdmin && features.growth ? '/team' : null, version);
+  const sections = isAdmin ? settingsSections : settingsSections.filter(({ id }) => id !== 'team');
+  const active = sections.find(({ id }) => id === section)?.id ?? 'workspace';
+  const team = useData(active === 'team' && features.growth ? '/team' : null, version);
   const ownerId = team.data?.ownerId ?? company.ownerId;
   const isOwner = ownerId === user.id;
   const [error, setError] = useState('');
@@ -230,72 +239,105 @@ export function Settings({ session, cash, replace, refreshed, notice, features =
   }
 
   return <>
-    <PageTitle title="Settings" description="Manage your workspace, cash balance, and team access." />
-    <ErrorBox>{error}</ErrorBox>
-    <div className="settings-grid">
-      <section className="panel settings-card">
-        <div className="settings-heading"><span className="feature-icon orange"><Wallet size={21} /></span><div><h2>Cash balance</h2><p>Reconcile cash against an account statement.</p></div></div>
-        {cash && <div className="cash-balance-detail">
-          <span>Last reconciled bank reserve</span>
-          <strong data-flow={cash.reconciledAsOf ? Math.sign(cash.reconciled) : undefined}>{cash.reconciledAsOf ? signedMoney(cash.reconciled, company.currency) : 'Not recorded'}</strong>
-          {cash.reconciledAsOf && <span>Recorded on {dateLabel(cash.reconciledAsOf)}</span>}
-          <dl>
-            <div><dt>Bank cash reserve from transactions</dt><dd data-flow={Math.sign(cash.ledger.balance)}>{signedMoney(cash.ledger.balance, company.currency)}</dd></div>
-            <div><dt>Total cash in</dt><dd>{money(cash.ledger.income, company.currency)}</dd></div>
-            <div><dt>Total cash out</dt><dd>{money(cash.ledger.expense, company.currency)}</dd></div>
-            {cash.reconciledAsOf && <div><dt>Statement-adjusted estimate</dt><dd data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, company.currency)}</dd></div>}
-          </dl>
-        </div>}
-        {isAdmin && <form className="form-stack" onSubmit={(event) => save(event, 'Closing cash balance saved.')}>
-          <div className="form-row">
-            <label>Closing cash balance ({company.currency})<input type="number" name="cash" defaultValue={company.cashAsOf ? (company.cashCents / 100).toFixed(2) : undefined} min="-999999999999.99" max="999999999999.99" step="0.01" placeholder="0.00" required /></label>
-            <label>Closing date<input type="date" name="cashAsOf" defaultValue={company.cashAsOf?.slice(0, 10) ?? today(company)} min="1900-01-01" max={today(company)} required /></label>
+    <div className="settings-page">
+      <PageTitle title="Settings" />
+      <nav className="account-tabs settings-tabs" aria-label="Settings sections">
+        {sections.map(({ id, label, Icon }) => <a key={id} href={id === 'workspace' ? '#settings' : `#settings=${id}`}
+          aria-current={active === id ? 'page' : undefined}><span className="settings-tab-icon" aria-hidden="true"><Icon size={16} /></span>{label}</a>)}
+      </nav>
+      <div className="settings-section" key={active}>
+        {['workspace', 'cash'].includes(active) && <ErrorBox>{error}</ErrorBox>}
+        {active === 'profile' && profile}
+        {active === 'workspace' && <>
+          <section className="panel settings-card">
+            <div className="settings-heading"><span className="feature-icon purple"><SlidersHorizontal size={20} /></span><h2>Workspace details</h2></div>
+            <form className="form-stack" onSubmit={(event) => save(event, 'Workspace settings saved.')}>
+              <div className="form-row">
+                <label>Company name<input name="name" defaultValue={company.name} maxLength={80} required disabled={!isAdmin} /></label>
+                <label>Time zone<select name="timeZone" defaultValue={company.timeZone || 'UTC'} disabled={!isAdmin}>
+                  <option value="UTC">UTC</option><option value="Asia/Kolkata">India Standard Time</option>
+                </select></label>
+              </div>
+              <dl className="settings-facts">
+                <div><dt>Base currency</dt><dd>{company.currency}</dd></div>
+                {company.financialYearStart && <div><dt>Financial year starts</dt><dd>{monthsOfYear[company.financialYearStart - 1]}</dd></div>}
+              </dl>
+              {isAdmin && <div><button className="button primary" disabled={busy}>Save workspace details</button></div>}
+            </form>
+          </section>
+          <section className="panel settings-card">
+            <div className="settings-heading"><span className="feature-icon green"><Bell size={20} /></span><h2>Runway alerts</h2></div>
+            {features.growth ? <form className="form-stack" onSubmit={(event) => save(event, 'Runway alert settings saved.')}>
+              <div className="settings-alert-fields">
+                <label>Runway threshold (months)<input name="threshold" type="number" min="1" max="36" step="0.1" defaultValue={company.threshold} required disabled={!isAdmin} /></label>
+                <label className="checkbox-label"><input type="checkbox" name="runwayEmail" defaultChecked={company.runwayEmail} disabled={!isAdmin || company.demo} /> Email the owner when projected runway falls below the threshold</label>
+              </div>
+              {isAdmin && <div><button className="button secondary" disabled={busy}>Save alert settings</button></div>}
+            </form> : <div className="settings-locked">
+              <p>Set a runway threshold and get low-runway alerts with Growth or Team.</p>
+              <button type="button" className="button secondary" onClick={() => showUpgrade('Runway alerts')}>Unlock runway alerts</button>
+            </div>}
+          </section>
+        </>}
+        {active === 'cash' && <section className="panel settings-card">
+          <div className="settings-heading"><span className="feature-icon orange"><Wallet size={20} /></span><h2>Cash balance</h2></div>
+          {cash ? <>
+            <div className="cash-balance-detail">
+              <span>Last reconciled balance</span>
+              <strong data-flow={cash.reconciledAsOf ? Math.sign(cash.reconciled) : undefined}>{cash.reconciledAsOf ? signedMoney(cash.reconciled, company.currency) : 'Not recorded'}</strong>
+              {cash.reconciledAsOf && <span>Recorded on {dateLabel(cash.reconciledAsOf)}</span>}
+            </div>
+            <dl className="settings-facts settings-cash-facts">
+              <div><dt>Balance from transactions</dt><dd data-flow={Math.sign(cash.ledger.balance)}>{signedMoney(cash.ledger.balance, company.currency)}</dd></div>
+              <div><dt>Cash in</dt><dd>{money(cash.ledger.income, company.currency)}</dd></div>
+              <div><dt>Cash out</dt><dd>{money(cash.ledger.expense, company.currency)}</dd></div>
+              {cash.reconciledAsOf && <div><dt>Statement-adjusted estimate</dt><dd data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, company.currency)}</dd></div>}
+            </dl>
+          </> : cashError ? <div className="form-stack"><ErrorBox>{cashError}</ErrorBox><div><button type="button" className="button secondary" onClick={refreshed}>Retry cash balance</button></div></div> :
+            <p className="settings-note" role="status">Loading cash balance…</p>}
+          {isAdmin && <form className="form-stack settings-cash-form" onSubmit={(event) => save(event, 'Closing cash balance saved.')}>
+            <div className="form-row">
+              <label>Closing balance ({company.currency})<input type="number" name="cash" defaultValue={company.cashAsOf ? (company.cashCents / 100).toFixed(2) : undefined} min="-999999999999.99" max="999999999999.99" step="0.01" placeholder="0.00" required /></label>
+              <label>Closing date<input type="date" name="cashAsOf" defaultValue={company.cashAsOf?.slice(0, 10) ?? today(company)} min="1900-01-01" max={today(company)} required /></label>
+            </div>
+            <p>Use the balance at the end of that date. Later transactions update the estimate automatically.</p>
+            <div><button className="button primary" disabled={busy}>Save closing balance</button></div>
+          </form>}
+        </section>}
+        {active === 'team' && <section className="panel settings-team">
+          <div className="settings-team-header">
+            <div className="settings-heading"><span className="feature-icon purple"><Users size={20} /></span><h2>Team members</h2></div>
+            <div className="billing-actions">
+              {isOwner && !features.team && <button type="button" className="button secondary" onClick={() => showUpgrade('Team roles and ownership transfer', 'team')}>Team permissions</button>}
+              <button type="button" className="button primary" onClick={() => { if (!features.growth) return showUpgrade('Invite team members'); setLink(''); setTeamError(''); setInvite(true); }}><UserPlus size={16} /> Invite member</button>
+            </div>
           </div>
-          <p>Enter the balance at the end of that date. Income and expenses dated after it update your estimate automatically.</p>
-          <div><button className="button primary" disabled={busy}>Save closing balance</button></div>
-        </form>}
-      </section>
-      <section className="panel settings-card">
-        <div className="settings-heading"><span className="feature-icon purple"><SlidersHorizontal size={21} /></span><div><h2>Workspace preferences</h2><p>Company details and runway alerts</p></div></div>
-        <form className="form-stack" onSubmit={(event) => save(event, 'Workspace settings saved.')}>
-          <label>Company name<input name="name" defaultValue={company.name} maxLength={80} required disabled={!isAdmin} /></label>
-          <label>Base currency<input value={company.currency} readOnly /></label>
-          {company.financialYearStart && <label>Financial year starts in<input value={monthsOfYear[company.financialYearStart - 1]} readOnly /></label>}
-          <label>Workspace time zone<select name="timeZone" defaultValue={company.timeZone || 'UTC'} disabled={!isAdmin}>
-            <option value="UTC">UTC</option><option value="Asia/Kolkata">India Standard Time</option>
-          </select></label>
-          {features.growth && <><label>Runway alert threshold (months)<input name="threshold" type="number" min="1" max="36" step="0.1" defaultValue={company.threshold} required disabled={!isAdmin} /></label>
-          <p>Get an alert when projected runway falls below this number of months.</p>
-          <label className="checkbox-label"><input type="checkbox" name="runwayEmail" defaultChecked={company.runwayEmail} disabled={!isAdmin || company.demo} /> Email the workspace owner when runway goes below the threshold</label></>}
-          {isAdmin && <div><button className="button primary" disabled={busy}>{busy ? 'Saving…' : 'Save settings'}</button></div>}
-        </form>
-      </section>
-      <section className="panel settings-card profile-card"><div className="settings-heading"><span className="feature-icon purple"><ShieldCheck size={21} /></span><div><h2>Your account</h2><p>{roles[user.role]} access</p></div></div>
-        <dl><div><dt>Name</dt><dd>{user.name}</dd></div><div><dt>Email</dt><dd>{company.demo ? 'Demo account' : user.email}</dd></div><div><dt>Workspace</dt><dd>{company.name}</dd></div></dl>
-        <Forward href="#profile">Edit your profile</Forward>
-        {company.demo && <Forward href="#register">Create your own workspace</Forward>}
-      </section>
+          {(team.error || (teamError && !invite && !remove && !transfer)) && <div className="settings-team-note"><ErrorBox>{team.error || teamError}</ErrorBox></div>}
+          {!features.growth && <p className="settings-team-note settings-note">Invite teammates to this workspace with Growth or Team.</p>}
+          {features.growth && team.loading && !team.data && <p className="settings-team-note settings-note" role="status">Loading team members…</p>}
+          {features.growth && team.data && <div className="table-scroll"><table>
+            <thead><tr><th>Member</th><th>Status</th><th>Role</th><th><span className="sr-only">Team actions</span></th></tr></thead>
+            <tbody>{team.data.members.map((member) => <tr key={member.id}>
+              <td><strong>{member.name || member.email}</strong>{member.name && <small className="table-note">{company.demo && member.id === user.id ? 'Demo account' : member.email}</small>}</td>
+              <td>{member.verified ? <span className="member-active"><CheckCircle2 size={14} /> Active</span> : 'Invited'}</td>
+              <td>{member.id === ownerId ? 'Owner' : member.role === 'admin' && !isOwner ? roles.admin : <select aria-label={`Role for ${member.name || member.email}`} value={member.role} disabled={busy} onChange={(e) => updateMember(member, 'PATCH', { role: e.target.value })}>{features.team && isOwner && <option value="admin">{roles.admin}</option>}<option value="finance">{roles.finance}</option>{features.team && <option value="viewer">{roles.viewer}</option>}</select>}</td>
+              <td>{features.team && isOwner && !company.billingSlot && member.id !== ownerId && member.role === 'admin' && member.verified && <button className="button secondary" onClick={() => { setTeamError(''); setTransfer(member); }}>Transfer ownership</button>}
+                {member.id !== ownerId && (member.role !== 'admin' || isOwner) && <button className="icon-button" aria-label={`Remove ${member.name || member.email}`} onClick={() => { setTeamError(''); setRemove(member); }}><Trash2 size={16} /></button>}</td>
+            </tr>)}</tbody>
+          </table></div>}
+        </section>}
+      </div>
     </div>
-    {isAdmin && features.growth && <section className="panel team-panel"><div className="panel-heading"><div><h2>Team members</h2><p>Manage access to this workspace</p></div><button className="button secondary" onClick={() => { setLink(''); setTeamError(''); setInvite(true); }}><UserPlus size={16} /> Invite member</button></div>
-      {(team.error || (teamError && !invite && !remove && !transfer)) && <div className="panel-padding"><ErrorBox>{team.error || teamError}</ErrorBox></div>}
-      <div className="table-scroll"><table><thead><tr><th>Member</th><th>Status</th><th>Role</th><th><span className="sr-only">Team actions</span></th></tr></thead><tbody>{team.data?.members.map((member) => <tr key={member.id}>
-        <td><strong>{member.name || member.email}</strong>{member.name && <small className="table-note">{company.demo && member.id === user.id ? 'Demo account' : member.email}</small>}</td>
-        <td>{member.verified ? <span className="member-active"><CheckCircle2 size={14} /> Active</span> : 'Invited'}</td>
-        <td>{member.id === ownerId ? 'Owner' : member.role === 'admin' && !isOwner ? roles.admin : <select aria-label={`Role for ${member.name || member.email}`} value={member.role} disabled={busy} onChange={(e) => updateMember(member, 'PATCH', { role: e.target.value })}>{features.team && isOwner && <option value="admin">{roles.admin}</option>}<option value="finance">{roles.finance}</option>{features.team && <option value="viewer">{roles.viewer}</option>}</select>}</td>
-        <td>{features.team && isOwner && member.id !== ownerId && member.role === 'admin' && member.verified && <button className="button secondary" onClick={() => { setTeamError(''); setTransfer(member); }}>Transfer ownership</button>}
-          {member.id !== ownerId && (member.role !== 'admin' || isOwner) && <button className="icon-button" aria-label={`Remove ${member.name || member.email}`} onClick={() => { setTeamError(''); setRemove(member); }}><Trash2 size={16} /></button>}</td>
-      </tr>)}</tbody></table></div>
-    </section>}
-    {invite && <Modal title={link ? 'Share invitation link' : 'Invite a team member'} description={link ? 'The recipient can join using this link within 24 hours.' : 'Finance can edit transactions. Viewers can read dashboards and download reports.'} close={() => setInvite(null)}>
+    {active === 'team' && invite && <Modal title={link ? 'Share invitation link' : 'Invite a team member'} description={link ? 'The recipient can join using this link within 24 hours.' : 'Finance can edit transactions. Viewers can read dashboards and download reports.'} close={() => setInvite(null)}>
       {link ? <div className="form-stack"><label>Invitation link<input value={link} readOnly onFocus={(e) => e.target.select()} /></label><div className="modal-actions"><button className="button secondary" onClick={() => setInvite(null)}>Done</button><button className="button primary" onClick={async () => { try { await navigator.clipboard.writeText(link); notice('Invitation link copied.'); } catch { setTeamError('Select and copy the invitation link above.'); } }}>Copy link</button></div><ErrorBox>{teamError}</ErrorBox></div> :
         <form className="form-stack" onSubmit={inviteMember}><label>Email<input type="email" name="email" required maxLength={254} /></label><label>Role<select name="role"><option value="finance">Finance team</option>{features.team && <option value="viewer">Viewer</option>}{features.team && isOwner && <option value="admin">Admin</option>}</select></label>
           {!company.demo && <label className="checkbox-label"><input type="checkbox" name="sendEmail" /> Send by email if email delivery is configured</label>}
           <ErrorBox>{teamError}</ErrorBox><div className="modal-actions"><button className="button secondary" type="button" onClick={() => setInvite(null)}>Cancel</button><button className="button primary" disabled={busy}>{busy ? 'Creating…' : 'Create invitation'} <ArrowRight size={16} /></button></div></form>}
     </Modal>}
-    {remove && <Modal title="Remove team access" description={`Remove ${remove.name || remove.email} from this workspace?`} close={() => setRemove(null)}>
+    {active === 'team' && remove && <Modal title="Remove team access" description={`Remove ${remove.name || remove.email} from this workspace?`} close={() => setRemove(null)}>
       <ErrorBox>{teamError}</ErrorBox><div className="modal-actions"><button className="button secondary" onClick={() => setRemove(null)}>Cancel</button><button className="button danger" disabled={busy} onClick={() => updateMember(remove, 'DELETE')}>Remove access</button></div>
     </Modal>}
-    {transfer && <Modal title="Transfer workspace ownership" description={`${transfer.name || transfer.email} will become the owner. You will retain administrator access.`} close={() => setTransfer(null)}>
+    {active === 'team' && transfer && <Modal title="Transfer workspace ownership" description={`${transfer.name || transfer.email} will become the owner. You will retain administrator access.`} close={() => setTransfer(null)}>
       <ErrorBox>{teamError}</ErrorBox><div className="modal-actions"><button className="button secondary" onClick={() => setTransfer(null)}>Cancel</button><button className="button primary" disabled={busy} onClick={transferOwnership}>Confirm transfer</button></div>
     </Modal>}
   </>;

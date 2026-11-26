@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { planAccess, trialDuration } from '../../shared/billing.js';
+import { eligiblePaymentMethods, planAccess, seatCount, trialDays, trialDuration, workspaceCount } from '../../shared/billing.js';
 import { BillingDraft, BillingEvent, BillingMandate, BillingNotification, BillingPayment, BillingSubscription } from './billing-models.js';
-import { billingConfig, currentTerms, eligiblePaymentMethods, selectedPlan } from './billing-config.js';
+import { billingConfig, checkoutSelection, currentTerms, selectedPlan } from './billing-config.js';
 import { mandateId } from './cashfree.js';
 import { billingGateway, mandateSnapshot, providerName, recordProvider } from './billing-gateways.js';
 import { Company, User } from './models.js';
 import { withRegistrationTransaction } from './database.js';
-import { hasSubscriptionAccess, teamFitsPlan } from './billing-access.js';
+import { accessTerms, hasSubscriptionAccess, teamFitsPlan } from './billing-access.js';
+import { businessDetails } from './onboarding.js';
 import { HttpError } from './validation.js';
 
 export const day = 86_400_000;
@@ -46,6 +47,77 @@ function trialKey(user, company) {
   return createHash('sha256').update(subject).digest('hex');
 }
 
+async function scheduleTrialNotices(subscription, now, session) {
+  for (const [type, offset] of [['welcome', 0], ['progress', 2], ['ending', 4], ['last-day', 6], ['expired', trialDays]]) {
+    await scheduleNotice(subscription, type, new Date(+now + offset * day), session);
+  }
+}
+
+async function createTrialSubscription(user, company, selection, config, now, session) {
+  const key = trialKey(user, company);
+  if (await BillingSubscription.exists({ trialKey: key }).session(session)) throw new HttpError(409, 'This account or business has already used its free trial.', 'TRIAL_USED');
+  const [subscription] = await BillingSubscription.create([{
+    user: user._id, company: company._id, workspace: company._id, terms: currentTerms(selection, config),
+    mode: config.mode, provider: config.provider, status: 'trialing', trialStart: now,
+    trialEnd: new Date(+now + trialDuration), trialKey: key,
+  }], { session });
+  await scheduleTrialNotices(subscription, now, session);
+  await recordEvent({ key: `subscription:${subscription._id}:trial`, type: 'trial-activated',
+    company: company._id, subscription: subscription._id, user: user._id, at: now, details: selection }, session);
+}
+
+export async function startTrial(account, input, now = new Date()) {
+  const business = businessDetails(input.business);
+  const config = billingConfig();
+  try {
+    return await billingTransaction(async (session) => {
+      const user = await User.findOne({ _id: account._id, verified: true, trialAccount: true }).session(session);
+      if (!user) throw new HttpError(409, 'Choose a plan and verify your account to start a free trial.');
+      if (user.company) return Company.findOne({ _id: user.company, owner: user._id }).session(session);
+      const draft = await BillingDraft.findOne({ user: user._id }).session(session);
+      if (!draft) throw new HttpError(409, 'Choose a plan to start your free trial.');
+      if (draft.mandate) throw new HttpError(409, 'Close or finish the pending payment authorization before continuing.');
+      const selection = selectedPlan(input.selection ?? draft.selection);
+      const [company] = await Company.create([{ ...business, timeZone: business.country === 'IN' ? 'Asia/Kolkata' : 'UTC', owner: user._id, billingManaged: true }], { session });
+      user.company = company._id;
+      await user.save({ session });
+      await createTrialSubscription(user, company, selection, config, now, session);
+      await draft.deleteOne({ session });
+      return company;
+    });
+  } catch (error) {
+    if (error.code !== 11000 || !error.keyPattern?.trialKey) throw error;
+    throw new HttpError(409, 'This account or business has already used its free trial.', 'TRIAL_USED');
+  }
+}
+
+export async function startWorkspaceTrial(user, company, input, now = new Date()) {
+  if (!company) throw new HttpError(409, 'Set up your organization to start your trial.');
+  assertBillingOwner(user, company);
+  const selection = selectedPlan(input);
+  const config = billingConfig();
+  try {
+    await billingTransaction(async (session) => {
+      const current = await Company.findById(company._id).select('+taxId').session(session);
+      if (!current) throw new HttpError(404, 'Your workspace is unavailable.');
+      assertBillingOwner(user, current);
+      if (await BillingSubscription.exists({ company: current._id }).session(session)) throw new HttpError(409, 'This workspace already has a subscription.');
+      if (await BillingDraft.exists({ user: user._id, mandate: { $ne: null } }).session(session)) throw new HttpError(409, 'Close the pending payment authorization before continuing.');
+      await lockBillingWorkspace(current, session);
+      await teamFitsPlan(current, selection, session);
+      await createTrialSubscription(user, current, selection, config, now, session);
+    });
+  } catch (error) {
+    if (error.code !== 11000 || !error.keyPattern?.trialKey) throw error;
+    throw new HttpError(409, 'This account or business has already used its free trial.', 'TRIAL_USED');
+  }
+}
+
+function sameTerms(first, second) {
+  return first.plan === second.plan && first.cycle === second.cycle &&
+    seatCount(first) === seatCount(second) && workspaceCount(first) === workspaceCount(second);
+}
+
 function checkedMandate(mandate, remote) {
   const snapshot = mandateSnapshot(mandate, remote);
   const razorpay = recordProvider(mandate) === 'razorpay';
@@ -72,24 +144,25 @@ async function reserveMandate(user, company, selection, expectedAmount, config) 
   assertBillingOwner(user, company);
   const terms = currentTerms(selection, config);
   const methods = eligiblePaymentMethods(terms, config);
-  if (!methods.length) throw new HttpError(409, 'No configured ₹0 payment method supports this price. Choose another billing period or contact BurnRate.');
+  if (!methods.length) throw new HttpError(409, 'No payment method supports this amount. Choose another billing period or quantity.');
   const now = new Date();
   return billingTransaction(async (session) => {
     const draft = await BillingDraft.findOne({ user: user._id }).session(session);
     if (!company && (!draft?.business || draft.step !== 2)) throw new HttpError(409, 'Complete your company details first.');
     const subscription = company ? await BillingSubscription.findOne({ company: company._id }).session(session) : null;
+    if (subscription?.pendingUpgrade) throw new HttpError(409, 'Finish or close your pending upgrade checkout first.');
     if (company) {
       company = await Company.findById(company._id).select('+taxId').session(session);
       if (!company) throw new HttpError(409, 'Your workspace is unavailable.');
       assertBillingOwner(user, company);
-      await teamFitsPlan(company, selection.plan, session);
-      if (subscription && (subscription.mode !== config.mode || recordProvider(subscription) !== config.provider)) {
+      await teamFitsPlan(company, terms, session);
+      if (subscription?.mandate && (subscription.mode !== config.mode || recordProvider(subscription) !== config.provider)) {
         throw new HttpError(409, 'This subscription belongs to a different payment gateway environment.');
       }
       const payment = subscription?.payment ? await BillingPayment.findById(subscription.payment).session(session).lean() : null;
       if (payment && ['submitting', 'pending'].includes(payment.status)) throw new HttpError(409, 'Wait for the current billing payment to settle before changing the mandate.');
       if (payment?.status === 'failed' && subscription.status !== 'cancelled' &&
-          (subscription.terms.plan !== selection.plan || subscription.terms.cycle !== selection.cycle)) {
+          !sameTerms(subscription.terms, terms)) {
         throw new HttpError(409, 'Resolve the failed payment before changing plans. You can replace the payment method for the current plan.');
       }
     }
@@ -99,7 +172,7 @@ async function reserveMandate(user, company, selection, expectedAmount, config) 
       const pending = await BillingMandate.findById(pointer).session(session);
       if (pending && pending.mode === config.mode && recordProvider(pending) === config.provider && sameId(pending.user, user._id) &&
           ['creating', 'pending'].includes(pending.status) && Math.max(+pending.checkoutExpires, +(pending.bankApprovalUntil ?? 0)) > +now) {
-        if (pending.terms.plan !== selection.plan || pending.terms.cycle !== selection.cycle) {
+        if (!sameTerms(pending.terms, terms)) {
           throw new HttpError(409, 'Close the pending payment authorization before changing plans.');
         }
         if (pending.terms.amountCents !== expectedAmount) throw new HttpError(409, 'The quoted amount changed. Refresh your billing details.');
@@ -117,7 +190,7 @@ async function reserveMandate(user, company, selection, expectedAmount, config) 
     if (!company && usedTrial) throw new HttpError(409, 'This account or business has already used its free trial.', 'TRIAL_USED');
     if (subscription?.status === 'cancelled' && !hasSubscriptionAccess(subscription, now)) purpose = 'subscribe';
     if (subscription?.status === 'cancelled' && purpose === 'change' &&
-        (subscription.terms.plan !== selection.plan || subscription.terms.cycle !== selection.cycle)) {
+        !sameTerms(subscription.terms, terms)) {
       throw new HttpError(409, 'The current plan stays available until access ends. You can resume it now or choose a new plan after that date.');
     }
     const [mandate] = await BillingMandate.create([{
@@ -139,8 +212,8 @@ async function reserveMandate(user, company, selection, expectedAmount, config) 
 export async function beginCheckout(user, company, input, origin) {
   const config = billingConfig();
   const client = billingGateway(config);
-  const selection = selectedPlan(input.selection);
-  const phone = typeof input.phone === 'string' ? input.phone.trim() : '';
+  const selection = checkoutSelection(input.selection);
+  const phone = typeof input.phone === 'string' ? input.phone.trim() : (user.phone || '').replace(/^\+91/, '');
   if (!/^[6-9]\d{9}$/.test(phone)) throw new HttpError(400, 'Enter a 10-digit Indian mobile number.');
   const mandate = await reserveMandate(user, company, selection, input.amountCents, config);
   const destination = company ? 'billing' : 'onboarding';
@@ -183,7 +256,7 @@ export async function beginCheckout(user, company, input, origin) {
     provider: config.provider, mode: mandate.mode, destination };
 }
 
-async function lockBillingWorkspace(company, session) {
+export async function lockBillingWorkspace(company, session) {
   const result = await Company.updateOne({ _id: company._id, owner: company.owner, $or: [
     { teamLockUntil: null }, { teamLockUntil: { $lte: new Date() } },
   ] }, { $set: { billingManaged: true }, $inc: { billingRevision: 1 } }, { session });
@@ -229,7 +302,7 @@ async function commitAuthorization(mandate, snapshot, now) {
       await user.save({ session });
     } else {
       await lockBillingWorkspace(company, session);
-      await teamFitsPlan(company, current.terms.plan, session);
+      await teamFitsPlan(company, current.terms, session);
     }
     const config = billingConfig();
     if (!subscription) {
@@ -245,11 +318,7 @@ async function commitAuthorization(mandate, snapshot, now) {
         ...(trialing && { trialStart: now, trialEnd, trialKey: key }),
         nextBillAt: trialEnd ?? now, graceUntil: new Date(+(trialEnd ?? now) + config.graceHours * hour),
       }], { session });
-      if (trialing) {
-        for (const [type, offset] of [['welcome', 0], ['progress', 2], ['ending', 4], ['last-day', 6], ['expired', 7]]) {
-          await scheduleNotice(subscription, type, new Date(+now + offset * day), session);
-        }
-      }
+      if (trialing) await scheduleTrialNotices(subscription, now, session);
     } else {
       const payment = subscription.payment ? await BillingPayment.findById(subscription.payment).session(session) : null;
       if (payment && ['submitting', 'pending'].includes(payment.status)) throw new HttpError(409, 'A payment is processing. Try again once it settles.');
@@ -258,14 +327,18 @@ async function commitAuthorization(mandate, snapshot, now) {
         await payment.save({ session });
         subscription.payment = undefined;
       }
-      await BillingMandate.updateOne({ _id: subscription.mandate }, { $set: { status: 'superseded', revokeRequested: true } }, { session });
+      const firstAuthorization = !subscription.mandate;
+      if (!firstAuthorization) await BillingMandate.updateOne({ _id: subscription.mandate }, { $set: { status: 'superseded', revokeRequested: true } }, { session });
       subscription.mandate = current._id;
       subscription.pendingMandate = undefined;
+      subscription.accessTerms ??= subscription.terms.toObject();
       subscription.terms = current.terms;
-      if (subscription.status === 'cancelled') {
+      subscription.provider = recordProvider(current);
+      subscription.mode = current.mode;
+      if (firstAuthorization || subscription.status === 'cancelled') {
         subscription.cancelledAt = undefined;
-        subscription.status = +subscription.trialEnd > +now ? 'trialing' : +subscription.paidThrough > +now ? 'active' : 'past_due';
-        subscription.nextBillAt = +subscription.trialEnd > +now ? subscription.trialEnd : +subscription.paidThrough > +now ? subscription.paidThrough : now;
+        subscription.status = +subscription.paidThrough > +now ? 'active' : +subscription.trialEnd > +now ? 'trialing' : 'past_due';
+        subscription.nextBillAt = +subscription.paidThrough > +now ? subscription.paidThrough : +subscription.trialEnd > +now ? subscription.trialEnd : now;
         subscription.graceUntil = new Date(+subscription.nextBillAt + config.graceHours * hour);
         subscription.payment = undefined;
       }
@@ -350,6 +423,7 @@ export async function cancelSubscription(user, company, now = new Date()) {
   return billingTransaction(async (session) => {
     const subscription = await BillingSubscription.findOne({ company: company._id }).session(session);
     if (!subscription) throw new HttpError(404, 'No workspace subscription was found.');
+    if (subscription.pendingUpgrade) throw new HttpError(409, 'Finish or close your pending upgrade checkout first.');
     if (subscription.status === 'cancelled') return;
     await lockBillingWorkspace(company, session);
     const payment = subscription.payment ? await BillingPayment.findById(subscription.payment).session(session) : null;
@@ -373,15 +447,17 @@ export async function cancelSubscription(user, company, now = new Date()) {
 export function subscriptionView(subscription, mandate, now = new Date()) {
   if (!subscription) return null;
   const trialTime = +subscription.trialEnd - +now;
-  const due = subscription.status === 'trialing' ? trialTime <= 0 :
-    subscription.status === 'active' && +subscription.nextBillAt <= +now;
+  const due = subscription.status === 'trialing' ? trialTime <= 0 : subscription.status === 'active' &&
+    (+subscription.nextBillAt <= +now || +subscription.paidThrough <= +now);
   return {
     id: String(subscription._id), ...subscription.terms, mode: subscription.mode, provider: recordProvider(subscription),
     status: due ? 'past_due' : subscription.status,
     trialStart: subscription.trialStart, trialEnd: subscription.trialEnd,
     daysRemaining: Math.max(0, Math.ceil((trialTime || 0) / day)), paidThrough: subscription.paidThrough,
     nextBillAt: subscription.nextBillAt, graceUntil: subscription.graceUntil, cancelledAt: subscription.cancelledAt,
-    access: hasSubscriptionAccess(subscription, now), features: planAccess(subscription.terms.plan),
+    access: hasSubscriptionAccess(subscription, now), features: planAccess(accessTerms(subscription).plan),
+    accessPlan: accessTerms(subscription).plan, currentTerms: accessTerms(subscription), usersPerWorkspace: seatCount(subscription.terms),
+    workspaceLimit: workspaceCount(accessTerms(subscription)), authorized: Boolean(subscription.mandate),
     paymentMethod: mandate?.method ? { method: mandate.method, last4: mandate.last4, status: mandate.status } : null,
   };
 }

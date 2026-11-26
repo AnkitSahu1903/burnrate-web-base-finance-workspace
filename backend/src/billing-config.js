@@ -1,9 +1,9 @@
-import { basePrice, billingSelection } from '../../shared/billing.js';
+import { billingSelection, planById, priceTerms, validWorkspaceCount } from '../../shared/billing.js';
 import { HttpError } from './validation.js';
 
 export const billingMode = () => process.env.BILLING_MODE || 'disabled';
-export const trialEnrollmentEnabled = () => process.env.NODE_ENV !== 'production' || billingConfig().enabled;
-export const billingRequired = () => billingMode() !== 'disabled' && trialEnrollmentEnabled();
+export const trialEnrollmentEnabled = () => true;
+export const billingRequired = () => process.env.NODE_ENV === 'production' || billingMode() !== 'disabled';
 
 export function selectedPlan(input) {
   const selection = billingSelection(input?.plan, input?.cycle);
@@ -11,9 +11,19 @@ export function selectedPlan(input) {
   return selection;
 }
 
+export function checkoutSelection(input) {
+  const selection = selectedPlan(input);
+  if (input.seats === undefined && input.workspaces === undefined) return selection;
+  const { seats = 1, workspaces = 1 } = input;
+  const limit = planById(selection.plan).seats;
+  if (!Number.isInteger(seats) || seats < 1 || seats > limit) throw new HttpError(400, `Choose between 1 and ${limit} users per workspace.`);
+  if (!validWorkspaceCount({ ...selection, seats, workspaces })) throw new HttpError(400, 'Enter a valid number of workspaces.');
+  return { ...selection, seats, workspaces };
+}
+
 export function billingConfig() {
   const mode = billingMode();
-  const provider = process.env.BILLING_PROVIDER || 'cashfree';
+  const provider = process.env.BILLING_PROVIDER || (process.env.CASHFREE_CLIENT_ID && !process.env.RAZORPAY_KEY_ID ? 'cashfree' : 'razorpay');
   const razorpay = provider === 'razorpay';
   const clientId = razorpay ? process.env.RAZORPAY_KEY_ID : process.env.CASHFREE_CLIENT_ID;
   const secret = razorpay ? process.env.RAZORPAY_KEY_SECRET : process.env.CASHFREE_CLIENT_SECRET;
@@ -36,15 +46,10 @@ export function billingConfig() {
   const enabled = Boolean(clientId && secret && methods.length && razorpayReady && (mode === 'sandbox' ||
     (taxConfigured && process.env.APP_URL?.startsWith('https://') && process.env.BILLING_LIVE_CONFIRMED === 'true')));
   if (!razorpay && mode === 'production' && (/^test/i.test(clientId ?? '') || /^test/i.test(secret ?? ''))) throw new Error('Use production Cashfree credentials in production billing mode.');
-  return { mode, provider, enabled, clientId, secret, webhookSecret, methods, taxConfigured, taxBps, graceHours, upiLimit };
+  const paymentLimits = razorpay ? { enach: 1_000_000_000 } : { upi: upiLimit * 100 };
+  return { mode, provider, enabled, clientId, secret, webhookSecret, methods, taxConfigured, taxBps, graceHours, paymentLimits };
 }
 
 export function currentTerms(selection, config = billingConfig()) {
-  const baseCents = basePrice(selection);
-  const taxCents = Math.round(baseCents * config.taxBps / 10000);
-  return { ...selection, baseCents, taxCents, amountCents: baseCents + taxCents };
-}
-
-export function eligiblePaymentMethods(terms, config) {
-  return (config.methods ?? []).filter((method) => method !== 'upi' || terms.amountCents <= config.upiLimit * 100);
+  return priceTerms(selection, config.taxBps);
 }

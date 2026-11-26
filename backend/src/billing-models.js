@@ -7,7 +7,7 @@ const plan = { type: String, enum: plans.map(({ id }) => id), required: true };
 const provider = { type: String, enum: ['cashfree', 'razorpay'], default: 'cashfree' };
 const cycle = { type: String, enum: billingCycles, required: true };
 const terms = new Schema({
-  plan, cycle, baseCents: Number, taxCents: Number, amountCents: Number,
+  plan, cycle, seats: Number, workspaces: Number, baseCents: Number, taxCents: Number, amountCents: Number,
 }, { _id: false });
 const business = new Schema({
   name: String, businessType: String, industry: String, country: String, currency: String,
@@ -39,10 +39,10 @@ mandate.index({ gatewayTokenId: 1 }, { sparse: true });
 
 const subscription = new Schema({
   user: { ...ref('User'), required: true }, company: { ...ref('Company'), required: true, unique: true },
-  workspace: { ...ref('Company'), required: true }, mandate: { ...ref('BillingMandate'), required: true },
-  pendingMandate: ref('BillingMandate'), terms: { type: terms, required: true },
+  workspace: { ...ref('Company'), required: true }, mandate: ref('BillingMandate'),
+  pendingMandate: ref('BillingMandate'), pendingUpgrade: ref('BillingUpgrade'), terms: { type: terms, required: true }, accessTerms: terms,
   provider,
-  mode: { type: String, enum: ['sandbox', 'production'], required: true },
+  mode: { type: String, enum: ['disabled', 'sandbox', 'production'], required: true },
   status: { type: String, enum: ['trialing', 'active', 'past_due', 'cancelled'], required: true },
   trialStart: Date, trialEnd: Date, trialKey: String, amountDueTodayCents: { type: Number, default: 0 },
   paidThrough: Date, nextBillAt: Date, graceUntil: Date, cancelledAt: Date,
@@ -50,6 +50,15 @@ const subscription = new Schema({
 }, { timestamps: true });
 subscription.index({ trialKey: 1 }, { unique: true, partialFilterExpression: { trialKey: { $type: 'string' } } });
 subscription.index({ status: 1, nextBillAt: 1 });
+
+const upgrade = new Schema({
+  company: { ...ref('Company'), required: true, index: true }, subscription: { ...ref('BillingSubscription'), required: true },
+  terms: { type: terms, required: true }, mode: { type: String, enum: ['sandbox', 'production'], required: true },
+  status: { type: String, enum: ['open', 'paid', 'expired', 'cancelled'], required: true },
+  expiresAt: { type: Date, required: true }, checkedAt: Date, creatingAt: Date,
+  gatewayId: String, paymentId: String, settledAt: Date,
+}, { timestamps: true });
+upgrade.index({ status: 1, mode: 1, checkedAt: 1 });
 
 const payment = new Schema({
   subscription: { ...ref('BillingSubscription'), required: true },
@@ -80,7 +89,8 @@ notification.index({ sentAt: 1, skippedAt: 1, dueAt: 1 });
 export const BillingDraft = model('BillingDraft', draft);
 export const BillingMandate = model('BillingMandate', mandate);
 export const BillingSubscription = model('BillingSubscription', subscription);
+export const BillingUpgrade = model('BillingUpgrade', upgrade);
 export const BillingPayment = model('BillingPayment', payment);
 export const BillingEvent = model('BillingEvent', event);
 export const BillingNotification = model('BillingNotification', notification);
-export const billingModels = [BillingDraft, BillingMandate, BillingSubscription, BillingPayment, BillingEvent, BillingNotification];
+export const billingModels = [BillingDraft, BillingMandate, BillingSubscription, BillingPayment, BillingEvent, BillingNotification, BillingUpgrade];

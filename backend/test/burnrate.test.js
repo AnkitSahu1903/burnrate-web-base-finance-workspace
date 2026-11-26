@@ -297,10 +297,12 @@ test('profile updates persist for the signed-in user, including a private photo'
   await guest.request('/auth/profile', 401, 'PATCH', data);
   await member.request('/auth/profile', 400, 'PATCH', { ...data, photo: 'data:image/jpeg;base64,AAAA' });
 
-  const { user } = await member.request('/auth/profile', 200, 'PATCH', { ...data, role: 'viewer', email: 'other@example.test' });
+  await member.request('/auth/profile', 400, 'PATCH', { name: data.name, phone: '123' });
+  const { user } = await member.request('/auth/profile', 200, 'PATCH', { ...data, phone: '+91 98765 43210', role: 'viewer', email: 'other@example.test' });
   assert.equal(user.name, data.name);
   assert.equal(user.role, 'admin');
   assert.equal(user.email, 'profile@example.test');
+  assert.equal(user.phone, '+919876543210');
   assert.ok(user.photoUpdatedAt);
   assert.equal(user.photo, undefined);
   assert.deepEqual((await member.request('/auth/me', 200)).user, user);
@@ -311,6 +313,22 @@ test('profile updates persist for the signed-in user, including a private photo'
   const removed = await member.request('/auth/profile', 200, 'PATCH', { name: data.name, photo: null });
   assert.equal(removed.user.photoUpdatedAt, null);
   await member.request('/auth/profile/photo', 404);
+
+  const email = 'updated-profile@example.test';
+  await guest.request('/auth/profile/email', 401, 'POST', { email });
+  const request = await member.request('/auth/profile/email', 200, 'POST', { email });
+  assert.equal((await member.request('/auth/me', 200)).user.pendingEmail, email);
+  const firstToken = linkToken(request.link);
+  const next = await guest.request('/auth/profile/email/confirm', 200, 'POST', { token: firstToken });
+  assert.equal(next.status, 'verify-new');
+  assert.equal((await member.request('/auth/me', 200)).user.email, 'profile@example.test');
+  await guest.request('/auth/profile/email/confirm', 400, 'POST', { token: firstToken });
+  const nextToken = linkToken(next.link);
+  assert.equal((await guest.request('/auth/profile/email/confirm', 200, 'POST', { token: nextToken })).status, 'changed');
+  assert.equal((await member.request('/auth/me', 200)).user.email, email);
+  await guest.request('/auth/profile/email/confirm', 400, 'POST', { token: nextToken });
+  await requestLogin(new Client(), 'profile@example.test', 401);
+  await requestLogin(new Client(), email);
 });
 
 test('Google authorization binds to the browser, creates a workspace, and links an existing profile', async (t) => {

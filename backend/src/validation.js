@@ -22,6 +22,12 @@ export function emailAddress(value) {
   return email;
 }
 
+export function phoneNumber(value) {
+  const phone = string(value, 'Phone number', 30).replace(/[\s().-]/g, '');
+  if (!/^\+?[1-9]\d{6,14}$/.test(phone)) invalid('Enter a valid phone number, including the country code if applicable.');
+  return phone;
+}
+
 export function profilePhoto(value) {
   const maxBytes = 128 * 1024;
   const prefix = 'data:image/jpeg;base64,';

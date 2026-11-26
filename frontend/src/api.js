@@ -1,10 +1,15 @@
 import { useEffect, useState } from 'react';
 import { businessDay, moneyLocale } from '../../shared/finance.js';
 
+export function workspaceHeaders() {
+  const workspace = new URLSearchParams(window.location.search).get('workspace');
+  return workspace ? { 'X-BurnRate-Workspace': workspace } : {};
+}
+
 export async function api(path, { method = 'GET', body, signal } = {}) {
   const response = await fetch(`/api${path}`, {
     method, signal, credentials: 'same-origin',
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers: { ...workspaceHeaders(), ...(body !== undefined && { 'Content-Type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 204) return;
@@ -24,11 +29,11 @@ export function useData(path, version = 0) {
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
-    setState((previous) => ({ ...previous, loading: true, error: '' }));
+    setState((previous) => ({ ...previous, loading: true, error: '', status: undefined }));
     api(path, { signal: controller.signal })
       .then((data) => setState({ loading: false, data, error: '' }))
       .catch((error) => {
-        if (!controller.signal.aborted) setState({ loading: false, data: null, error: error.message });
+        if (!controller.signal.aborted) setState({ loading: false, data: null, error: error.message, status: error.status });
       });
     return () => controller.abort();
   }, [path, version]);

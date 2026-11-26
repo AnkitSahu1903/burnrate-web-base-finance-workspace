@@ -3,10 +3,10 @@ import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/manrope';
 import { billingSelection, trialHref } from '../../shared/billing.js';
-import { HostedCheckout, Onboarding, PaymentReview } from './billing.jsx';
+import { HostedCheckout, Onboarding } from './billing.jsx';
 import { savedTrial, storeTrial, trialFromHash } from './trial-intent.js';
 import { api } from './api.js';
-import { AuthScreen } from './auth.jsx';
+import { AuthScreen, EmailChangeScreen } from './auth.jsx';
 import { MarketingLayout, marketingPages } from './marketing/MarketingLayout.jsx';
 import { Brand, ErrorBox } from './ui.jsx';
 import './styles.css';
@@ -25,6 +25,9 @@ const readLocation = () => {
   const page = marketingPages.find(({ path, legacyHash }) => path === pathname || (pathname === '/' && legacyHash === value));
   if (page || !value || value === 'landing-main' || value === 'burn-rate') return { route: 'landing', page };
   const [route, secret] = value.split('=');
+  if (route === 'profile' && (secret === 'billing' || secret?.startsWith('billing/'))) {
+    return { route: 'billing', token: secret.slice('billing/'.length) || undefined };
+  }
   return { route: route || 'overview', token: secret };
 };
 
@@ -61,9 +64,11 @@ function App() {
     const change = () => setLocation(readLocation());
     window.addEventListener('hashchange', change);
     window.addEventListener('popstate', change);
+    window.addEventListener('pageshow', change);
     return () => {
       window.removeEventListener('hashchange', change);
       window.removeEventListener('popstate', change);
+      window.removeEventListener('pageshow', change);
     };
   }, []);
 
@@ -73,6 +78,10 @@ function App() {
         const [config, current] = await Promise.all([
           api('/auth/options'),
           api('/auth/me').catch((failure) => {
+            if (failure.code === 'WORKSPACE_UNAVAILABLE') {
+              window.location.replace('/#overview');
+              return null;
+            }
             if (failure.status === 401) return null;
             throw failure;
           }),
@@ -99,7 +108,7 @@ function App() {
     }
     setIntent(null);
     storeTrial(null);
-    window.location.replace(value.company ? '#overview' : '#onboarding');
+    window.location.replace(value.company ? '/#overview' : '/#onboarding');
   };
   async function logout() {
     try {
@@ -116,10 +125,15 @@ function App() {
   useEffect(() => {
     if (ready && route === 'register' && options.billingRequired && !intent) window.location.replace('/pricing');
   }, [ready, route, options.billingRequired, intent]);
+  useEffect(() => {
+    if (route === 'payment') window.location.replace(payment ? trialHref(payment) : '/pricing');
+  }, [route, payment?.plan, payment?.cycle]);
 
-  if (route === 'landing') return <MarketingLayout key={page?.path || '/'} page={page} hasSession={Boolean(session)} trialEnabled={options.trialEnrollmentEnabled === true} signupHref={options.billingRequired ? "/pricing" : "/#register"} />;
-  if (route === 'payment') return <PaymentReview selection={payment} />;
+  if (route === 'landing') return <MarketingLayout key={page?.path || '/'} page={page} hasSession={Boolean(session)} trialEnabled={options.trialEnrollmentEnabled === true} signupHref="/pricing" />;
+  if (route === 'payment') return <AppLoading />;
   if (!ready) return <AppLoading />;
+  if (route === 'confirm-email') return <EmailChangeScreen key={token} token={token} hasSession={Boolean(session)}
+    onChanged={async () => { if (session) setSession(await api('/auth/me').catch(() => null)); }} />;
   if (route === 'start-trial' && !selected) return <div className="app-loading"><Brand /><a className="button primary" href="/pricing">Choose a BurnRate plan</a></div>;
   if (route === 'register' && options.billingRequired && !intent) return <AppLoading />;
   if (!session || authRoutes.includes(route) || (selected && session.company?.demo)) {
@@ -127,7 +141,7 @@ function App() {
     return <AuthScreen key={`${authRoute}:${token || ''}`} route={authRoute} token={token} trial={selected || intent} options={options} onSession={onSession} initialError={error} />;
   }
   if (route === 'checkout') return <HostedCheckout />;
-  if (!session.company || route === 'onboarding') return <Onboarding session={session} requested={selected} returned={token === 'cashfree-return'}
+  if (!session.company || route === 'onboarding') return <Onboarding session={session} requested={selected || intent} returned={token === 'cashfree-return'}
     replace={(value) => { setSession(value); if (value.company) { storeTrial(null); setIntent(null); } }} logout={logout} />;
   return <Suspense fallback={<AppLoading />}>
     {error && <ErrorBox>{error}</ErrorBox>}
