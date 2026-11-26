@@ -29,7 +29,7 @@ function previewReport(history, months, scope) {
   return { start: since ?? matching[0]?.firstDate, end, count, cents };
 }
 
-export function Reports({ company, version }) {
+export function Reports({ company, version, passwordProtection = true }) {
   const [duration, setDuration] = useState(null);
   const [scope, setScope] = useState('all');
   const [encryptPdf, setEncryptPdf] = useState(false);
@@ -51,7 +51,7 @@ export function Reports({ company, version }) {
     const controller = new AbortController();
     pendingDownload.current = controller;
     const { signal } = controller;
-    const encrypted = format === 'pdf' && encryptPdf;
+    const encrypted = format === 'pdf' && passwordProtection && encryptPdf;
     const query = new URLSearchParams({ months, scope });
     if (encrypted) query.set('encrypted', 'true');
     setError('');
@@ -153,7 +153,7 @@ export function Reports({ company, version }) {
             <button type="button" className="button primary" disabled={!canDownload} onClick={() => download('pdf')}>
               <ArrowDownToLine size={16} aria-hidden="true" />{busy === 'pdf' ? 'Preparing PDF…' : 'Download PDF'}
             </button>
-            <label className="report-protection"><input type="checkbox" checked={encryptPdf} onChange={(event) => setEncryptPdf(event.target.checked)} disabled={Boolean(busy)} /> Password-protect PDF</label>
+            {passwordProtection && <label className="report-protection"><input type="checkbox" checked={encryptPdf} onChange={(event) => setEncryptPdf(event.target.checked)} disabled={Boolean(busy)} /> Password-protect PDF</label>}
           </div>
           <div className="report-format">
             <span className="feature-icon green" aria-hidden="true"><FileSpreadsheet size={19} /></span>

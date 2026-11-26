@@ -22,10 +22,10 @@ export function useGoogleRedirect(action) {
     return () => window.removeEventListener('pageshow', restore);
   }, []);
 
-  async function openGoogle() {
+  async function openGoogle(body) {
     setOpening(true);
     try {
-      const { url } = await api('/auth/google/' + action, { method: 'POST' });
+      const { url } = await api('/auth/google/' + action, { method: 'POST', body });
       window.location.assign(url);
     } catch (error) {
       setOpening(false);

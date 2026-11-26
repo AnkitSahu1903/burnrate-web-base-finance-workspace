@@ -1,0 +1,78 @@
+import mongoose from 'mongoose';
+import { billingCycles, plans } from '../../shared/billing.js';
+
+const { Schema, model } = mongoose;
+const ref = (name) => ({ type: Schema.Types.ObjectId, ref: name });
+const plan = { type: String, enum: plans.map(({ id }) => id), required: true };
+const cycle = { type: String, enum: billingCycles, required: true };
+const terms = new Schema({
+  plan, cycle, baseCents: Number, taxCents: Number, amountCents: Number,
+}, { _id: false });
+const business = new Schema({
+  name: String, businessType: String, industry: String, country: String, currency: String,
+  financialYearStart: Number, address: String, taxId: String,
+}, { _id: false });
+
+const draft = new Schema({
+  user: { ...ref('User'), required: true, unique: true },
+  selection: { type: new Schema({ plan, cycle }, { _id: false }), required: true },
+  business, step: { type: Number, default: 1 }, mandate: ref('BillingMandate'),
+}, { timestamps: true });
+
+const mandate = new Schema({
+  user: { ...ref('User'), required: true, index: true }, company: ref('Company'),
+  subscription: ref('BillingSubscription'), purpose: { type: String, enum: ['trial', 'subscribe', 'change'] },
+  terms: { type: terms, required: true }, methods: [String],
+  mode: { type: String, enum: ['sandbox', 'production'], required: true },
+  status: { type: String, enum: ['creating', 'pending', 'authorized', 'failed', 'superseded', 'revoked'], required: true },
+  checkoutExpires: Date, checkedAt: Date, revokeCheckedAt: Date, gatewayId: String, customerId: String, merchantCustomerRef: String,
+  requestId: { type: String, required: true, unique: true },
+  method: String, last4: String, authorizedAt: Date, revokeRequested: Boolean, revokedAt: Date,
+}, { timestamps: true });
+mandate.index({ revokeRequested: 1, revokedAt: 1 });
+
+const subscription = new Schema({
+  user: { ...ref('User'), required: true }, company: { ...ref('Company'), required: true, unique: true },
+  workspace: { ...ref('Company'), required: true }, mandate: { ...ref('BillingMandate'), required: true },
+  pendingMandate: ref('BillingMandate'), terms: { type: terms, required: true },
+  mode: { type: String, enum: ['sandbox', 'production'], required: true },
+  status: { type: String, enum: ['trialing', 'active', 'past_due', 'cancelled'], required: true },
+  trialStart: Date, trialEnd: Date, trialKey: String, amountDueTodayCents: { type: Number, default: 0 },
+  paidThrough: Date, nextBillAt: Date, graceUntil: Date, cancelledAt: Date,
+  payment: ref('BillingPayment'), retryRequested: Boolean,
+}, { timestamps: true });
+subscription.index({ trialKey: 1 }, { unique: true, partialFilterExpression: { trialKey: { $type: 'string' } } });
+subscription.index({ status: 1, nextBillAt: 1 });
+
+const payment = new Schema({
+  subscription: { ...ref('BillingSubscription'), required: true },
+  company: { ...ref('Company'), required: true, index: true }, mandate: { ...ref('BillingMandate'), required: true },
+  terms: { type: terms, required: true }, dueAt: { type: Date, required: true }, scheduledAt: Date,
+  attempt: { type: Number, required: true }, requestId: { type: String, required: true, unique: true },
+  status: { type: String, enum: ['queued', 'submitting', 'pending', 'paid', 'failed', 'cancelled'], required: true },
+  gatewayPaymentId: String, settledAt: Date, checkedAt: Date,
+}, { timestamps: true });
+payment.index({ subscription: 1, dueAt: 1, attempt: 1 }, { unique: true });
+payment.index({ status: 1, checkedAt: 1 });
+
+const event = new Schema({
+  key: { type: String, required: true, unique: true }, company: ref('Company'),
+  subscription: ref('BillingSubscription'), user: ref('User'), type: { type: String, required: true },
+  at: { type: Date, required: true }, details: Schema.Types.Mixed,
+});
+event.index({ subscription: 1, at: -1 });
+
+const notification = new Schema({
+  key: { type: String, required: true, unique: true }, company: { ...ref('Company'), required: true },
+  subscription: { ...ref('BillingSubscription'), required: true }, type: { type: String, required: true },
+  dueAt: { type: Date, required: true }, sentAt: Date, leaseUntil: Date, skippedAt: Date,
+}, { timestamps: true });
+notification.index({ sentAt: 1, skippedAt: 1, dueAt: 1 });
+
+export const BillingDraft = model('BillingDraft', draft);
+export const BillingMandate = model('BillingMandate', mandate);
+export const BillingSubscription = model('BillingSubscription', subscription);
+export const BillingPayment = model('BillingPayment', payment);
+export const BillingEvent = model('BillingEvent', event);
+export const BillingNotification = model('BillingNotification', notification);
+export const billingModels = [BillingDraft, BillingMandate, BillingSubscription, BillingPayment, BillingEvent, BillingNotification];

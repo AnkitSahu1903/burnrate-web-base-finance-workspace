@@ -1,3 +1,4 @@
+import { workspaceAccess } from './billing-access.js';
 import { summarize } from './analytics.js';
 import { digest } from './auth.js';
 import { Company, Integration } from './models.js';
@@ -20,8 +21,9 @@ async function authorizedWorkspace(req) {
   const bearer = req.get('authorization')?.match(/^Bearer (br_mcp_[a-f0-9]{64})$/i)?.[1];
   if (!bearer) return null;
   const access = await Integration.findOne({ kind: 'mcp-access', key: req.params.provider, tokenHash: digest(bearer) }).select('company').lean();
-  return access && Company.findOne({ _id: access.company, demo: { $ne: true } })
-    .select('currency cashCents cashAsOf threshold timeZone').lean();
+  const company = access ? await Company.findOne({ _id: access.company, demo: { $ne: true } })
+    .select('currency cashCents cashAsOf threshold timeZone billingManaged').lean() : null;
+  return company && (await workspaceAccess(company)).allowed ? company : null;
 }
 
 async function financeSummary(company) {

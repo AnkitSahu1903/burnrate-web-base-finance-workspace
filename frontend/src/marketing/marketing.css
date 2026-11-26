@@ -14,7 +14,7 @@
 .landing-dark { --landing-heading-accent: var(--landing-lavender); color: #fff; }
 .landing-dark :focus-visible { outline-color: var(--landing-lavender); }
 .landing-wrap { width: min(100% - 7rem, 1260px); margin-inline: auto; }
-.landing :is(main, section)[id] { scroll-margin-top: 92px; }
+.landing :is(main, section, h2)[id] { scroll-margin-top: 92px; }
 .landing-skip { position: fixed; z-index: 5; top: 0.75rem; left: 1rem; padding: .5rem 1rem; background: #fff; border-radius: 8px; transform: translateY(-200%); }
 .landing-skip:focus { transform: none; }
 .landing-header { position: sticky; z-index: 4; top: 0; background: #ffffffee; border-bottom: 1px solid var(--landing-line); backdrop-filter: blur(18px); }
@@ -312,11 +312,13 @@
   .landing-footer-inner { grid-template-columns: minmax(0, 1fr) minmax(300px, 1.2fr); gap: 1.4rem 2rem; }
   .landing-footer-chart { grid-area: 1 / 2 / 3; }
 }
-@media (max-width: 720px) {
+@media (max-width: 820px) {
   .landing-header-inner { grid-template-columns: 1fr auto; min-height: 65px; gap: 0 .7rem; padding-top: .48rem; }
   .landing-nav { grid-row: 2; grid-column: 1 / -1; justify-content: space-between; gap: .2rem .35rem; flex-wrap: wrap; padding-block: .35rem .4rem; }
   .landing-nav a { min-height: 35px; padding-inline: .52rem; font-size: .8125rem; }
-  .landing :is(main, section)[id] { scroll-margin-top: 130px; }
+  .landing :is(main, section, h2)[id] { scroll-margin-top: 130px; }
+}
+@media (max-width: 720px) {
   .landing-capabilities { grid-template-columns: repeat(2, 1fr); row-gap: .45rem; padding-bottom: 1.25rem; }
   .landing-capabilities li { justify-content: flex-start; }
   .landing-capabilities li:nth-child(odd) { border-left: 0; }
@@ -362,6 +364,9 @@
   .landing-end-orbits { width: min(82%, 185px); }
   .landing-footer-chart figcaption { gap: .38rem; }
   .landing-footer-chart figcaption strong { font-size: .875rem; }
+}
+@media (max-width: 375px) {
+  .landing :is(main, section, h2)[id] { scroll-margin-top: 150px; }
 }
 
 @property --landing-spend-fill {

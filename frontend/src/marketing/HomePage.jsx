@@ -3,6 +3,7 @@ import { shortMoney } from '../api.js';
 import { FaqPage } from './FaqPage.jsx';
 import { FeaturesPage } from './FeaturesPage.jsx';
 import { BurnInfographic, OrbitRings } from './MarketingGraphics.jsx';
+import { PricingOverview } from './PricingPage.jsx';
 import { RunwayCalculatorPage } from './RunwayCalculatorPage.jsx';
 import { cashFlow, sample, sampleForecast } from './sample.js';
 
@@ -58,12 +59,12 @@ function BurnRateOverview() {
   </section>;
 }
 
-function SignupBanner() {
+function SignupBanner({ signupHref }) {
   return <section className="landing-wrap landing-end" aria-labelledby="landing-end-title" data-reveal data-motion>
     <div className="landing-end-copy">
       <h2 id="landing-end-title">Start tracking <span className="landing-heading-accent">your company cash</span></h2>
       <p>Open a workspace and see what your numbers say about the months ahead.</p>
-      <a className="landing-button" href="/#register">Sign up</a>
+      <a className="landing-button" href={signupHref}>Sign up</a>
     </div>
     <div className="landing-end-art" aria-hidden="true">
       <div className="landing-end-orbits">
@@ -76,14 +77,14 @@ function SignupBanner() {
   </section>;
 }
 
-export function HomePage() {
+export function HomePage({ signupHref, trialEnabled }) {
   return <>
     <section className="landing-hero landing-dark" aria-labelledby="landing-hero-title" data-motion>
       <div className="landing-wrap landing-hero-inner">
         <div className="landing-hero-copy">
           <h1 id="landing-hero-title">Know your burn. <span className="landing-heading-accent">Plan your runway.</span></h1>
           <p>Track company income and expenses, see how fast you’re using cash, and forecast how long it could last. One finance workspace for founders and their teams.</p>
-          <div className="landing-hero-actions"><a className="landing-button" href="/#register">Create your workspace</a></div>
+          <div className="landing-hero-actions"><a className="landing-button" href={signupHref}>Create your workspace</a></div>
         </div>
         <ProductPreview />
       </div>
@@ -97,6 +98,7 @@ export function HomePage() {
       <RunwayCalculatorPage overview />
       <FaqPage overview />
     </div>
-    <SignupBanner />
+    <PricingOverview trialEnabled={trialEnabled} />
+    <SignupBanner signupHref={signupHref} />
   </>;
 }

@@ -17,7 +17,7 @@ function scrollToLandingTop(event) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-export function MarketingFooter({ hasSession, page, pages }) {
+export function MarketingFooter({ hasSession, page, pages, signupHref }) {
   return <footer className="landing-footer landing-dark" data-motion>
     <div className="landing-wrap landing-footer-inner">
       <div className="landing-footer-brand" data-reveal>
@@ -26,7 +26,7 @@ export function MarketingFooter({ hasSession, page, pages }) {
       </div>
       <nav className="landing-footer-nav" aria-label="Footer navigation" data-reveal>
         <div><h2>Explore <span className="landing-heading-accent">BurnRate</span></h2><ul>{pages.map(({ path, label }) => <li key={path}><a href={path} aria-current={page?.path === path ? 'page' : undefined}>{label}</a></li>)}</ul></div>
-        <div><h2><span className="landing-heading-accent">Account</span></h2><ul><li><a href={hasSession ? '/#overview' : '/#login'}>{hasSession ? 'Workspace' : 'Sign in'}</a></li><li><a href="/#register">Sign up</a></li></ul></div>
+        <div><h2><span className="landing-heading-accent">Account</span></h2><ul><li><a href={hasSession ? '/#overview' : '/#login'}>{hasSession ? 'Workspace' : 'Sign in'}</a></li><li><a href={signupHref}>Sign up</a></li></ul></div>
       </nav>
       <figure className="landing-footer-chart" data-reveal data-motion>
         <figcaption><span className="landing-footer-chart-icon"><ChartNoAxesCombined size={18} /></span><strong>Cash runway example</strong><small>Sample data</small></figcaption>

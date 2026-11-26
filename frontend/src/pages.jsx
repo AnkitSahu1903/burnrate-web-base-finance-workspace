@@ -1,3 +1,4 @@
+import { monthsOfYear } from '../../shared/onboarding.js';
 import { AlertTriangle, ArrowRight, Bell, CheckCircle2, Hourglass, ShieldCheck, SlidersHorizontal, Trash2, UserPlus, Wallet } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { roles } from '../../shared/constants.js';
@@ -147,11 +148,11 @@ export function Alerts({ stats, company }) {
   </>;
 }
 
-export function Settings({ session, cash, replace, refreshed, notice }) {
+export function Settings({ session, cash, replace, refreshed, notice, features = { growth: true, team: true } }) {
   const { user, company } = session;
   const isAdmin = user.role === 'admin';
   const [version, setVersion] = useState(0);
-  const team = useData(isAdmin ? '/team' : null, version);
+  const team = useData(isAdmin && features.growth ? '/team' : null, version);
   const ownerId = team.data?.ownerId ?? company.ownerId;
   const isOwner = ownerId === user.id;
   const [error, setError] = useState('');
@@ -259,12 +260,13 @@ export function Settings({ session, cash, replace, refreshed, notice }) {
         <form className="form-stack" onSubmit={(event) => save(event, 'Workspace settings saved.')}>
           <label>Company name<input name="name" defaultValue={company.name} maxLength={80} required disabled={!isAdmin} /></label>
           <label>Base currency<input value={company.currency} readOnly /></label>
+          {company.financialYearStart && <label>Financial year starts in<input value={monthsOfYear[company.financialYearStart - 1]} readOnly /></label>}
           <label>Workspace time zone<select name="timeZone" defaultValue={company.timeZone || 'UTC'} disabled={!isAdmin}>
             <option value="UTC">UTC</option><option value="Asia/Kolkata">India Standard Time</option>
           </select></label>
-          <label>Runway alert threshold (months)<input name="threshold" type="number" min="1" max="36" step="0.1" defaultValue={company.threshold} required disabled={!isAdmin} /></label>
+          {features.growth && <><label>Runway alert threshold (months)<input name="threshold" type="number" min="1" max="36" step="0.1" defaultValue={company.threshold} required disabled={!isAdmin} /></label>
           <p>Get an alert when projected runway falls below this number of months.</p>
-          <label className="checkbox-label"><input type="checkbox" name="runwayEmail" defaultChecked={company.runwayEmail} disabled={!isAdmin || company.demo} /> Email the workspace owner when runway goes below the threshold</label>
+          <label className="checkbox-label"><input type="checkbox" name="runwayEmail" defaultChecked={company.runwayEmail} disabled={!isAdmin || company.demo} /> Email the workspace owner when runway goes below the threshold</label></>}
           {isAdmin && <div><button className="button primary" disabled={busy}>{busy ? 'Saving…' : 'Save settings'}</button></div>}
         </form>
       </section>
@@ -274,19 +276,19 @@ export function Settings({ session, cash, replace, refreshed, notice }) {
         {company.demo && <Forward href="#register">Create your own workspace</Forward>}
       </section>
     </div>
-    {isAdmin && <section className="panel team-panel"><div className="panel-heading"><div><h2>Team members</h2><p>Manage access to this workspace</p></div><button className="button secondary" onClick={() => { setLink(''); setTeamError(''); setInvite(true); }}><UserPlus size={16} /> Invite member</button></div>
+    {isAdmin && features.growth && <section className="panel team-panel"><div className="panel-heading"><div><h2>Team members</h2><p>Manage access to this workspace</p></div><button className="button secondary" onClick={() => { setLink(''); setTeamError(''); setInvite(true); }}><UserPlus size={16} /> Invite member</button></div>
       {(team.error || (teamError && !invite && !remove && !transfer)) && <div className="panel-padding"><ErrorBox>{team.error || teamError}</ErrorBox></div>}
       <div className="table-scroll"><table><thead><tr><th>Member</th><th>Status</th><th>Role</th><th><span className="sr-only">Team actions</span></th></tr></thead><tbody>{team.data?.members.map((member) => <tr key={member.id}>
         <td><strong>{member.name || member.email}</strong>{member.name && <small className="table-note">{company.demo && member.id === user.id ? 'Demo account' : member.email}</small>}</td>
         <td>{member.verified ? <span className="member-active"><CheckCircle2 size={14} /> Active</span> : 'Invited'}</td>
-        <td>{member.id === ownerId ? 'Owner' : member.role === 'admin' && !isOwner ? roles.admin : <select aria-label={`Role for ${member.name || member.email}`} value={member.role} disabled={busy} onChange={(e) => updateMember(member, 'PATCH', { role: e.target.value })}>{isOwner && <option value="admin">{roles.admin}</option>}<option value="finance">{roles.finance}</option><option value="viewer">{roles.viewer}</option></select>}</td>
-        <td>{isOwner && member.id !== ownerId && member.role === 'admin' && member.verified && <button className="button secondary" onClick={() => { setTeamError(''); setTransfer(member); }}>Transfer ownership</button>}
+        <td>{member.id === ownerId ? 'Owner' : member.role === 'admin' && !isOwner ? roles.admin : <select aria-label={`Role for ${member.name || member.email}`} value={member.role} disabled={busy} onChange={(e) => updateMember(member, 'PATCH', { role: e.target.value })}>{features.team && isOwner && <option value="admin">{roles.admin}</option>}<option value="finance">{roles.finance}</option>{features.team && <option value="viewer">{roles.viewer}</option>}</select>}</td>
+        <td>{features.team && isOwner && member.id !== ownerId && member.role === 'admin' && member.verified && <button className="button secondary" onClick={() => { setTeamError(''); setTransfer(member); }}>Transfer ownership</button>}
           {member.id !== ownerId && (member.role !== 'admin' || isOwner) && <button className="icon-button" aria-label={`Remove ${member.name || member.email}`} onClick={() => { setTeamError(''); setRemove(member); }}><Trash2 size={16} /></button>}</td>
       </tr>)}</tbody></table></div>
     </section>}
     {invite && <Modal title={link ? 'Share invitation link' : 'Invite a team member'} description={link ? 'The recipient can join using this link within 24 hours.' : 'Finance can edit transactions. Viewers can read dashboards and download reports.'} close={() => setInvite(null)}>
       {link ? <div className="form-stack"><label>Invitation link<input value={link} readOnly onFocus={(e) => e.target.select()} /></label><div className="modal-actions"><button className="button secondary" onClick={() => setInvite(null)}>Done</button><button className="button primary" onClick={async () => { try { await navigator.clipboard.writeText(link); notice('Invitation link copied.'); } catch { setTeamError('Select and copy the invitation link above.'); } }}>Copy link</button></div><ErrorBox>{teamError}</ErrorBox></div> :
-        <form className="form-stack" onSubmit={inviteMember}><label>Email<input type="email" name="email" required maxLength={254} /></label><label>Role<select name="role"><option value="finance">Finance team</option><option value="viewer">Viewer</option>{isOwner && <option value="admin">Admin</option>}</select></label>
+        <form className="form-stack" onSubmit={inviteMember}><label>Email<input type="email" name="email" required maxLength={254} /></label><label>Role<select name="role"><option value="finance">Finance team</option>{features.team && <option value="viewer">Viewer</option>}{features.team && isOwner && <option value="admin">Admin</option>}</select></label>
           {!company.demo && <label className="checkbox-label"><input type="checkbox" name="sendEmail" /> Send by email if email delivery is configured</label>}
           <ErrorBox>{teamError}</ErrorBox><div className="modal-actions"><button className="button secondary" type="button" onClick={() => setInvite(null)}>Cancel</button><button className="button primary" disabled={busy}>{busy ? 'Creating…' : 'Create invitation'} <ArrowRight size={16} /></button></div></form>}
     </Modal>}

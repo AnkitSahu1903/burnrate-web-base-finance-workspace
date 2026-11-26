@@ -1,0 +1,88 @@
+export const trialDays = 7;
+export const trialDuration = trialDays * 86_400_000;
+export const billingCycles = ['monthly', 'yearly'];
+
+export const plans = [
+  {
+    id: 'starter', name: 'Starter', title: 'Track your cash', seats: 1,
+    description: 'For solo founders who want to see where their money goes.',
+    monthly: 499, yearly: 399,
+    includes: 'Core features',
+    highlights: [
+      'Income and expense ledger with search and filters',
+      'Bank statement imports with suggested categories',
+      'Cash balance, cash movement by category, and monthly burn',
+      'Baseline runway estimate',
+    ],
+  },
+  {
+    id: 'growth', name: 'Growth', title: 'Plan your runway', seats: 3,
+    description: 'For startups deciding when to hire, spend, or raise.',
+    monthly: 999, yearly: 799, recommended: true,
+    includes: 'Everything in Starter, plus',
+    highlights: [
+      'Monthly and quarterly cash-flow trends',
+      'Preset and custom runway scenarios',
+      'In-app alerts and optional low-runway emails for the owner',
+      'Filtered PDF and Excel reports',
+    ],
+  },
+  {
+    id: 'team', name: 'Team', title: 'Manage team access', seats: 10,
+    description: 'For finance teams that share reports and need control over who can make changes.',
+    monthly: 1499, yearly: 1199,
+    includes: 'Everything in Growth, plus',
+    highlights: [
+      'Admin, finance, and read-only permissions',
+      'Recent transaction activity log',
+      'Password-protected PDF exports',
+      'Workspace ownership transfer',
+    ],
+  },
+];
+
+export const seatLimit = (seats) => seats === 1 ? '1' : `Up to ${seats}`;
+
+export const planComparison = [
+  ['Cash tracking', [
+    ['Users per workspace', plans.map(({ seats }) => seatLimit(seats))],
+    ['Income, expenses, funding, loans, and internal transfers', [true, true, true]],
+    ['Ledger search and filters by date, category, and type', [true, true, true]],
+    ['CSV template and bank statement import (CSV, XLSX, text-based PDF)', [true, true, true]],
+    ['Import validation, suggested categories, and review before saving', [true, true, true]],
+    ['Closing cash balance adjustment and cash movement by category', [true, true, true]],
+    ['Month-to-date burn and baseline runway estimate', [true, true, true]],
+  ]],
+  ['Runway planning and reporting', [
+    ['Monthly and quarterly cash-flow analytics', [false, true, true]],
+    ['±15% expense presets and custom expense and income scenarios', [false, true, true]],
+    ['Low-runway and high-spending alerts in the app', [false, true, true]],
+    ['Optional email when runway falls below the owner’s threshold', [false, true, true]],
+    ['PDF and Excel exports by period and transaction type', [false, true, true]],
+  ]],
+  ['Team access and controls', [
+    ['Invite teammates', [false, 'Finance users', 'Admin, finance, viewer']],
+    ['Recent transaction activity log and ownership transfer', [false, false, true]],
+    ['Password-protected PDF exports', [false, false, true]],
+  ]],
+];
+
+export function planById(id) {
+  return plans.find((plan) => plan.id === id);
+}
+
+export function billingSelection(plan, cycle) {
+  return planById(plan) && billingCycles.includes(cycle) ? { plan, cycle } : null;
+}
+
+export function basePrice(selection) {
+  return planById(selection.plan)[selection.cycle] * (selection.cycle === 'yearly' ? 1200 : 100);
+}
+
+export function planAccess(plan) {
+  return { growth: plan !== 'starter', team: plan !== 'starter' && plan !== 'growth' };
+}
+
+export function trialHref({ plan, cycle }) {
+  return `/#start-trial=${plan}.${cycle}`;
+}

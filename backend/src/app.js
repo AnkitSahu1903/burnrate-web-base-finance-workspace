@@ -9,18 +9,34 @@ import { reportScopes } from '../../shared/report-scopes.js';
 import { classifyTransaction, fallbackCategory } from '../../shared/transaction-category.js';
 import { cents, choice, dateValue, earliestTransactionYear, emailAddress, entryFields, HttpError, passwordValue, profilePhoto, string } from './validation.js';
 import { Company, Entry, PendingSignup, Session, User } from './models.js';
-import { authenticate, beginSession, deliverLink, digest, endSession, hashPassword, identity, mailState, matchPassword, permit, token, tokenExpiry } from './auth.js';
+import { authenticate, authenticateAccount, beginSession, deliverLink, digest, endSession, hashPassword, identity, mailState, matchPassword, needsPasswordUpgrade, permit, token, tokenExpiry } from './auth.js';
+import { supportsTransactions, withRegistrationTransaction } from './database.js';
+import { BillingDraft } from './billing-models.js';
+import { billingRequired, selectedPlan, trialEnrollmentEnabled } from './billing-config.js';
 import { completeGoogle, finishGoogleSetup, getGoogleSetup, googleEnabled, startGoogle } from './google-auth.js';
 import { activeEntries, operatingEntries, summarize } from './analytics.js';
 import { createDemo } from './demo.js';
 import { buildReport, reportHistory, sendExcel } from './reports.js';
 import { sendPdf } from './report-pdf.js';
 import { queueRunwayEmail } from './notifications.js';
+import { planById } from '../../shared/billing.js';
+import { workspaceAccess, requireWorkspaceAccess, requirePlanFeature } from './billing-access.js';
+import { registerBillingRoutes, registerCashfreeCallbacks } from './billing-routes.js';
 import { registerIntegrationRoutes } from './integrations.js';
 
 const wrap = (handler) => (req, res, next) => Promise.resolve().then(() => handler(req, res, next)).catch(next);
 const deny = (status, message, code) => { throw new HttpError(status, message, code); };
 const auth = wrap(authenticate);
+const accountAuth = wrap(authenticateAccount);
+const workspaceAuth = wrap(async (req, res, next) => {
+  await authenticate(req, res, () => {});
+  req.access = await workspaceAccess(req.company);
+  requireWorkspaceAccess(req.access);
+  next();
+});
+const withFeature = (feature) => (req, _res, next) => {
+  try { requirePlanFeature(req.access, feature); next(); } catch (error) { next(error); }
+};
 const admin = permit('admin');
 const editor = permit('admin', 'finance');
 const isProd = () => process.env.NODE_ENV === 'production';
@@ -90,7 +106,10 @@ async function changeTeam(req, change) {
   try {
     const user = await User.findOne({ _id: req.user._id, company: company._id, role: 'admin', verified: true }).lean();
     if (!user) deny(403, 'Only administrators can manage the team.');
-    return await change(company, String(company.owner) === String(user._id));
+    const access = await workspaceAccess(company);
+    requireWorkspaceAccess(access);
+    requirePlanFeature(access, 'growth');
+    return await change(company, String(company.owner) === String(user._id), access);
   } finally {
     await Company.updateOne({ _id: company._id, teamLock: marker }, { $unset: { teamLock: '', teamLockUntil: '' } });
   }
@@ -129,17 +148,19 @@ export function createApp() {
   const proxy = process.env.TRUST_PROXY || (process.env.RENDER === 'true' ? '1' : '');
   if (proxy) app.set('trust proxy', /^\d+$/.test(proxy) ? Number(proxy) : proxy);
   app.use((req, res, next) => {
+    const cashfree = req.path === '/checkout';
     res.set({
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'X-Frame-Options': 'DENY',
-      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'Content-Security-Policy': `default-src 'self'; script-src 'self'${cashfree ? ' https://sdk.cashfree.com' : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'${cashfree ? " https://payments.cashfree.com https://sandbox.cashfree.com; connect-src 'self' https://*.cashfree.com; frame-src https://*.cashfree.com" : ''}`,
     });
     if (isProd() && req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
   const api = express.Router();
   app.use('/api', api);
+  registerCashfreeCallbacks(api, wrap);
   api.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
     const supplied = req.get('origin');
@@ -155,17 +176,26 @@ export function createApp() {
   const deliveryLimit = limit(15 * 60_000, 8, addressKey);
   const recoveryLimit = limit(15 * 60_000, 4, addressKey);
 
-  api.get('/health', (_req, res) => res.status(mongoose.connection.readyState === 1 ? 200 : 503).json({
-    status: mongoose.connection.readyState === 1 ? 'ok' : 'unavailable',
+  api.get('/health', wrap(async (_req, res) => {
+    try {
+      if (mongoose.connection.readyState === 1) {
+        await mongoose.connection.db.command({ ping: 1 }, { timeoutMS: 2000 });
+        return res.json({ status: 'ok' });
+      }
+    } catch {
+      // A successful ping is required before reporting readiness.
+    }
+    res.status(503).json({ status: 'unavailable' });
   }));
-  api.get('/auth/options', (_req, res) => res.json({ ...mailState(), googleEnabled: googleEnabled() }));
-  api.get('/auth/me', auth, (req, res) => res.json(identity(req.company, req.user)));
+  api.get('/auth/options', (_req, res) => res.json({ ...mailState(), googleEnabled: googleEnabled(), billingRequired: billingRequired(), trialEnrollmentEnabled: trialEnrollmentEnabled() }));
+  api.get('/auth/me', accountAuth, (req, res) => res.json(identity(req.company, req.user)));
   api.post('/auth/google/start', loginLimit, wrap(startGoogle));
   api.post('/auth/google/link', loginLimit, auth, wrap(startGoogle));
   api.get('/auth/google/callback', loginLimit, wrap(completeGoogle));
   api.get('/auth/google/setup', loginLimit, wrap(getGoogleSetup));
   api.post('/auth/google/setup', loginLimit, wrap(finishGoogleSetup));
-  registerIntegrationRoutes(api, { auth, admin, limit, origin, wrap });
+  registerBillingRoutes(api, { accountAuth, wrap, limit, origin });
+  registerIntegrationRoutes(api, { auth: workspaceAuth, admin, limit, origin, wrap });
 
   api.patch('/auth/profile', auth, wrap(async (req, res) => {
     const { name, photo } = req.body;
@@ -197,61 +227,83 @@ export function createApp() {
     const input = req.body;
     const email = emailAddress(input.email);
     const name = string(input.name, 'Name', 80);
-    const companyName = string(input.company, 'Company name', 80);
-    const currency = choice(input.currency || 'USD', currencies, 'currency');
-    // Older clients still supply a password for their pending verification request.
-    const password = input.password === undefined ? undefined : await hashPassword(passwordValue(input.password));
+    const trial = input.trial ? selectedPlan(input.trial) : null;
+    if (trial && !trialEnrollmentEnabled()) deny(503, 'Trial enrollment is currently unavailable.', 'BILLING_UNAVAILABLE');
+    if (!trial && billingRequired()) deny(400, 'Choose a plan to create a BurnRate account.', 'PLAN_REQUIRED');
+    if (trial && !(await supportsTransactions())) deny(503, 'Trial signup requires a MongoDB replica set.', 'BILLING_UNAVAILABLE');
+    const companyName = trial ? undefined : string(input.company, 'Company name', 80);
+    const currency = trial ? undefined : choice(input.currency || 'USD', currencies, 'currency');
+    const password = trial || input.password !== undefined ? await hashPassword(passwordValue(input.password)) : undefined;
     if (isProd() && !mailState().mail) deny(503, 'Email verification is unavailable.');
     const value = token();
     if (await User.exists({ email, verified: true })) return res.status(201).json({ delivered: true });
-    await PendingSignup.create({ email, name, companyName, currency, password, tokenHash: digest(value), expiresAt: tokenExpiry() });
-    res.status(201).json(await deliverLink({ email, action: 'verify', value, appOrigin: origin(req) }));
+    await PendingSignup.create({ email, name, companyName, currency, password, ...(trial && { trial }), tokenHash: digest(value), expiresAt: tokenExpiry() });
+    res.status(201).json(await deliverLink({ email, action: trial ? 'verify-trial' : 'verify', value, appOrigin: origin(req) }));
   }));
 
   api.post('/auth/resend', loginLimit, deliveryLimit, wrap(async (req, res) => {
     const email = emailAddress(req.body.email);
     const password = passwordValue(req.body.password);
-    const candidate = await PendingSignup.findOne({ email, password: { $exists: true }, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1, _id: -1 });
-    const user = candidate ?? await User.findOne({ email, verified: false, password: { $exists: true } });
+    const candidate = await PendingSignup.findOne({ email, password: { $exists: true }, expiresAt: { $gt: new Date() } })
+      .sort({ createdAt: -1, _id: -1 }).select('+password +tokenHash');
+    const user = candidate ?? await User.findOne({ email, verified: false, password: { $exists: true } }).select('+password +tokenHash');
     if (!(await matchPassword(password, user?.password))) deny(401, 'Check your email and password.');
     const value = token();
     const updated = candidate
       ? await PendingSignup.updateOne({ _id: candidate._id, tokenHash: candidate.tokenHash }, { tokenHash: digest(value), expiresAt: tokenExpiry() })
       : await User.updateOne({ _id: user._id, verified: false, tokenHash: user.tokenHash }, { tokenHash: digest(value), tokenExpires: tokenExpiry() });
     if (!updated.modifiedCount) deny(409, 'The verification request changed. Try again.');
-    res.json(await deliverLink({ email, action: 'verify', value, appOrigin: origin(req) }));
+    res.json(await deliverLink({ email, action: candidate?.trial?.plan ? 'verify-trial' : 'verify', value, appOrigin: origin(req) }));
   }));
 
   api.post('/auth/verify', loginLimit, wrap(async (req, res) => {
     const value = string(req.body.token, 'Verification token', 64, 64);
-    const password = await hashPassword(passwordValue(req.body.password));
-    const candidate = await PendingSignup.findOneAndDelete({ tokenHash: digest(value), expiresAt: { $gt: new Date() } }).lean();
-    if (candidate) {
-      const { email, name, companyName, currency } = candidate;
-      const existing = await User.findOne({ email }).select('_id verified').lean();
-      if (existing?.verified) deny(400, 'This verification link is invalid or expired.');
-      const owner = existing?._id ?? new mongoose.Types.ObjectId();
-      const company = await Company.create({ name: companyName, currency, owner });
-      let user;
-      try {
-        user = await User.findOneAndUpdate({ email, verified: false }, {
-          $set: { name, password, verified: true, company: company._id, role: 'admin' },
-          $setOnInsert: { _id: owner }, $unset: { tokenHash: '', tokenExpires: '', expiresAt: '' },
-        }, { upsert: true, new: true });
-      } catch (error) {
-        await Company.deleteOne({ _id: company._id });
-        if (error.code === 11000) deny(400, 'This verification link is invalid or expired.');
-        throw error;
+    const tokenHash = digest(value);
+    const preview = await PendingSignup.findOne({ tokenHash, expiresAt: { $gt: new Date() } }).select('trial').lean();
+    const trial = preview?.trial?.plan ? selectedPlan(preview.trial) : null;
+    const password = trial ? null : await hashPassword(passwordValue(req.body.password));
+    const { user, company } = await withRegistrationTransaction(async (session) => {
+      const now = new Date();
+      const candidate = await PendingSignup.findOneAndDelete({ tokenHash, expiresAt: { $gt: now } }, { session }).select('+password').lean();
+      if (candidate) {
+        const { email, name, companyName, currency } = candidate;
+        const existing = await User.findOne({ email }).select('_id verified').session(session).lean();
+        if (existing?.verified) deny(400, 'This verification link is invalid or expired.');
+        const owner = existing?._id ?? new mongoose.Types.ObjectId();
+        if (trial && candidate.trial?.plan) {
+          const user = await User.findOneAndUpdate({ _id: owner, email, verified: false }, {
+            $set: { name, password: candidate.password, verified: true, role: 'admin', trialAccount: true },
+            $unset: { company: '', tokenHash: '', tokenExpires: '', expiresAt: '' },
+          }, { upsert: true, new: true, session });
+          await BillingDraft.updateOne({ user: owner }, { $set: { selection: trial } }, { upsert: true, session });
+          await PendingSignup.deleteMany({ email }, { session });
+          return { user, company: null };
+        }
+        if (!password) deny(400, 'This verification link is invalid or expired.');
+        const company = await new Company({ name: companyName, currency, owner }).save({ session });
+        let user;
+        try {
+          user = await User.findOneAndUpdate({ _id: owner, email, verified: false }, {
+            $set: { name, password, verified: true, company: company._id, role: 'admin' },
+            $unset: { tokenHash: '', tokenExpires: '', expiresAt: '' },
+          }, { upsert: true, new: true, runValidators: true, session });
+        } catch (error) {
+          if (error.code !== 11000) throw error;
+          if (!session) await Company.deleteOne({ _id: company._id });
+          deny(400, 'This verification link is invalid or expired.');
+        }
+        await PendingSignup.deleteMany({ email }, { session });
+        return { user, company };
       }
-      await PendingSignup.deleteMany({ email });
-      return res.json({ verified: true, ...await beginSession(req, res, user, company) });
-    }
-    const user = await User.findOneAndUpdate({
-      tokenHash: digest(value), tokenExpires: { $gt: new Date() }, verified: false, password: { $exists: true },
-    }, { $set: { verified: true, password }, $unset: { tokenHash: '', tokenExpires: '' } }, { new: true });
-    if (!user) deny(400, 'This verification link is invalid or expired.');
-    const company = await Company.findById(user.company);
-    if (!company || (company.demo && +company.expiresAt <= Date.now())) deny(400, 'This workspace has expired.');
+      if (!password) deny(400, 'This verification link is invalid or expired.');
+      const user = await User.findOneAndUpdate({
+        tokenHash, tokenExpires: { $gt: now }, verified: false, password: { $exists: true },
+      }, { $set: { verified: true, password }, $unset: { tokenHash: '', tokenExpires: '' } }, { new: true, session });
+      if (!user) deny(400, 'This verification link is invalid or expired.');
+      const company = await Company.findById(user.company).session(session);
+      if (!company || (company.demo && +company.expiresAt <= Date.now())) deny(400, 'This workspace has expired.');
+      return { user, company };
+    }, { required: Boolean(trial) });
     res.json({ verified: true, ...await beginSession(req, res, user, company) });
   }));
 
@@ -262,7 +314,7 @@ export function createApp() {
     const user = await User.findOneAndUpdate({ email, verified: true, password: { $exists: true }, expiresAt: null }, {
       $set: { resetHash: digest(value), resetExpires: new Date(Date.now() + 30 * 60_000) },
     });
-    const delivery = () => deliverLink({ email, action: 'reset', value, appOrigin: origin(req) });
+    const delivery = () => deliverLink({ email, action: 'reset', value, appOrigin: origin(req), company: user.company });
     if (user && !isProd() && !mailState().mail) return res.status(202).json(await delivery());
     if (user) void delivery().catch(() => console.error('Password recovery email delivery failed.'));
     res.status(202).json({ delivered: true });
@@ -294,12 +346,16 @@ export function createApp() {
   api.post('/auth/login', loginLimit, passwordLimit, wrap(async (req, res) => {
     const email = emailAddress(req.body.email);
     const password = passwordValue(req.body.password);
-    const user = await User.findOne({ email });
-    const candidate = user?.verified ? null : await PendingSignup.findOne({ email, password: { $exists: true }, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1, _id: -1 }).select('password');
+    const user = await User.findOne({ email }).select('+password');
+    const candidate = user?.verified ? null : await PendingSignup.findOne({ email, password: { $exists: true }, expiresAt: { $gt: new Date() } })
+      .sort({ createdAt: -1, _id: -1 }).select('+password');
     if (!(await matchPassword(password, candidate?.password ?? user?.password))) deny(401, 'Check your email and password.');
     if (!user?.verified) deny(403, 'Verify your email to continue.', 'UNVERIFIED');
-    const company = await Company.findById(user.company);
-    if (!company) deny(401, 'Your workspace is unavailable.');
+    const company = user.company ? await Company.findById(user.company) : null;
+    if ((!company && (user.company || !user.trialAccount)) || (company?.demo && +company.expiresAt <= Date.now())) deny(401, 'Your workspace is unavailable.');
+    if (needsPasswordUpgrade(user.password)) {
+      await User.updateOne({ _id: user._id, password: user.password }, { $set: { password: await hashPassword(password) } });
+    }
     res.json(await beginSession(req, res, user, company));
   }));
 
@@ -308,10 +364,16 @@ export function createApp() {
     res.sendStatus(204);
   }));
 
-  api.get('/analytics', auth, wrap(async (req, res) => res.json(await summarize(req.company, monthCount(req.query.months)))));
-  api.get('/alerts', auth, wrap(async (req, res) => res.json({ alerts: (await summarize(req.company, 3)).alerts })));
+  api.get('/analytics', workspaceAuth, wrap(async (req, res) => {
+    const months = monthCount(req.query.months);
+    const stats = await summarize(req.company, req.access.growth ? months : 3);
+    if (req.access.growth) return res.json(stats);
+    const { trend, scenarios, alerts, previous, forecast: { target, ...forecast }, ...baseline } = stats;
+    res.json({ ...baseline, forecast });
+  }));
+  api.get('/alerts', workspaceAuth, withFeature('growth'), wrap(async (req, res) => res.json({ alerts: (await summarize(req.company, 3)).alerts })));
 
-  api.get('/transactions', auth, wrap(async (req, res) => {
+  api.get('/transactions', workspaceAuth, wrap(async (req, res) => {
     const { q, type, category, from, to } = req.query;
     const conditions = { company: req.company._id, ...activeEntries };
     if (type) conditions.type = choice(type, ['expense', 'income'], 'transaction type');
@@ -344,7 +406,7 @@ export function createApp() {
     res.json({ records: records.map(row), total, page, size, totals: { income, expense, netChange: income - expense }, cashMovement });
   }));
 
-  api.get('/transactions/activity', auth, wrap(async (req, res) => {
+  api.get('/transactions/activity', workspaceAuth, withFeature('team'), wrap(async (req, res) => {
     const activity = await Entry.aggregate([
       { $match: { company: req.company._id, 'activity.0': { $exists: true } } },
       { $project: { description: 1, activity: 1 } },
@@ -353,7 +415,7 @@ export function createApp() {
     res.json({ activity: activity.map((entry) => ({ id: String(entry._id), description: entry.description, ...entry.activity })) });
   }));
 
-  api.post('/transactions', auth, editor, wrap(async (req, res) => {
+  api.post('/transactions', workspaceAuth, editor, wrap(async (req, res) => {
     const saved = await Entry.create({
       ...entryFields(req.body, req.company), company: req.company._id, expiresAt: req.company.expiresAt,
       createdBy: actorOf(req.user), activity: [eventFor(req.user, 'created')], revision: 0,
@@ -362,7 +424,7 @@ export function createApp() {
     res.status(201).json(row(saved));
   }));
 
-  api.patch('/transactions/:id', auth, editor, wrap(async (req, res) => {
+  api.patch('/transactions/:id', workspaceAuth, editor, wrap(async (req, res) => {
     const scope = { _id: id(req.params.id), company: req.company._id, ...activeEntries };
     const previous = await Entry.findOne(scope).lean();
     if (!previous) deny(404, 'Transaction not found.');
@@ -377,7 +439,7 @@ export function createApp() {
     res.json(row(saved));
   }));
 
-  api.delete('/transactions/:id', auth, editor, wrap(async (req, res) => {
+  api.delete('/transactions/:id', workspaceAuth, editor, wrap(async (req, res) => {
     const removed = await Entry.findOneAndUpdate({ _id: id(req.params.id), company: req.company._id, ...activeEntries }, {
       $set: { deletedAt: new Date(), updatedBy: actorOf(req.user) }, $inc: { revision: 1 }, $push: { activity: eventFor(req.user, 'deleted') },
     });
@@ -386,7 +448,7 @@ export function createApp() {
     res.sendStatus(204);
   }));
 
-  api.post('/transactions/import', auth, editor, wrap(async (req, res) => {
+  api.post('/transactions/import', workspaceAuth, editor, wrap(async (req, res) => {
     let records;
     try {
       records = parse(string(req.body.csv, 'CSV', 500_000), {
@@ -410,7 +472,7 @@ export function createApp() {
     res.json(await saveImportedEntries(req, entries, { batchId }));
   }));
 
-  api.post('/transactions/import/bank', auth, editor, wrap(async (req, res) => {
+  api.post('/transactions/import/bank', workspaceAuth, editor, wrap(async (req, res) => {
     const { records } = req.body;
     if (!Array.isArray(records) || !records.length || records.length > 1000) {
       deny(400, 'Include 1–1,000 transactions per bank import.');
@@ -429,12 +491,13 @@ export function createApp() {
     res.json(await saveImportedEntries(req, entries, { bank: true }));
   }));
 
-  api.patch('/company', auth, admin, wrap(async (req, res) => {
+  api.patch('/company', workspaceAuth, admin, wrap(async (req, res) => {
     const { name, cash, cashAsOf, threshold, currency, timeZone, runwayEmail } = req.body;
     const patch = {};
     if (name !== undefined) patch.name = string(name, 'Company name', 80);
     if (timeZone !== undefined) patch.timeZone = choice(timeZone, workspaceTimeZones, 'time zone');
     if (runwayEmail !== undefined) {
+      if (runwayEmail) requirePlanFeature(req.access, 'growth');
       if (typeof runwayEmail !== 'boolean') deny(400, 'Choose whether to send runway emails.');
       if (runwayEmail && isProd() && !mailState().mail) deny(503, 'Runway email delivery is unavailable.');
       patch.runwayEmail = runwayEmail;
@@ -446,6 +509,7 @@ export function createApp() {
       if (patch.cashAsOf > today) deny(400, 'Cash balance date must be today or earlier.');
     }
     if (threshold !== undefined) {
+      requirePlanFeature(req.access, 'growth');
       patch.threshold = Number(threshold);
       if (typeof threshold === 'boolean' || !Number.isFinite(patch.threshold) || patch.threshold < 1 || patch.threshold > 36) {
         deny(400, 'Set an alert threshold from 1 to 36 months.');
@@ -460,18 +524,22 @@ export function createApp() {
     res.json(identity(company, req.user));
   }));
 
-  api.get('/team', auth, admin, wrap(async (req, res) => {
+  api.get('/team', workspaceAuth, withFeature('growth'), admin, wrap(async (req, res) => {
     const members = await User.find({ company: req.company._id }).select('email name role verified').sort({ createdAt: 1 }).lean();
     res.json({ ownerId: String(req.company.owner), members: members.map(({ _id, ...fields }) => ({ id: String(_id), ...fields })) });
   }));
 
-  api.post('/team/invite', auth, admin, loginLimit, wrap(async (req, res) => {
+  api.post('/team/invite', workspaceAuth, withFeature('growth'), admin, loginLimit, wrap(async (req, res) => {
     const email = emailAddress(req.body.email);
     const role = choice(req.body.role, ['admin', 'finance', 'viewer'], 'role');
     const value = token();
     const fields = { role, tokenHash: digest(value), tokenExpires: tokenExpiry() };
-    await changeTeam(req, async (company, owner) => {
+    await changeTeam(req, async (company, owner, access) => {
       const existing = await User.findOne({ company: company._id, email }).select('_id role').lean();
+      if (!access.team && role !== 'finance') requirePlanFeature(access, 'team');
+      if (!existing && access.plan && await User.countDocuments({ company: company._id }) >= planById(access.plan).seats) {
+        deny(409, 'Your plan has reached its workspace user limit.', 'TEAM_LIMIT');
+      }
       if ((role === 'admin' || existing?.role === 'admin') && !owner) deny(403, 'Only the owner can manage administrators.');
       await User.updateOne({ company: company._id, email, verified: false, password: { $exists: false } },
         { $set: fields, $setOnInsert: { expiresAt: company.expiresAt } }, { upsert: true });
@@ -479,14 +547,15 @@ export function createApp() {
     const localLink = new URL('/', origin(req));
     localLink.hash = `invite=${value}`;
     const delivery = req.company.demo || !req.body.sendEmail ? { link: localLink.href, delivered: false } : (
-      await deliverLink({ email, action: 'invite', value, appOrigin: origin(req) })
+      await deliverLink({ email, action: 'invite', value, appOrigin: origin(req), company: req.company._id })
     );
     res.status(201).json(delivery);
   }));
 
-  api.patch('/team/:id', auth, admin, wrap(async (req, res) => {
+  api.patch('/team/:id', workspaceAuth, admin, wrap(async (req, res) => {
     const role = choice(req.body.role, ['admin', 'finance', 'viewer'], 'role');
-    const updated = await changeTeam(req, async (company, owner) => {
+    const updated = await changeTeam(req, async (company, owner, access) => {
+      if (!access.team && role !== 'finance') requirePlanFeature(access, 'team');
       const member = await User.findOne({ _id: id(req.params.id), company: company._id });
       if (!member) deny(404, 'Team member not found.');
       if (String(member._id) === String(company.owner)) deny(403, 'Transfer ownership before changing the owner’s role.');
@@ -497,7 +566,7 @@ export function createApp() {
     res.json({ id: updated.id, role: updated.role });
   }));
 
-  api.delete('/team/:id', auth, admin, wrap(async (req, res) => {
+  api.delete('/team/:id', workspaceAuth, admin, wrap(async (req, res) => {
     await changeTeam(req, async (company, owner) => {
       const member = await User.findOne({ _id: id(req.params.id), company: company._id });
       if (!member) deny(404, 'Team member not found.');
@@ -509,8 +578,9 @@ export function createApp() {
     res.sendStatus(204);
   }));
 
-  api.post('/team/:id/ownership', auth, admin, wrap(async (req, res) => {
-    const company = await changeTeam(req, async (workspace, owner) => {
+  api.post('/team/:id/ownership', workspaceAuth, withFeature('team'), admin, wrap(async (req, res) => {
+    const company = await changeTeam(req, async (workspace, owner, access) => {
+      requirePlanFeature(access, 'team');
       if (!owner) deny(403, 'Only the current owner can transfer ownership.');
       const target = await User.findOne({ _id: id(req.params.id), company: workspace._id, role: 'admin', verified: true }).select('_id').lean();
       if (!target) deny(400, 'Choose an active administrator.');
@@ -522,9 +592,9 @@ export function createApp() {
     res.json(identity(company, req.user));
   }));
 
-  api.get('/reports/history', auth, wrap(async (req, res) => res.json(await reportHistory(req.company))));
+  api.get('/reports/history', workspaceAuth, withFeature('growth'), wrap(async (req, res) => res.json(await reportHistory(req.company))));
 
-  api.get('/reports/:format', auth, wrap(async (req, res) => {
+  api.get('/reports/:format', workspaceAuth, withFeature('growth'), wrap(async (req, res) => {
     const format = choice(req.params.format, ['pdf', 'xlsx'], 'report format');
     const now = new Date();
     const day = businessDay(req.company, now);
@@ -532,6 +602,7 @@ export function createApp() {
     const months = req.query.months === 'all' ? 'all' : monthCount(req.query.months, 1, maxMonths);
     const scope = choice(req.query.scope ?? 'all', Object.keys(reportScopes), 'transaction scope');
     const encrypted = choice(req.query.encrypted ?? 'false', ['true', 'false'], 'report encryption') === 'true';
+    if (encrypted) requirePlanFeature(req.access, 'team');
     if (encrypted && format !== 'pdf') deny(400, 'Password protection is available for PDF reports.');
     const report = await buildReport(req.company, months, now, scope);
     if (res.destroyed) return;

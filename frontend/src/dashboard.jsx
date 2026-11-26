@@ -38,9 +38,9 @@ function ScenarioPreview({ scenarios, target }) {
   </div>;
 }
 
-function ForecastBanner({ stats, company }) {
+function ForecastBanner({ stats, company, growth }) {
   const { forecast } = stats;
-  const { gap, months: target } = forecast.target;
+  const { gap = null, months: target } = forecast.target ?? {};
   const cashFlow = forecast.net === null ? null : -forecast.net;
   const thresholdLabel = gap < 0 ? 'Below threshold' : gap === 0 ? 'At threshold' : 'Above threshold';
   const message = cashFlow === null ? 'Record operating transactions for a forecast.' :
@@ -52,9 +52,9 @@ function ForecastBanner({ stats, company }) {
       </div>
       <div className="runway-value">{forecast.months === null ? runwayLabel(forecast) : <>{forecast.months.toFixed(1)} <span>months</span></>}</div>
       <p>{message}{forecast.provisional && ' Based on this month’s pace.'}{gap !== null && ` Alert threshold ${target} months.`}</p>
-      <a className="button runway-button" href="#runway">View forecast <ArrowRight size={16} /></a>
+      {growth && <a className="button runway-button" href="#runway">View forecast <ArrowRight size={16} /></a>}
     </div>
-    {forecast.net !== null && <ScenarioPreview scenarios={stats.scenarios} target={target} />}
+    {growth && forecast.net !== null && <ScenarioPreview scenarios={stats.scenarios} target={target} />}
   </section>;
 }
 
@@ -112,12 +112,12 @@ export function Trends({ stats, currency, months, setMonths, quarterly = false }
   </section>;
 }
 
-export function Categories({ stats, currency, bar = false }) {
+export function Categories({ stats, currency, bar = false, growth = true }) {
   const animate = useChartMotion();
   const values = stats.categories;
   const total = stats.current.expense;
   return <section className="panel category-panel">
-    <div className="panel-heading"><div><h2>Spend by category</h2><p>This month’s expense breakdown</p></div>{!bar && <Forward href="#analytics">Details</Forward>}</div>
+    <div className="panel-heading"><div><h2>Spend by category</h2><p>This month’s expense breakdown</p></div>{growth && !bar && <Forward href="#analytics">Details</Forward>}</div>
     {values.length === 0 ? <Empty title="No expenses this month">Add an expense to see the breakdown.</Empty> : <>
       {bar ? <div className="trend-chart" role="img" aria-label="Bar chart of this month's spending by category"><ResponsiveContainer width="100%" height="100%"><BarChart data={values} margin={{ top: 8, left: -10, right: 10, bottom: 0 }}>
         <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 5" />
@@ -137,16 +137,16 @@ export function Categories({ stats, currency, bar = false }) {
   </section>;
 }
 
-export function Dashboard({ stats, company, months, setMonths, recent, canEdit, open, edit }) {
+export function Dashboard({ stats, company, months, setMonths, recent, canEdit, open, edit, features }) {
   const { currency } = company;
   const { cash } = stats;
   const currentFlow = -stats.current.net;
   return <>
     <PageTitle title="Financial overview" description="Track spending, monitor cash, and plan your runway.">
-      <a className="button secondary" href="#reports"><ArrowDownToLine size={16} /> Reports</a>
+      {features.growth && <a className="button secondary" href="#reports"><ArrowDownToLine size={16} /> Reports</a>}
       {canEdit && <button className="button primary" onClick={() => open({ kind: 'entry' })}><Plus size={18} /> Add transaction</button>}
     </PageTitle>
-    <ForecastBanner stats={stats} company={company} />
+    <ForecastBanner stats={stats} company={company} growth={features.growth} />
     <section className="snapshot">
       <div className="snapshot-heading"><h2>Monthly snapshot</h2><span><CalendarDays size={14} />{dateLabel(stats.current.month, { month: 'long', year: 'numeric' })}</span></div>
       <div className="metrics-grid">
@@ -156,16 +156,16 @@ export function Dashboard({ stats, company, months, setMonths, recent, canEdit, 
             <a className="metric-link" href="#transactions">Across all recorded transactions</a>
           </div>
         </Metric>
-        <Metric icon={Flame} color="orange" title="Operating expenses" value={money(stats.current.expense, currency)}><Delta current={stats.current.expense} previous={stats.previous.expense} /></Metric>
+        <Metric icon={Flame} color="orange" title="Operating expenses" value={money(stats.current.expense, currency)}>{features.growth && <Delta current={stats.current.expense} previous={stats.previous.expense} />}</Metric>
         <Metric icon={TrendingDown} color="blue" title={currentFlow < 0 ? 'Net cash burn' : 'Net cash flow'} value={<span data-flow={Math.sign(currentFlow)}>{signedMoney(currentFlow, currency)}</span>}>
           <span className="metric-detail">{currentFlow < 0 ? 'Month to date' : stats.current.count ? cashFlowLabel(currentFlow) : 'No activity this month'}</span>
         </Metric>
-        <Metric icon={CircleDollarSign} color="green" title="Operating income" value={money(stats.current.income, currency)}><Delta current={stats.current.income} previous={stats.previous.income} goodWhenUp /></Metric>
+        <Metric icon={CircleDollarSign} color="green" title="Operating income" value={money(stats.current.income, currency)}>{features.growth && <Delta current={stats.current.income} previous={stats.previous.income} goodWhenUp />}</Metric>
       </div>
     </section>
     <div className="dashboard-charts">
-      <Trends stats={stats} currency={currency} months={months} setMonths={setMonths} />
-      <Categories stats={stats} currency={currency} />
+      {features.growth && <Trends stats={stats} currency={currency} months={months} setMonths={setMonths} />}
+      <Categories stats={stats} currency={currency} growth={features.growth} />
     </div>
     <TransactionBreakdown rows={stats.transactionCategories} currency={currency} title="Cash movement by category" description="All recorded transactions" />
     <section className="panel recent-panel">

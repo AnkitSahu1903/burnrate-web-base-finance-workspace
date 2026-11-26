@@ -1,4 +1,5 @@
 import { mailState, sendMail, token } from './auth.js';
+import { workspaceAccess } from './billing-access.js';
 import { summarize } from './analytics.js';
 import { Company, User } from './models.js';
 
@@ -7,6 +8,8 @@ const canSend = () => mailState().mail && Boolean(process.env.APP_URL);
 
 export async function checkRunwayEmail(company, send = sendMail, now = new Date()) {
   if (!company?.runwayEmail || company.demo) return;
+  const access = await workspaceAccess(company, now);
+  if (!access.allowed || !access.growth) return;
   const { forecast } = await summarize(company, 3, now);
   if (forecast.target.gap === null || forecast.target.gap >= 0) {
     if (company.runwayEmailState?.episode) await Company.updateOne({ _id: company._id,
@@ -27,7 +30,9 @@ export async function checkRunwayEmail(company, send = sendMail, now = new Date(
   }, { $set: { runwayEmailState: { episode, leaseUntil } } });
   if (!claimed.modifiedCount) return;
   const link = new URL('/#runway', process.env.APP_URL || 'http://127.0.0.1:5173');
-  await send(recipient.email, 'BurnRate runway alert', `Your projected runway is below the alert threshold. Review your forecast in BurnRate.\n\n${link.href}`, `runway-${episode}-${recipient._id}`);
+  await send(recipient.email, 'BurnRate runway alert', `Your projected runway is below the alert threshold. Review your forecast in BurnRate.\n\n${link.href}`, {
+    kind: 'runway-alert', company: company._id, idempotencyKey: `runway-${episode}-${recipient._id}`,
+  });
   await Company.updateOne({ _id: company._id, 'runwayEmailState.episode': episode, 'runwayEmailState.leaseUntil': leaseUntil },
     { $set: { 'runwayEmailState.sentAt': now }, $unset: { 'runwayEmailState.leaseUntil': '' } });
 }

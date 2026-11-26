@@ -15,17 +15,21 @@ const additionalQuestions = [
 ];
 
 export function FaqPage({ overview = false }) {
-  const Title = overview ? 'h2' : 'h1';
-  return <section className={`landing-faq${overview ? ' landing-faq-overview' : ''}`} aria-labelledby="landing-faq-title">
+  return <MarketingFaq id="landing-faq-title" title="Frequently asked" accent="questions" items={overview ? questions : [...questions, ...additionalQuestions]} overview={overview} pageTitle={!overview} />;
+}
+
+export function MarketingFaq({ id, title, accent, items, overview = false, pageTitle = false }) {
+  const Title = pageTitle ? 'h1' : 'h2';
+  return <section className={`landing-faq${overview ? ' landing-faq-overview' : ''}`} aria-labelledby={id}>
     <div className="landing-wrap landing-faq-inner">
       <div className="landing-faq-lead" data-reveal data-motion>
-        <Title className={overview ? undefined : 'landing-page-title'} id="landing-faq-title">Frequently asked <span className="landing-heading-accent">questions</span></Title>
+        <Title className={pageTitle ? 'landing-page-title' : undefined} id={id}>{title} <span className="landing-heading-accent">{accent}</span></Title>
         <div className="landing-faq-orbits" aria-hidden="true">
           <OrbitRings />
           <span className="landing-faq-orbit-icon"><CircleHelp size={26} strokeWidth={1.65} /></span>
         </div>
       </div>
-      <div>{(overview ? questions : [...questions, ...additionalQuestions]).map(([question, answer]) => <details key={question} data-reveal><summary>{question}<ChevronDown size={19} /></summary><p>{answer}</p></details>)}</div>
+      <div>{items.map(([question, answer]) => <details key={question} data-reveal><summary>{question}<ChevronDown size={19} aria-hidden="true" /></summary><p>{answer}</p></details>)}</div>
     </div>
   </section>;
 }

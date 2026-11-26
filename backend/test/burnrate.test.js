@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID, scryptSync, sign } from 'node:crypto';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { once } from 'node:events';
 import ExcelJS from 'exceljs';
@@ -7,7 +7,8 @@ import mongoose from 'mongoose';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { createApp } from '../src/app.js';
 import { monthStart, project, summarize } from '../src/analytics.js';
-import { Company, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from '../src/models.js';
+import { databaseModels } from '../src/database.js';
+import { Company, EmailDelivery, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from '../src/models.js';
 import { digest, hashPassword, token } from '../src/auth.js';
 import { checkRunwayEmail } from '../src/notifications.js';
 import { businessDay, fundingCategory, moneyLocale, transferCategory } from '../../shared/finance.js';
@@ -25,7 +26,7 @@ before(async () => {
   delete process.env.RESEND_API_KEY;
   delete process.env.MAIL_FROM;
   await mongoose.connect(process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017', { dbName, serverSelectionTimeoutMS: 4000 });
-  await Promise.all([Company.init(), Entry.init(), GoogleFlow.init(), Integration.init(), PendingSignup.init(), Session.init(), User.init()]);
+  await Promise.all(databaseModels.map((model) => model.init()));
 });
 
 beforeEach(async () => {
@@ -437,8 +438,9 @@ test('a signup sets its password once at verification and can sign in again from
   const { verified, ...initialSession } = await signupClient.request('/auth/verify', 200, 'POST', verification);
   assert.equal(verified, true);
   assert.deepEqual(await signupClient.request('/auth/me', 200), initialSession);
-  const saved = await User.findOne({ email }).lean();
-  assert.match(saved.password, /^[a-f0-9]{32}:[a-f0-9]{128}$/);
+  assert.equal((await User.findOne({ email }).lean()).password, undefined);
+  const saved = await User.findOne({ email }).select('+password').lean();
+  assert.match(saved.password, /^scrypt-v1:[a-f0-9]{32}:[a-f0-9]{128}$/);
   const original = await requestLogin(signupClient, email);
   await signupClient.request('/auth/logout', 204, 'POST');
   await signupClient.request('/auth/me', 401);
@@ -447,6 +449,71 @@ test('a signup sets its password once at verification and can sign in again from
   const session = await requestLogin(returning, email.toUpperCase());
   assert.deepEqual(session, original);
   assert.deepEqual(await returning.request('/auth/me', 200), original);
+});
+
+test('failed registration rolls back the workspace and preserves the verification link on a replica set', async (t) => {
+  const topology = await mongoose.connection.db.admin().command({ hello: 1 });
+  if (!topology.setName && topology.msg !== 'isdbgrid' && !topology.serviceId) {
+    return t.skip('Multi-document transactions require a replica set or sharded cluster.');
+  }
+  const email = 'retry-signup@example.test';
+  const company = 'Retry signup workspace';
+  const client = new Client();
+  const { link } = await client.request('/auth/register', 201, 'POST', { email, name: 'Retry signup', company });
+  const verification = { token: linkToken(link), password };
+  const failedWrite = t.mock.method(User, 'findOneAndUpdate', async () => {
+    throw new Error('Simulated account write failure');
+  });
+  try {
+    await client.request('/auth/verify', 500, 'POST', verification);
+    assert.equal(await Company.countDocuments({ name: company }), 0);
+    assert.equal(await User.countDocuments({ email }), 0);
+    assert.equal(await PendingSignup.countDocuments({ email }), 1);
+  } finally {
+    failedWrite.mock.restore();
+  }
+  const saved = await client.request('/auth/verify', 200, 'POST', verification);
+  assert.equal(saved.company.name, company);
+  assert.equal(await PendingSignup.countDocuments({ email }), 0);
+});
+
+test('a verified user with an older password hash can sign in and upgrades the saved hash', async () => {
+  const company = await Company.create({ name: 'Older account' });
+  const email = 'older-hash@example.test';
+  const salt = '1'.repeat(32);
+  const oldHash = `${salt}:${scryptSync(password, salt, 64).toString('hex')}`;
+  const user = await User.create({ company: company._id, email, role: 'admin', verified: true, password: oldHash });
+  await requestLogin(new Client(), email);
+  assert.match((await User.findById(user._id).select('+password').lean()).password, /^scrypt-v1:/);
+  await requestLogin(new Client(), email);
+});
+
+test('email registration stores provider outcomes without the message or verification link', async (t) => {
+  process.env.RESEND_API_KEY = 'test-key';
+  process.env.MAIL_FROM = 'BurnRate <burnrate@example.test>';
+  t.after(() => {
+    delete process.env.RESEND_API_KEY;
+    delete process.env.MAIL_FROM;
+  });
+  const originalFetch = globalThis.fetch;
+  const email = 'email-audit@example.test';
+  let accepted = true;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url !== 'https://api.resend.com/emails') return originalFetch(url, init);
+    assert.deepEqual(JSON.parse(init.body).to, [email]);
+    return accepted ? Response.json({ id: 'test-provider-id' }) : new Response(null, { status: 422 });
+  });
+  const input = { email: email.toUpperCase(), name: 'Email audit', company: 'Email workspace' };
+  assert.deepEqual(await new Client().request('/auth/register', 201, 'POST', input), { delivered: true });
+  accepted = false;
+  await new Client().request('/auth/register', 502, 'POST', input);
+  const attempts = await EmailDelivery.find({ recipient: email }).sort({ createdAt: 1, _id: 1 }).lean();
+  assert.deepEqual(attempts.map(({ kind, status, providerStatus, providerId }) => ({ kind, status, providerStatus, providerId })), [
+    { kind: 'verification', status: 'accepted', providerStatus: 200, providerId: 'test-provider-id' },
+    { kind: 'verification', status: 'rejected', providerStatus: 422, providerId: undefined },
+  ]);
+  assert.ok(attempts.every((attempt) => !attempt.text && !attempt.link && !attempt.token));
+  assert.equal(await PendingSignup.countDocuments({ email }), 2);
 });
 
 test('funding and exclusions adjust cash, repeated CSV rows survive, and edits and deletions are audited', async () => {

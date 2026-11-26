@@ -1,0 +1,40 @@
+import { existsSync } from 'node:fs';
+import mongoose from 'mongoose';
+import { billingModels } from './billing-models.js';
+import { Company, EmailDelivery, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from './models.js';
+
+export const databaseModels = [Company, User, PendingSignup, Session, Entry, EmailDelivery, GoogleFlow, Integration, ...billingModels];
+const transactionsByDatabase = new WeakMap();
+
+export function databaseUri() {
+  if (existsSync('.env')) process.loadEnvFile('.env');
+  const { MONGODB_URI, NODE_ENV } = process.env;
+  if (NODE_ENV === 'production' && !MONGODB_URI) throw new Error('Production requires MONGODB_URI.');
+  return MONGODB_URI || 'mongodb://127.0.0.1:27017/burnrate';
+}
+
+export async function connectDatabase(uri) {
+  await mongoose.connect(uri, {
+    serverSelectionTimeoutMS: 5500, w: 'majority', journal: true,
+  });
+  return mongoose.connection.db;
+}
+
+export async function supportsTransactions() {
+  const db = mongoose.connection.db;
+  if (!transactionsByDatabase.has(db)) {
+    const topology = await db.admin().command({ hello: 1 });
+    transactionsByDatabase.set(db, Boolean(topology.setName || topology.msg === 'isdbgrid' || topology.serviceId));
+  }
+  return transactionsByDatabase.get(db);
+}
+
+export async function withRegistrationTransaction(write, { required = false } = {}) {
+  if (!(await supportsTransactions())) {
+    if (required) throw new Error('Billing requires a MongoDB replica set or sharded cluster.');
+    return write(null);
+  }
+  return mongoose.connection.transaction(write, {
+    readPreference: 'primary', writeConcern: { w: 'majority', j: true },
+  });
+}

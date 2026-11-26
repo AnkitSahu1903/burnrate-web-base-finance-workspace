@@ -89,7 +89,7 @@ npm run build
 npm start
 ```
 
-Vite builds into `frontend/dist/`, and Express serves that output and the API from one origin. For cloud deployment, use the included [Render Blueprint](render.yaml) or an equivalent Node service. Set `NODE_ENV=production`, `HOST=0.0.0.0`, an HTTPS `APP_URL` matching the live hostname, and a dedicated `MONGODB_URI`. Set `RESEND_API_KEY` and `MAIL_FROM` with a Resend-verified sender for registration, recovery, and alert emails. Production sessions use secure cookies and the demo is disabled. The Render Blueprint sets `TRUST_PROXY=1`. For other deployments, configure trusted proxy addresses or a verified hop count. Periodic alert checks pause while a hosting instance is asleep and resume at startup.
+Vite builds into `frontend/dist/`, and Express serves that output and the API from one origin. For cloud deployment, use the included [Render Blueprint](render.yaml) or an equivalent Node service. Set `NODE_ENV=production`, `HOST=0.0.0.0`, an HTTPS `APP_URL` matching the live hostname, and `MONGODB_URI` for the database that holds your existing data. For a new deployment, name a dedicated database in the URI, use TLS, and give the service account read/write access to that database. BurnRate waits for MongoDB and the application indexes before listening. Use MongoDB Atlas or a replica set for atomic creation of a workspace and its verified owner account. A standalone MongoDB instance also works for local development. Set `RESEND_API_KEY` and `MAIL_FROM` with a Resend-verified sender for registration, recovery, and alert emails. Production sessions use secure cookies and the demo is disabled. The Render Blueprint sets `TRUST_PROXY=1`. For other deployments, configure trusted proxy addresses or a verified hop count. Periodic alert checks pause while a hosting instance is asleep and resume at startup.
 
 Run `npm test` with a local MongoDB server (or set `TEST_MONGODB_URI` to a test server). Tests create and remove a uniquely named temporary database.
 
@@ -109,3 +109,71 @@ Keep a persistent `INTEGRATION_ENCRYPTION_KEY` in backend secrets. The Render Bl
 - **AI model providers.** Workspace admins can add an OpenAI, Anthropic, or Gemini API key with permission to list models. BurnRate verifies the key before saving it and returns the available model IDs.
 - **BurnRate MCP.** Workspace admins can generate and revoke access tokens through the provider’s MCP endpoint. The client can read the workspace’s cash balance, month-to-date operating totals, and runway forecast. BurnRate stores only token hashes, so generating MCP access needs neither an AI provider key nor `INTEGRATION_ENCRYPTION_KEY`.
 - **Remote MCP server API.** The existing API can discover tools from the public OpenAI Docs MCP server or trusted Streamable HTTP URLs configured through the comma-separated `MCP_SERVER_URLS` variable. Use exact HTTPS URLs without credentials, query strings, or fragments. Private server bearer tokens require encrypted storage.
+
+## Trials and subscription billing
+
+BurnRate's React application and Express API share one origin. Mongoose is the schema and index layer. Each company is its workspace, a user's company and role represent membership, and the company owner manages billing. New trial accounts are verified before onboarding. Existing workspaces keep their current access until their owner explicitly enables subscription billing.
+
+The plan catalog in [shared/billing.js](shared/billing.js) drives both pricing and server entitlements. Starter, Growth, and Team retain their existing prices, reporting options, and limits of 1, 3, and 10 seats including the owner. Pending invitations reserve a seat. Growth permits finance invites. Team adds admin and viewer roles, ownership transfer, activity history, and encrypted PDF exports.
+
+### Storage and migration
+
+Deploy against MongoDB Atlas, a replica set, or a sharded cluster. Startup initializes the new Mongoose collections and indexes. Existing records require no backfill. Keep existing account, company, session, ledger, and integration collections intact.
+
+| Collection | Purpose |
+| --- | --- |
+| `billingdrafts` | One account-specific plan and onboarding draft with the current checkout reference |
+| `billingmandates` | Cashfree subscription reference, merchant customer reference, any customer ID returned by Cashfree, authorization state, confirmed payment rail and optional masked card suffix |
+| `billingsubscriptions` | One subscription per workspace, versioned prices by payment, trial dates, access dates, and unique trial eligibility key |
+| `billingpayments` | Durable renewal attempts with unique merchant IDs, idempotency keys, quoted amounts, and verified settlement |
+| `billingevents` | Billing and webhook audit events with deduplication keys |
+| `billingnotifications` | Trial and payment messages with send leases and idempotency keys |
+
+`PendingSignup` and Google sign-in can carry the selection into a verified draft. Trial users may have no company until authorization completes. The company, owner assignment, trial, and first notification schedule are written atomically. Existing categories are shared defaults and the workspace uses its configured currency, time zone, and financial-year start month.
+
+### Billing API
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/auth/options` | Report whether trial enrollment is available and whether new accounts should select a plan first |
+| `POST /api/auth/register`, `POST /api/auth/verify`, `POST /api/auth/login`, `GET /api/auth/me` | Support pre-workspace accounts, verification, and selected plans alongside the original signup flow |
+| `POST /api/auth/google/start`, Google callback and setup endpoints | Carry trial selection through Google sign-in and setup |
+| `GET /api/billing` | Return billing status, quotes, the account draft, and owner-only payment history |
+| `PATCH /api/billing/onboarding` | Save company details and selection |
+| `POST /api/billing/checkout` | Validate the displayed quote and create or resume Cashfree mandate checkout |
+| `DELETE /api/billing/checkout` | Abandon pending authorization |
+| `POST /api/billing/reconcile` | Retrieve mandate status directly from Cashfree |
+| `POST /api/billing/cancel` | Stop renewal and retain access through the current trial or paid period |
+| `POST /api/billing/retry` | Request another attempt after a confirmed failure |
+| `POST /api/billing/cashfree/webhook` | Verify Cashfree HMAC over the raw request and reconcile billing state |
+| `GET/POST /api/billing/cashfree/return` | Return the browser to BurnRate for server-side reconciliation |
+
+The analytics, ledger, alerts, team, report, integration, and workspace MCP routes enforce access on the server. Starter receives baseline analytics only. Auth and billing remain accessible after a managed subscription loses financial workspace access. Billing mutations require the workspace owner, except for setup of the authenticated account's own draft.
+
+### Gateway and charge timing
+
+Cashfree's on-demand subscriptions let BurnRate authorize first and submit its first renewal only after the exact seven-day trial ends. Cashfree handles hosted collection and pre-debit notifications. BurnRate requests ₹0 for the mandate and verifies the returned authorization amount, plan ceiling, payment rail, and status before enabling the workspace. Provider data and card PANs, CVVs, UPI IDs, and bank account numbers stay out of the application database. The browser return URL only routes back to the app. See [Cashfree subscription creation](https://www.cashfree.com/docs/api-reference/payments/latest/subscription/create-subscription), [hosted checkout](https://www.cashfree.com/docs/payments/subscription/hosted-checkout), and [webhook verification](https://www.cashfree.com/docs/payments/online/webhooks/signature-verification).
+
+Razorpay supports future-start subscriptions, but documented card authorization can include a nominal refundable charge. Cashfree was chosen so the merchant can qualify a ₹0 mandate flow and BurnRate can control when each on-demand charge is submitted. Verify zero-debit behavior with Cashfree for each selected rail before enabling public checkout. [Razorpay webhooks](https://razorpay.com/docs/webhooks/subscriptions/) · [Cashfree charge timing](https://www.cashfree.com/docs/payments/subscription/charge)
+
+The trial ends 168 hours after server confirmation. The worker requests the renewal at or after expiry. It schedules the debit 48 hours ahead to allow for bank pre-debit timing, so the scheduled debit date can follow the displayed renewal date. Grace access defaults to 96 hours beyond renewal. Payment confirmation starts the new paid period. A plan change or payment-method replacement uses a fresh mandate. Plan access changes after authorization, and the new price applies on the next eligible renewal with no proration. A downgrade requires fitting the new seat and role limits first. Cancellation prevents new renewals and queues mandate revocation. A debit already submitted may still settle.
+
+### Configure and deploy on Render
+
+1. Deploy with the existing Render build and start commands, HTTPS `APP_URL` and a replica-set `MONGODB_URI`. When adding billing to an existing service, start with `BILLING_MODE=disabled`. The live pricing page shows plan enquiries until checkout is ready, and the original signup flow remains available. Vercel continues to redirect to the Render origin.
+2. Create a separate staging service and database. Set `BILLING_MODE=sandbox`, `CASHFREE_CLIENT_ID` and `CASHFREE_CLIENT_SECRET` to the Cashfree sandbox credentials, and set `CASHFREE_ZERO_AUTH_METHODS` to the supported rails that have been confirmed to authorize at ₹0. Supported adapter values are `upi`, `card` and `enach`. Checkout fails closed when a plan total exceeds all enabled payment limits. `CASHFREE_UPI_LIMIT_INR` defaults to 15000. Check Team yearly with tax in particular.
+3. Add the exact staging origin to any required Cashfree domain allowlist. In Cashfree's sandbox dashboard, set the subscription webhook URL to `APP_URL/api/billing/cashfree/webhook` and select the 2026-01-01 events `SUBSCRIPTION_AUTH_STATUS`, `SUBSCRIPTION_STATUS_CHANGED`, `SUBSCRIPTION_PAYMENT_SUCCESS`, `SUBSCRIPTION_PAYMENT_FAILED`, and `SUBSCRIPTION_PAYMENT_CANCELLED`. Webhook signatures use the matching Cashfree PG secret.
+4. Set `RESEND_API_KEY` and `MAIL_FROM` for verification and the billing emails. Configure `BILLING_TAX_BPS` explicitly for live quotes, `BILLING_GRACE_HOURS` for the grace period, and `BILLING_TRIAL_POLICY` to `account` or `business`. Business policy uses country plus tax ID or a normalized company name and can match businesses with identical names. Choose the policy before opening enrollment, since it defines how future eligibility keys are calculated.
+5. Keep an always-on Render web service for the in-process worker, or create a Render Cron Job using the same source branch and database with build command `npm ci --omit=dev`, schedule `* * * * *`, and command `node scripts/billing-worker.js`. Share the billing, MongoDB, and email environment settings with the cron service. Set `BILLING_WEB_WORKER=false` on the web service when using the cron job. [Render Cron Jobs](https://render.com/docs/cronjobs)
+6. Exercise all plans, cycles and enabled rails in the real Cashfree sandbox, including bank pre-debit timing, rescheduling, failure, cancellation, and webhook delivery. Confirm the available rail and maximum amount for every checkout total. After Cashfree merchant approval, configure the live origin, credentials, webhook and worker, then set `BILLING_MODE=production` and `BILLING_LIVE_CONFIRMED=true`. Do not switch an existing sandbox billing database to production.
+
+Run `npm test` with `TEST_MONGODB_URI` pointing to a local replica set. The billing suite uses a deterministic Cashfree sandbox HTTP fixture to verify the transaction boundaries and signed event flow with no external charges. A real sandbox walkthrough requires merchant credentials and a reachable callback URL.
+
+### Implementation files
+
+| Area | Added | Updated |
+| --- | --- | --- |
+| Catalog and setup fields | `shared/billing.js`, `shared/onboarding.js` | `frontend/src/marketing/PricingPage.jsx`, `pricing.js`, `pricing.css`, `HomePage.jsx`, `MarketingLayout.jsx`, `MarketingFooter.jsx` in the marketing directory |
+| Billing backend | `backend/src/billing-models.js`, `billing-config.js`, `billing-access.js`, `billing-subscriptions.js`, `billing-lifecycle.js`, `billing-routes.js`, `cashfree.js`, `onboarding.js` in the backend source directory | `backend/src/app.js`, `auth.js`, `database.js`, `google-auth.js`, `google-integrations.js`, `index.js`, `models.js`, `notifications.js`, `workspace-mcp.js` in the backend source directory |
+| User experience | `frontend/src/billing.jsx`, `billing.css`, `trial-intent.js` in the frontend source directory | `frontend/src/auth.jsx`, `dashboard.jsx`, `google.jsx`, `main.jsx`, `pages.jsx`, `reports.jsx`, `transactions.jsx`, `workspace.jsx` in the frontend source directory |
+| Verification and operations | `backend/test/billing.test.js`, `scripts/billing-worker.js` | `.env.example`, `render.yaml`, `README.md` |

@@ -1,10 +1,13 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { Company, Session, User } from './models.js';
+import { Company, EmailDelivery, Session, User } from './models.js';
 import { HttpError } from './validation.js';
 import { workspaceTimeZone } from '../../shared/finance.js';
 
 const derive = promisify(scrypt);
+const passwordPrefix = 'scrypt-v1:';
+const scryptOptions = { N: 2 ** 15, r: 8, p: 3, maxmem: 48 * 1024 * 1024 };
+const hashPattern = /^([0-9a-f]{32}):([0-9a-f]{128})$/;
 const sessionDuration = 7 * 86_400_000;
 const production = () => process.env.NODE_ENV === 'production';
 const cookieName = 'burnrate_session';
@@ -16,15 +19,17 @@ export const tokenExpiry = () => new Date(Date.now() + 24 * 60 * 60 * 1000);
 
 export async function hashPassword(password) {
   const salt = randomBytes(16).toString('hex');
-  const hash = await derive(password, salt, 64);
-  return `${salt}:${hash.toString('hex')}`;
+  const hash = await derive(password, salt, 64, scryptOptions);
+  return `${passwordPrefix}${salt}:${hash.toString('hex')}`;
 }
 
-const dummyHash = `${'0'.repeat(32)}:${'0'.repeat(128)}`;
+export const needsPasswordUpgrade = (stored) => typeof stored === 'string' && hashPattern.test(stored);
+
 export async function matchPassword(password, stored) {
-  const [salt, saved] = (stored || dummyHash).split(':');
-  const check = await derive(password, salt, 64);
-  return timingSafeEqual(check, Buffer.from(saved, 'hex')) && Boolean(stored);
+  const current = typeof stored === 'string' && stored.startsWith(passwordPrefix);
+  const match = typeof stored === 'string' && hashPattern.exec(current ? stored.slice(passwordPrefix.length) : stored);
+  const check = await derive(password, match?.[1] ?? '0'.repeat(32), 64, match && !current ? {} : scryptOptions);
+  return Boolean(match && timingSafeEqual(check, Buffer.from(match[2], 'hex')));
 }
 
 function requestToken(req) {
@@ -38,23 +43,26 @@ export function identity(company, user) {
       id: user.id ?? String(user._id), name: user.name, email: user.email, role: user.role,
       photoUpdatedAt: user.photoUpdatedAt ?? null, googleLinked: Boolean(user.googleSubject),
     },
-    company: {
+    company: company ? {
       id: company.id ?? String(company._id), name: company.name, currency: company.currency,
       cashCents: company.cashCents, cashAsOf: company.cashAsOf, threshold: company.threshold, demo: company.demo,
       timeZone: workspaceTimeZone(company), ownerId: company.owner ? String(company.owner) : null, runwayEmail: company.runwayEmail ?? false,
-    },
+      financialYearStart: company.financialYearStart,
+      ...(company.billingManaged && { billingManaged: true }),
+    } : null,
     demoEnabled: !production() && process.env.DEMO_MODE !== 'false',
   };
 }
 
 export async function beginSession(req, res, user, company) {
+  const workspace = company ? await ensureOwner(company) : null;
   const value = token();
-  const maxAge = company.demo ? Math.min(sessionDuration, +company.expiresAt - Date.now()) : sessionDuration;
+  const maxAge = company?.demo ? Math.min(sessionDuration, +company.expiresAt - Date.now()) : sessionDuration;
   await Session.create({ user: user._id, passwordVersion: user.passwordVersion ?? 0, digest: digest(value), expiresAt: new Date(Date.now() + maxAge) });
   const previous = requestToken(req);
   if (previous) await Session.deleteOne({ digest: previous });
   res.cookie(cookieName, value, { ...cookieOptions(), maxAge });
-  return identity(await ensureOwner(company), user);
+  return identity(workspace, user);
 }
 
 export async function endSession(req, res) {
@@ -74,15 +82,22 @@ async function ensureOwner(company) {
   return company;
 }
 
-export async function authenticate(req, _res, next) {
+export async function authenticateAccount(req, _res, next) {
   const value = requestToken(req);
   const session = value ? await Session.findOne({ digest: value, expiresAt: { $gt: new Date() } }).lean() : null;
   const user = session ? await User.findById(session.user).lean() : null;
-  const company = user?.verified && (user.passwordVersion ?? 0) === (session?.passwordVersion ?? 0) ? await Company.findById(user.company).lean() : null;
-  if (!company || (company.demo && +company.expiresAt <= Date.now())) throw new HttpError(401, 'Sign in to continue.');
+  if (!user?.verified || (user.passwordVersion ?? 0) !== (session?.passwordVersion ?? 0)) throw new HttpError(401, 'Sign in to continue.');
+  const company = user.company ? await Company.findById(user.company).lean() : null;
+  if ((!company && (user.company || !user.trialAccount)) || (company?.demo && +company.expiresAt <= Date.now())) throw new HttpError(401, 'Sign in to continue.');
   req.user = user;
-  req.company = await ensureOwner(company);
+  req.company = company ? await ensureOwner(company) : null;
   req.sessionId = session._id;
+  next();
+}
+
+export async function authenticate(req, res, next) {
+  await authenticateAccount(req, res, () => {});
+  if (!req.company) throw new HttpError(403, 'Finish setting up your workspace to continue.', 'ONBOARDING_REQUIRED');
   next();
 }
 
@@ -96,19 +111,30 @@ export function mailState() {
   return { mail, registrationEnabled: mail || !production(), demoEnabled: !production() && process.env.DEMO_MODE !== 'false' };
 }
 
-export async function sendMail(email, subject, text, idempotencyKey) {
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST', signal: AbortSignal.timeout(8_000),
-    headers: {
-      Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json',
-      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
-    },
-    body: JSON.stringify({ from: process.env.MAIL_FROM, to: [email], subject, text }),
-  });
+export async function sendMail(email, subject, text, { kind, company, idempotencyKey }) {
+  const delivery = await EmailDelivery.create({ recipient: email, kind, company, status: 'pending' });
+  let response;
+  try {
+    response = await fetch('https://api.resend.com/emails', {
+      method: 'POST', signal: AbortSignal.timeout(8_000),
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json',
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+      },
+      body: JSON.stringify({ from: process.env.MAIL_FROM, to: [email], subject, text }),
+    });
+  } finally {
+    const data = response?.ok ? await response.json().catch(() => null) : null;
+    await EmailDelivery.updateOne({ _id: delivery._id }, { $set: {
+      status: response?.ok ? 'accepted' : response && response.status < 500 ? 'rejected' : 'unknown',
+      providerStatus: response?.status,
+      providerId: typeof data?.id === 'string' ? data.id : undefined,
+    } }).catch(() => console.error('Could not update email delivery status.'));
+  }
   if (!response.ok) throw new Error(`Email provider returned HTTP ${response.status}`);
 }
 
-export async function deliverLink({ email, action, value, appOrigin }) {
+export async function deliverLink({ email, action, value, appOrigin, company }) {
   const origin = process.env.APP_URL || appOrigin;
   const link = new URL('/', origin);
   link.hash = `${action}=${value}`;
@@ -120,7 +146,8 @@ export async function deliverLink({ email, action, value, appOrigin }) {
   }
   try {
     const actionText = reset ? 'Reset your BurnRate password' : invitation ? 'Accept your BurnRate invitation' : 'Verify your BurnRate email';
-    await sendMail(email, actionText, `${actionText} using the link below. This link expires in ${reset ? '30 minutes' : '24 hours'}.\n\n${link.href}`);
+    const kind = reset ? 'password-reset' : invitation ? 'invitation' : 'verification';
+    await sendMail(email, actionText, `${actionText} using the link below. This link expires in ${reset ? '30 minutes' : '24 hours'}.\n\n${link.href}`, { kind, company });
     return { delivered: true };
   } catch {
     // The caller can retry a failed verification delivery.

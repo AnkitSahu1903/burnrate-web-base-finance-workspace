@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
+import { trialHref } from '../../shared/billing.js';
+import { BillingDraft } from './billing-models.js';
+import { billingRequired, selectedPlan, trialEnrollmentEnabled } from './billing-config.js';
 import { currencies } from '../../shared/constants.js';
 import { authenticate, beginSession, digest, token } from './auth.js';
+import { withRegistrationTransaction } from './database.js';
 import { Company, GoogleFlow, User } from './models.js';
 import { verifyIdentityToken } from './oidc.js';
 import { choice, emailAddress, HttpError, string } from './validation.js';
@@ -32,7 +36,8 @@ export async function startGoogle(req, res) {
   const verifier = token();
   const nonce = token();
   const state = token();
-  await createFlow(res, { verifier, nonce, stateDigest: digest(state), session: req.sessionId });
+  const trial = !req.sessionId && req.body?.trial ? selectedPlan(req.body.trial) : undefined;
+  await createFlow(res, { verifier, nonce, stateDigest: digest(state), session: req.sessionId, trial });
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search = new URLSearchParams({
     client_id: google.clientId, redirect_uri: google.redirectUri, response_type: 'code', scope: 'openid email profile',
@@ -100,14 +105,15 @@ export async function completeGoogle(req, res) {
       }
     }
     if (user) {
-      const company = await Company.findById(user.company);
-      if (!company || company.demo) throw new Error('Google workspace is unavailable.');
+      const company = user.company ? await Company.findById(user.company) : null;
+      if ((!company && (user.company || !user.trialAccount)) || company?.demo) throw new Error('Google workspace is unavailable.');
       await beginSession(req, res, user, company);
-      return finish('/#overview');
+      return finish(flow.trial?.plan ? trialHref(flow.trial) : company ? '/#overview' : '/#onboarding');
     }
     if (!account.gmail && !account.hosted) return finish('/#login=google-verify');
     const { subject, email, name } = account;
-    await createFlow(res, { subject, email, name });
+    if ((billingRequired() && !flow.trial?.plan) || (flow.trial?.plan && !trialEnrollmentEnabled())) return finish('/pricing');
+    await createFlow(res, { subject, email, name, trial: flow.trial });
     return res.redirect(303, '/#google-setup');
   } catch (error) {
     if (error.code === 11000 && flow.session) return finish('/#profile=google-in-use');
@@ -124,25 +130,39 @@ function setupQuery(req) {
 export async function getGoogleSetup(req, res) {
   const account = await GoogleFlow.findOne(setupQuery(req)).lean();
   if (!account) throw new HttpError(401, 'Google setup expired. Continue with Google again.');
-  res.json({ email: account.email, name: account.name });
+  res.json({ email: account.email, name: account.name, ...(account.trial?.plan && { trial: account.trial }) });
 }
 
 export async function finishGoogleSetup(req, res) {
   const name = string(req.body.name, 'Name', 80);
-  const companyName = string(req.body.company, 'Company name', 80);
-  const currency = choice(req.body.currency || 'USD', currencies, 'currency');
-  const account = await GoogleFlow.findOneAndDelete(setupQuery(req)).lean();
-  if (!account) throw new HttpError(401, 'Google setup expired. Continue with Google again.');
+  const query = setupQuery(req);
+  const preview = await GoogleFlow.findOne(query).select('trial').lean();
+  const trial = preview?.trial?.plan ? selectedPlan(preview.trial) : null;
+  if (trial && !trialEnrollmentEnabled()) throw new HttpError(503, 'Trial enrollment is currently unavailable.', 'BILLING_UNAVAILABLE');
+  if (!trial && billingRequired()) throw new HttpError(400, 'Choose a plan to create a BurnRate account.');
+  const companyName = trial ? undefined : string(req.body.company, 'Company name', 80);
+  const currency = trial ? undefined : choice(req.body.currency || 'USD', currencies, 'currency');
+  const { user, company } = await withRegistrationTransaction(async (session) => {
+    const account = await GoogleFlow.findOneAndDelete(query, { session }).lean();
+    if (!account) throw new HttpError(401, 'Google setup expired. Continue with Google again.');
+    const owner = new mongoose.Types.ObjectId();
+    if (trial) {
+      const user = await new User({ _id: owner, trialAccount: true, name, email: account.email, googleSubject: account.subject,
+        verified: true, role: 'admin' }).save({ session });
+      await BillingDraft.create([{ user: owner, selection: trial }], { session });
+      return { user, company: null };
+    }
+    const company = await new Company({ name: companyName, currency, owner }).save({ session });
+    try {
+      const user = await new User({ _id: owner, company: company._id, name, email: account.email, googleSubject: account.subject,
+        verified: true, role: 'admin' }).save({ session });
+      return { user, company };
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      if (!session) await Company.deleteOne({ _id: company._id });
+      throw new HttpError(409, 'This account already exists. Return to sign in.');
+    }
+  }, { required: Boolean(trial) });
   res.clearCookie(cookieName, cookieOptions());
-  const owner = new mongoose.Types.ObjectId();
-  const company = await Company.create({ name: companyName, currency, owner });
-  let user;
-  try {
-    user = await User.create({ _id: owner, company: company._id, name, email: account.email, googleSubject: account.subject, verified: true, role: 'admin' });
-  } catch (error) {
-    await Company.deleteOne({ _id: company._id });
-    if (error.code === 11000) throw new HttpError(409, 'This account already exists. Return to sign in.');
-    throw error;
-  }
   res.status(201).json(await beginSession(req, res, user, company));
 }

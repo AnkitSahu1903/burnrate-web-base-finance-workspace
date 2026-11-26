@@ -1,3 +1,4 @@
+import { workspaceAccess } from './billing-access.js';
 import { createHash } from 'node:crypto';
 import { authenticate, digest, token } from './auth.js';
 import { credentialsEnabled, integrationFetch, integrationJson, seal, unseal } from './integration-credentials.js';
@@ -149,7 +150,7 @@ export async function finishGoogleIntegration(req, res) {
   if (!google || typeof state !== 'string' || !/^[a-f0-9]{64}$/.test(state)) return finish('google-failed');
   try {
     await authenticate(req, res, () => {});
-    if (req.company.demo) return finish('google-failed');
+    if (req.company.demo || !(await workspaceAccess(req.company)).allowed) return finish('google-failed');
     const flow = await GoogleFlow.findOneAndDelete({
       digest: digest(state), session: req.sessionId, integrationApp: { $exists: true }, expiresAt: { $gt: new Date() },
     }).lean();

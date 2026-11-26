@@ -1,3 +1,4 @@
+import { planById } from '../../shared/billing.js';
 import { ArrowRight, ArrowUpRight, Check, Eye, EyeOff, Hourglass, ReceiptText, Wallet } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { currencies } from '../../shared/constants.js';
@@ -68,7 +69,7 @@ function AuthAmbientGraphics() {
   </div>;
 }
 
-export function AuthScreen({ route, token, options, onSession, initialError }) {
+export function AuthScreen({ route, token, options, onSession, initialError, trial }) {
   const heading = useRef(null);
   const [error, setError] = useState(initialError || (route === 'login' && Object.hasOwn(googleMessages, token) ? googleMessages[token] : ''));
   const [busy, setBusy] = useState(false);
@@ -82,7 +83,11 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
   const googleSetup = route === 'google-setup';
   const setup = useData(googleSetup ? '/auth/google/setup' : null);
   const invitation = route === 'invite';
-  const verification = route === 'verify';
+  const verifyTrial = route === 'verify-trial';
+  const verification = route === 'verify' || verifyTrial;
+  const selectedTrial = googleSetup ? setup.data?.trial : trial;
+  const trialSignup = register && Boolean(selectedTrial);
+  const accountSetup = trialSignup || googleSetup && Boolean(selectedTrial);
   const forgot = route === 'forgot';
   const reset = route === 'reset';
   const registrationDisabled = register && options?.registrationEnabled === false;
@@ -99,7 +104,7 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
       const data = await api(`/auth/${action}`, { method: 'POST', body });
       if (['login', 'verify', 'invitation', 'demo', 'google/setup'].includes(action)) onSession(data);
       else if (action === 'reset') setPasswordReset(true);
-      else if (action === 'register') setDelivery({ ...data, registration: body });
+      else if (action === 'register') setDelivery({ ...data, registration: body.trial ? null : body });
       else setDelivery(data);
     } catch (failure) {
       setError(failure.message);
@@ -112,19 +117,22 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
   async function continueWithGoogle() {
     setError('');
     try {
-      await openGoogle();
+      await openGoogle(trial ? { trial } : undefined);
     } catch (failure) {
       setError(failure.message);
     }
   }
 
   const pending = busy || opening;
-  const formAction = googleSetup ? 'google/setup' : invitation ? 'invitation' : route;
+  const formAction = googleSetup ? 'google/setup' : invitation ? 'invitation' : verification ? 'verify' : route;
 
   const title = forgot ? 'Reset your password' : reset ? (passwordReset ? 'Password updated' : 'Choose a new password') :
-    delivery || verification ? 'Verify your email' : register || googleSetup ? 'Create a workspace' : invitation ? 'Join your team' : 'Sign in to BurnRate';
+    delivery || verification ? 'Verify your email' : accountSetup ? 'Create your BurnRate account' : register || googleSetup ? 'Create a workspace' : invitation ? 'Join your team' : 'Sign in to BurnRate';
   const description = reset ? (passwordReset ? 'Sign in with your new password.' : 'Enter a new password for your BurnRate account.') :
     forgot ? (delivery ? 'If an account exists for that email, you’ll receive a reset link.' : 'Enter your email address to request a password reset link.') :
+    delivery && trialSignup ? 'Open the verification link to continue with your trial.' :
+    verifyTrial ? 'Confirm your email address to continue setting up your trial.' :
+    accountSetup ? `Start your seven-day ${planById(selectedTrial.plan).name} trial with ${selectedTrial.cycle} billing.` :
     delivery?.delivered ? 'Check your inbox for a link to verify your email and set your sign-in password.' :
     delivery ? 'Open the local verification link to set your sign-in password.' :
     register || googleSetup ? 'Choose a company name and the currency you use to track transactions.' :
@@ -169,13 +177,14 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
             if (pending) return;
             const body = Object.fromEntries(new FormData(event.currentTarget));
             if (invitation || verification || reset) body.token = token;
+            if (trialSignup) body.trial = selectedTrial;
             setUnverified(false);
             perform(formAction, body);
           }}>
             {(register || invitation || googleSetup) && <label>Full name<input name="name" defaultValue={setup.data?.name} maxLength={80} autoComplete="name" required /></label>}
-            {(register || googleSetup) && <div className="form-row"><label>Company name<input name="company" autoComplete="organization" maxLength={80} required /></label><label>Base currency<select name="currency" defaultValue="USD">{currencies.map((item) => <option key={item}>{item}</option>)}</select></label></div>}
+            {(register || googleSetup) && !accountSetup && <div className="form-row"><label>Company name<input name="company" autoComplete="organization" maxLength={80} required /></label><label>Base currency<select name="currency" defaultValue="USD">{currencies.map((item) => <option key={item}>{item}</option>)}</select></label></div>}
             {googleSetup ? <label>Google email<input value={setup.data.email} readOnly /></label> : !invitation && !verification && !reset && <label>Email address<input name="email" type="email" maxLength={254} autoComplete={login ? 'username' : 'email'} autoCapitalize="none" spellCheck={false} required /></label>}
-            {!register && !forgot && !googleSetup && <div className="auth-password">
+            {(!register || trialSignup) && !forgot && !googleSetup && !verifyTrial && <div className="auth-password">
               <div className="auth-password-heading"><label htmlFor="auth-password">Password</label>
                 {login && <a className="text-link" href="#forgot">Forgot password?</a>}
               </div>
@@ -186,7 +195,7 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
               {!login && <small id="password-hint">Use at least 10 characters.</small>}
             </div>}
             <button className="button primary auth-submit" type="submit" disabled={pending || registrationDisabled}>
-              {busy ? 'Please wait…' : googleSetup ? 'Create workspace' : submitLabels[route]} <ArrowRight className="forward-icon" size={17} />
+              {busy ? 'Please wait…' : googleSetup ? (accountSetup ? 'Continue to setup' : 'Create workspace') : verification ? submitLabels.verify : submitLabels[route]} <ArrowRight className="forward-icon" size={17} />
             </button>
             {unverified && <button className="text-link resend" type="button" disabled={pending} onClick={(event) => {
               const form = event.currentTarget.form;
@@ -195,8 +204,8 @@ export function AuthScreen({ route, token, options, onSession, initialError }) {
           </form>}
         {(login || register) && !delivery && <GoogleSignIn available={options?.googleEnabled} pending={pending} opening={opening} onContinue={continueWithGoogle} />}
         {login && !delivery && <>
-          <p className="auth-switch">New to BurnRate? <a href="#register">Create a workspace</a></p>
-          {options?.demoEnabled && <button className="button secondary auth-submit" disabled={pending} onClick={() => perform('demo', {})}>Explore sample workspace <ArrowRight size={16} /></button>}
+          <p className="auth-switch">New to BurnRate? <a href={options?.billingRequired && !trial ? "/pricing" : "#register"}>{trial ? "Create an account" : "Create a workspace"}</a></p>
+          {options?.demoEnabled && !trial && <button className="button secondary auth-submit" disabled={pending} onClick={() => perform('demo', {})}>Explore sample workspace <ArrowRight size={16} /></button>}
         </>}
         {register && !delivery && <p className="auth-switch">Already have an account? <a href="#login">Sign in</a></p>}
         {(googleSetup || forgot && !delivery) && <p className="auth-switch"><a href="#login">Back to sign in</a></p>}

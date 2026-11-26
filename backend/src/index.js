@@ -1,21 +1,30 @@
-import { existsSync } from 'node:fs';
 import mongoose from 'mongoose';
 import { createApp } from './app.js';
-import { Company, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from './models.js';
+import { connectDatabase, databaseModels, databaseUri, supportsTransactions } from './database.js';
+import { billingConfig } from './billing-config.js';
+import { startBillingWorker } from './billing-lifecycle.js';
 import { startRunwayEmails } from './notifications.js';
 
-if (existsSync('.env')) process.loadEnvFile('.env');
-if (process.env.NODE_ENV === 'production') {
-  if (!process.env.MONGODB_URI || !process.env.APP_URL?.startsWith('https://')) {
-    throw new Error('Production requires MONGODB_URI and an HTTPS APP_URL.');
+try {
+  const uri = databaseUri();
+  if (process.env.NODE_ENV === 'production' && !process.env.APP_URL?.startsWith('https://')) {
+    console.error('Production requires an HTTPS APP_URL.');
+    process.exit(1);
   }
+  const db = await connectDatabase(uri);
+  if (billingConfig().enabled && !(await supportsTransactions())) throw new Error('Billing requires a MongoDB replica set.');
+  await Promise.all(databaseModels.map((model) => model.init()));
+  console.log(`BurnRate connected to MongoDB database ${db.databaseName}`);
+} catch (error) {
+  console.error('Unable to initialize MongoDB. Check MONGODB_URI, database permissions, and indexes.', error.name, error.code ?? '');
+  await mongoose.disconnect();
+  process.exit(1);
 }
 const port = Number(process.env.PORT || 4000);
-await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/burnrate', { serverSelectionTimeoutMS: 5500 });
-await Promise.all([Company.init(), Entry.init(), GoogleFlow.init(), Integration.init(), PendingSignup.init(), Session.init(), User.init()]);
 const server = createApp().listen(port, process.env.HOST || '127.0.0.1', () => {
   console.log(`BurnRate API listening on port ${port}`);
   startRunwayEmails();
+  startBillingWorker();
 });
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => server.close(async () => {

@@ -43,14 +43,14 @@ export function TransactionBreakdown({ rows, currency, title, description }) {
   </section>;
 }
 
-export function Transactions({ company, version, canEdit, open }) {
+export function Transactions({ company, version, canEdit, open, activity = true }) {
   const [q, setQ] = useState('');
   const [type, setType] = useState('');
   const [category, setCategory] = useState('');
   const [page, setPage] = useState(1);
   const [range, setRange] = useState({ from: '', to: '' });
   const [showActivity, setShowActivity] = useState(false);
-  const history = useData(showActivity ? '/transactions/activity' : null, version);
+  const history = useData(activity && showActivity ? '/transactions/activity' : null, version);
   const query = new URLSearchParams({ page, size: 15 });
   if (q.trim()) query.set('q', q.trim());
   if (type) query.set('type', type);
@@ -70,7 +70,7 @@ export function Transactions({ company, version, canEdit, open }) {
 
   return <>
     <PageTitle title="Transactions" description="Record and organize expenses and income for your company.">
-      <button className="button secondary" onClick={() => setShowActivity(true)}>Activity</button>
+      {activity && <button className="button secondary" onClick={() => setShowActivity(true)}>Activity</button>}
       {canEdit && <>
         <button className="button secondary" onClick={() => open({ kind: 'import' })}><Upload size={16} /> Import CSV</button>
         <button className="button secondary bank-import-button" onClick={() => open({ kind: 'bank-import' })}><FileUp size={16} /> Import bank file</button>
@@ -96,7 +96,7 @@ export function Transactions({ company, version, canEdit, open }) {
       )}
       <div className="pagination"><span>{data?.total ?? 0} transactions</span><div><button className="icon-button" onClick={() => setPage(page - 1)} disabled={page <= 1 || loading} aria-label="Previous page"><ChevronLeft size={18} /></button><span>Page {page} of {Math.max(pages, page)}</span><button className="icon-button" onClick={() => setPage(page + 1)} disabled={page >= pages || loading} aria-label="Next page"><ChevronRight size={18} /></button></div></div>
     </section>
-    {showActivity && <Modal title="Transaction activity" description="The 50 most recent recorded changes, including deleted transactions." close={() => setShowActivity(false)}>
+    {activity && showActivity && <Modal title="Transaction activity" description="The 50 most recent recorded changes, including deleted transactions." close={() => setShowActivity(false)}>
       <ErrorBox>{history.error}</ErrorBox>
       {history.loading ? <p>Loading activity…</p> : history.data?.activity.length ? <ol className="activity-list">
         {history.data.activity.map((item, index) => <li key={`${item.id}-${item.at}-${index}`}>

@@ -4,6 +4,8 @@ const { Schema, model } = mongoose;
 const reference = { type: Schema.Types.ObjectId, required: true };
 const expiresAt = { type: Date, expires: 0 };
 const dateField = { type: Date, required: true };
+const accountEmail = { type: String, required: true, trim: true, lowercase: true };
+const privateString = { type: String, select: false };
 
 const company = new Schema({
   name: { type: String, required: true },
@@ -13,6 +15,14 @@ const company = new Schema({
   threshold: { type: Number, default: 6 },
   timeZone: String,
   owner: Schema.Types.ObjectId,
+  billingManaged: { type: Boolean, default: false },
+  billingRevision: Number,
+  businessType: String,
+  industry: String,
+  country: String,
+  financialYearStart: Number,
+  address: String,
+  taxId: { type: String, select: false },
   teamLock: String,
   teamLockUntil: Date,
   runwayEmail: { type: Boolean, default: false },
@@ -22,11 +32,12 @@ const company = new Schema({
 }, { timestamps: true });
 
 const user = new Schema({
-  company: reference,
+  company: { type: Schema.Types.ObjectId, ref: 'Company', required() { return !this.trialAccount; } },
+  trialAccount: Boolean,
   name: String,
   photo: { type: Buffer, select: false },
   photoUpdatedAt: Date,
-  email: { type: String, required: true, unique: true },
+  email: { ...accountEmail, unique: true },
   googleSubject: { type: String, unique: true, sparse: true },
   googleWorkspace: {
     subject: String,
@@ -36,11 +47,11 @@ const user = new Schema({
     secret: { type: String, select: false },
   },
   role: { type: String, enum: ['admin', 'finance', 'viewer'], required: true },
-  password: String,
+  password: privateString,
   verified: { type: Boolean, default: false },
-  tokenHash: String,
+  tokenHash: privateString,
   tokenExpires: Date,
-  resetHash: { type: String, index: { sparse: true } },
+  resetHash: { ...privateString, index: { sparse: true } },
   resetExpires: Date,
   passwordVersion: Number,
   expiresAt,
@@ -54,8 +65,9 @@ const session = new Schema({
 });
 
 const pendingSignup = new Schema({
-  email: { type: String, index: true }, name: String, companyName: String, currency: String,
-  password: String, tokenHash: { type: String, unique: true }, expiresAt,
+  email: accountEmail, name: String, companyName: String, currency: String,
+  trial: { plan: String, cycle: String },
+  password: privateString, tokenHash: { ...privateString, unique: true }, expiresAt,
 }, { timestamps: true });
 pendingSignup.index({ email: 1, createdAt: -1 });
 
@@ -66,11 +78,22 @@ const googleFlow = new Schema({
   nonce: String,
   session: Schema.Types.ObjectId,
   integrationApp: String,
+  trial: { plan: String, cycle: String },
   subject: String,
   email: String,
   name: String,
   expiresAt,
 });
+
+const emailDelivery = new Schema({
+  recipient: accountEmail,
+  kind: { type: String, enum: ['verification', 'invitation', 'password-reset', 'runway-alert', 'billing'], required: true },
+  company: Schema.Types.ObjectId,
+  status: { type: String, enum: ['pending', 'accepted', 'rejected', 'unknown'], required: true },
+  providerStatus: Number,
+  providerId: String,
+}, { timestamps: true });
+emailDelivery.index({ recipient: 1, createdAt: -1 });
 
 const actor = new Schema({ id: Schema.Types.ObjectId, name: String }, { _id: false });
 const event = new Schema({ action: String, at: Date, by: actor, changes: Schema.Types.Mixed }, { _id: false });
@@ -81,7 +104,7 @@ const entry = new Schema({
   category: { type: String, required: true },
   type: { type: String, enum: ['expense', 'income'], required: true },
   date: dateField,
-  cents: { type: Number, required: true },
+  cents: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
   notes: { type: String, default: '' },
   excludeFromBurn: { type: Boolean, default: false },
   createdBy: actor,
@@ -113,3 +136,4 @@ export const Entry = model('Entry', entry);
 export const PendingSignup = model('PendingSignup', pendingSignup);
 export const GoogleFlow = model('GoogleFlow', googleFlow);
 export const Integration = model('Integration', integration);
+export const EmailDelivery = model('EmailDelivery', emailDelivery);

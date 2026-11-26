@@ -34,3 +34,23 @@ services:
         sync: false
       - key: MCP_SERVER_URLS
         sync: false
+      - key: BILLING_MODE
+        sync: false
+      - key: CASHFREE_CLIENT_ID
+        sync: false
+      - key: CASHFREE_CLIENT_SECRET
+        sync: false
+      - key: CASHFREE_ZERO_AUTH_METHODS
+        sync: false
+      - key: CASHFREE_UPI_LIMIT_INR
+        sync: false
+      - key: BILLING_TAX_BPS
+        sync: false
+      - key: BILLING_GRACE_HOURS
+        sync: false
+      - key: BILLING_TRIAL_POLICY
+        sync: false
+      - key: BILLING_LIVE_CONFIRMED
+        sync: false
+      - key: BILLING_WEB_WORKER
+        sync: false
