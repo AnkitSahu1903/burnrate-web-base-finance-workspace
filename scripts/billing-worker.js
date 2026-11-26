@@ -5,7 +5,7 @@ import { connectDatabase, databaseModels, databaseUri, supportsTransactions } fr
 
 try {
   const uri = databaseUri();
-  if (!billingConfig().enabled) throw new Error('Configure Cashfree before running the billing worker.');
+  if (!billingConfig().enabled) throw new Error('Configure the payment gateway before running the billing worker.');
   await connectDatabase(uri);
   if (!(await supportsTransactions())) throw new Error('Billing requires a MongoDB replica set.');
   await Promise.all(databaseModels.map((model) => model.init()));

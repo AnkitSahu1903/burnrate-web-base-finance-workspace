@@ -78,6 +78,11 @@ export async function applyPayment(payment, mandate, data, now = new Date()) {
   }
   const { status } = snapshot;
   if (!status) return;
+  if (status === 'pending') {
+    await BillingPayment.updateOne({ _id: payment._id, mandate: mandate._id, status: 'submitting' },
+      { $set: { status, gatewayPaymentId: snapshot.paymentId } });
+    return;
+  }
   if (status === 'paid' && +now < +payment.dueAt) throw new HttpError(502, 'The payment gateway reported a payment before its renewal date.');
   // Cashfree retries eligible UPI debits for up to three hours. Reconcile
   // the final status before offering a new attempt on a separate payment ID.

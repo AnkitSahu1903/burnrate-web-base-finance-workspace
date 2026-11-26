@@ -469,8 +469,13 @@ test('Razorpay starts a trial only on a verified ₹0 bank mandate and submits e
   await runBillingCycle(subscription.trialEnd);
   assert.equal(renewalRequests, 1);
   const secondCheck = new Date(+subscription.trialEnd + 2 * 60_000);
+  renewalState = 'authorized';
   await runBillingCycle(secondCheck);
   assert.equal(renewalRequests, 1);
+  const pendingPayment = await BillingPayment.findOne({ subscription: subscription._id });
+  assert.equal(pendingPayment.status, 'pending');
+  assert.equal(pendingPayment.settledAt, undefined);
+  assert.equal(await BillingNotification.countDocuments({ subscription: subscription._id, type: 'payment-failed' }), 0);
   renewalState = 'captured';
   const orderEvent = { event: 'order.paid', payload: { order: { entity: { id: order.id } } } };
   await processRazorpayWebhook(orderEvent, 'evt_renewal', Buffer.from(JSON.stringify(orderEvent)), secondCheck);
