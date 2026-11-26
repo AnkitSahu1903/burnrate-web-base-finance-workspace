@@ -42,6 +42,6 @@ export function MarketingFooter({ hasSession, page, pages, signupHref }) {
         <p className="sr-only">At the same monthly burn, the sample cash balance falls to zero in {sampleForecast.months} months.</p>
       </figure>
     </div>
-    <div className="landing-wrap landing-footer-base"><small>© {new Date().getFullYear()} BurnRate</small><a href="#landing-main" onClick={scrollToLandingTop}>Back to top</a></div>
+    <div className="landing-wrap landing-footer-base"><small>© {new Date().getFullYear()} BurnRate</small><a href="/privacy">Privacy policy</a><a href="#landing-main" onClick={scrollToLandingTop}>Back to top</a></div>
   </footer>;
 }

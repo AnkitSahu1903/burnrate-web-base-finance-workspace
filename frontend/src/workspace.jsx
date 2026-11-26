@@ -1,14 +1,15 @@
 import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, ChevronRight, FileText, Hourglass, LayoutGrid, LockKeyhole, LogOut, Menu, Plus, ReceiptText, Settings as SettingsIcon, Sparkles, UserRound, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isPlanUpgrade, planAccess, planById } from '../../shared/billing.js';
-import { SubscriptionBanner, SubscriptionPage } from './billing.jsx';
+import { PlanDetails, SubscriptionBanner, SubscriptionPage } from './billing.jsx';
 import { api, useData } from './api.js';
 import { Dashboard } from './dashboard.jsx';
 import { Alerts, Analytics, Runway, Settings } from './pages.jsx';
 import { Reports } from './reports.jsx';
 import { Profile } from './profile.jsx';
 import { BankImportModal, EntryModal, ImportModal, Transactions } from './transactions.jsx';
-import { Avatar, Brand, Empty, ErrorBox, Modal } from './ui.jsx';
+import { AccountTabs, Avatar, Brand, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
+import { native } from './native.js';
 
 const workspacePages = {
   overview: { label: 'Overview', Icon: LayoutGrid },
@@ -185,14 +186,29 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   }, [toast]);
 
   useEffect(() => { window.scrollTo(0, 0); }, [route]);
+  useEffect(() => {
+    if (!native) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') changed();
+    };
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('online', refresh);
+    };
+  }, []);
   const complete = (message) => { setModal(null); changed(); setToast(message); };
   const profile = <Profile session={session} billing={billing} workspacePaused={Boolean(billing && !allowed)} replace={replace} notice={setToast}
-    googleEnabled={options.googleEnabled} result={requestedRoute === 'profile' ? token : undefined} embedded={route === 'settings'} />;
+    googleEnabled={!native && options.googleEnabled} result={requestedRoute === 'profile' ? token : undefined} embedded={route === 'settings'} />;
   let content;
   if (waitingForBilling) content = <Empty title="Loading workspace…" />;
   else if (route === 'billing') content = billingRequest.error ? <div className="panel panel-padding"><ErrorBox>{billingRequest.error}</ErrorBox>
     <button type="button" className="button secondary" onClick={refreshBilling}>Retry</button></div> :
-    billing ? <>{subscription?.access && !included && <p className="billing-callout">This workspace is outside your subscription. Switch to your primary workspace or add capacity in billing.</p>}
+    native && billing ? <><PageTitle title="Plan and Billing" /><AccountTabs active="billing" />
+      {!allowed && <p className="billing-callout" role="status">Workspace access is paused. Contact your workspace owner to check your access.</p>}
+      <section className="panel panel-padding billing-panel"><h2>Workspace plan</h2><PlanDetails subscription={subscription} /></section>
+    </> : billing ? <>{subscription?.access && !included && <p className="billing-callout">This workspace is outside your subscription. Switch to your primary workspace or add capacity in billing.</p>}
       <SubscriptionPage billing={billing} requested={requestedPlan} refresh={refreshBilling} returned={['checkout-return', 'cashfree-return'].includes(token)}
         upgradeReturn={/^upgrade-return\.[a-f0-9]{24}$/.test(token) ? token.slice(15) : null} unverified={token === 'upgrade-unverified'}
         user={user} replace={replace} upgrade={['growth', 'team'].find((plan) => token === `upgrade-${plan}`) ??
@@ -230,10 +246,11 @@ export default function Workspace({ route: requestedRoute, token, session, repla
         <div className="modal-actions"><button type="submit" className="button primary" disabled={addingWorkspace}>{addingWorkspace ? 'Creating…' : 'Create workspace'}</button></div>
       </form>
     </Modal>}
-    {upgrade && <Modal title={upgrade.name} description={`Your package doesn’t include this feature. Upgrade to ${upgrade.plan === 'team' ? 'Team' : 'Growth or Team'} to use it.`} close={closeUpgrade}>
+    {upgrade && <Modal title={upgrade.name} description={native ? 'This feature isn’t included in your workspace plan.' :
+      `Your package doesn’t include this feature. Upgrade to ${upgrade.plan === 'team' ? 'Team' : 'Growth or Team'} to use it.`} close={closeUpgrade}>
       <div className="modal-actions">
         <button type="button" className="button secondary" onClick={closeUpgrade}>Close</button>
-        <a className="button primary" href={`#profile=billing/upgrade-${upgrade.plan}`} onClick={() => setUpgradeFeature(null)}>Upgrade to {planById(upgrade.plan).name}</a>
+        {!native && <a className="button primary" href={`#profile=billing/upgrade-${upgrade.plan}`} onClick={() => setUpgradeFeature(null)}>Upgrade to {planById(upgrade.plan).name}</a>}
       </div>
     </Modal>}
     {toast && <div className="toast" role="status">{toast}<button className="icon-button" onClick={() => setToast('')} aria-label="Dismiss message"><X size={16} /></button></div>}

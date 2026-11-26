@@ -1,0 +1,17 @@
+{
+  "appId": "in.burnrate.app",
+  "appName": "BurnRate",
+  "webDir": "frontend/dist-native",
+  "backgroundColor": "#faf8ff",
+  "server": {
+    "hostname": "localhost",
+    "androidScheme": "https",
+    "iosScheme": "capacitor"
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "LIGHT",
+      "insetsHandling": "css"
+    }
+  }
+}

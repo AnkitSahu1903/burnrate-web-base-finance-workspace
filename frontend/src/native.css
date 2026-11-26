@@ -1,0 +1,29 @@
+.native-app {
+  --app-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --app-right: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
+  --app-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+  --app-left: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
+  --app-height: calc(100dvh - var(--app-top) - var(--app-bottom));
+  background: #faf8ff;
+}
+
+.native-app #root {
+  min-height: 100dvh;
+  padding: var(--app-top) var(--app-right) var(--app-bottom) var(--app-left);
+  background: #f7f7fa;
+}
+
+.native-app :is(.app-shell, .auth-layout, .billing-shell, .app-loading) { min-height: var(--app-height); }
+.native-app .sidebar { inset: var(--app-top) auto var(--app-bottom) var(--app-left); }
+.native-app .toast { bottom: calc(16px + var(--app-bottom)); right: calc(16px + var(--app-right)); }
+.native-app dialog { max-height: calc(var(--app-height) - 24px); }
+.native-app :is(input, textarea, select) { font-size: max(16px, 1em); }
+
+.native-connection {
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--line);
+  background: #ece7ff;
+  color: var(--accent-dark);
+  font-size: 13px;
+  text-align: center;
+}

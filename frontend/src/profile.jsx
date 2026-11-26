@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api } from './api.js';
 import { GoogleButton, googleMessages, useGoogleRedirect } from './google.jsx';
 import { PlanDetails } from './billing.jsx';
+import { nativeApiOrigin, nativeStoreBuild } from './native.js';
 import { AccountTabs, Avatar, ErrorBox, Modal, PageTitle } from './ui.jsx';
 
 async function preparePhoto(file) {
@@ -156,6 +157,7 @@ export function Profile({ session, billing, workspacePaused, replace, notice, go
         <summary><span className="feature-icon purple"><ShieldCheck size={20} /></span> Sign-in options</summary>
         <div className="profile-sign-in-actions">
           <a className="text-link" href="#forgot">Change password <ArrowRight size={15} /></a>
+          {nativeStoreBuild && <a className="text-link" href={`${nativeApiOrigin}/privacy`}>Privacy and account support <ArrowRight size={15} /></a>}
           <ErrorBox>{googleError}</ErrorBox>
           {user.googleLinked ? <p className="google-connected" role="status"><CheckCircle2 size={16} /> Google connected</p> : googleEnabled &&
             <GoogleButton onClick={connectGoogle} disabled={connecting} aria-busy={connecting}>Connect Google</GoogleButton>}

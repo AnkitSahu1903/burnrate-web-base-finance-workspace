@@ -2,7 +2,8 @@ import { ArrowDownLeft, ArrowDownToLine, ArrowUpRight, CalendarDays, FileSpreads
 import { useEffect, useRef, useState } from 'react';
 import { monthStart } from '../../shared/finance.js';
 import { reportScopes } from '../../shared/report-scopes.js';
-import { dateLabel, money, useData, workspaceHeaders } from './api.js';
+import { apiResponse, dateLabel, money, useData } from './api.js';
+import { native, shareNativeFile } from './native.js';
 import { ErrorBox, PageTitle } from './ui.jsx';
 
 const scopeOptions = [
@@ -57,7 +58,7 @@ export function Reports({ company, version, passwordProtection = true, showUpgra
     setError('');
     setBusy(format);
     try {
-      const res = await fetch(`/api/reports/${format}?${query}`, { signal, headers: workspaceHeaders() });
+      const res = await apiResponse(`/reports/${format}?${query}`, { signal });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
         throw new Error(data?.message || 'Could not download the report.');
@@ -69,15 +70,18 @@ export function Reports({ company, version, passwordProtection = true, showUpgra
       const filename = res.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] || `burnrate-financial-report.${format}`;
       const blob = await res.blob();
       if (signal.aborted) return;
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = filename;
-      anchor.hidden = true;
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (native) await shareNativeFile(blob, filename);
+      else {
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = filename;
+        anchor.hidden = true;
+        document.body.append(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
       if (encrypted) setProtectedReport({ filename, password });
     } catch (failure) {
       if (!signal.aborted) setError(failure.message);

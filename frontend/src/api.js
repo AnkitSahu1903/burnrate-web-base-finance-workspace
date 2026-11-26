@@ -1,17 +1,33 @@
 import { useEffect, useState } from 'react';
 import { businessDay, moneyLocale } from '../../shared/finance.js';
+import { native, nativeApiOrigin, nativeSession, saveNativeSession } from './native.js';
 
 export function workspaceHeaders() {
   const workspace = new URLSearchParams(window.location.search).get('workspace');
   return workspace ? { 'X-BurnRate-Workspace': workspace } : {};
 }
 
-export async function api(path, { method = 'GET', body, signal } = {}) {
-  const response = await fetch(`/api${path}`, {
-    method, signal, credentials: 'same-origin',
-    headers: { ...workspaceHeaders(), ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+export async function apiResponse(path, { method = 'GET', body, signal } = {}) {
+  if (native && !nativeApiOrigin) throw new Error('This app build has no BurnRate API configured.');
+  const token = native ? await nativeSession() : undefined;
+  const response = await fetch(`${native ? nativeApiOrigin : ''}/api${path}`, {
+    method, signal, credentials: native ? 'omit' : 'same-origin',
+    ...(native && { redirect: 'error' }),
+    headers: { ...workspaceHeaders(), ...(token && { Authorization: `Bearer ${token}` }),
+      ...(body !== undefined && { 'Content-Type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (native && response.ok) {
+    const issued = response.headers.get('X-BurnRate-Session');
+    if (issued) await saveNativeSession(issued);
+    else if (path === '/auth/logout') await saveNativeSession();
+  }
+  if (native && path === '/auth/me' && response.status === 401 && token && token === await nativeSession()) await saveNativeSession();
+  return response;
+}
+
+export async function api(path, options) {
+  const response = await apiResponse(path, options);
   if (response.status === 204) return;
   if (!response.headers.get('content-type')?.includes('application/json')) {
     throw new Error('The finance API is unavailable. Check that the server and MongoDB are running.');

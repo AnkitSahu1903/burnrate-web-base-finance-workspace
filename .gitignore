@@ -1,5 +1,11 @@
 node_modules/
 dist/
+dist-native/
+.mobile-build/
+*.p8
+*.p12
+*.mobileprovision
+/.idea/
 .env
 .env.*
 !.env.example

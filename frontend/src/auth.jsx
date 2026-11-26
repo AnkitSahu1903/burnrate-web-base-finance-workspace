@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { currencies } from '../../shared/constants.js';
 import { api, useData } from './api.js';
 import { GoogleSignIn, googleMessages, useGoogleRedirect } from './google.jsx';
+import { native, nativeApiOrigin, nativeLinkHash, nativeStoreBuild } from './native.js';
 import { Brand, CornerOrbits, ErrorBox } from './ui.jsx';
 
 const sampleCashFlow = [
@@ -167,7 +168,7 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
         <ErrorBox>{error || setup.error || (registrationDisabled ? 'Registration by email is temporarily unavailable.' : '')}</ErrorBox>
         {passwordReset ? <a className="button primary auth-submit" href="#login"><Check size={17} /> Continue to sign in</a> :
           delivery ? <div className="form-stack">
-            {delivery.link && <a className="button primary auth-submit" href={delivery.link}>{forgot ? 'Open local reset link' : 'Open local verification link'} <ArrowRight size={16} /></a>}
+            {delivery.link && <a className="button primary auth-submit" href={native ? nativeLinkHash(delivery.link) || delivery.link : delivery.link}>{forgot ? 'Open local reset link' : 'Open local verification link'} <ArrowRight size={16} /></a>}
             {delivery.registration && <button className="text-link resend" type="button" disabled={pending} onClick={() => perform('register', delivery.registration)}>{busy ? 'Sending…' : 'Send another verification link'} <ArrowRight size={15} /></button>}
             <a className="text-link" href="#login">Back to sign in <ArrowRight size={15} /></a>
           </div> :
@@ -203,9 +204,10 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
               if (form.reportValidity()) perform('resend', Object.fromEntries(new FormData(form)));
             }}>Resend verification link <ArrowRight size={15} /></button>}
           </form>}
-        {(login || register) && !delivery && <GoogleSignIn available={options?.googleEnabled} pending={pending} opening={opening} onContinue={continueWithGoogle} />}
+        {!native && (login || register) && !delivery && <GoogleSignIn available={options?.googleEnabled} pending={pending} opening={opening} onContinue={continueWithGoogle} />}
         {login && !delivery && <>
-          <p className="auth-switch">New to BurnRate? <a href={options?.billingRequired && !trial ? "/pricing" : "#register"}>{trial ? "Create an account" : "Create a workspace"}</a></p>
+          {!nativeStoreBuild && (!native || !options?.billingRequired) && <p className="auth-switch">New to BurnRate? <a href={options?.billingRequired && !trial ? "/pricing" : "#register"}>{trial ? "Create an account" : "Create a workspace"}</a></p>}
+          {nativeStoreBuild && <p className="auth-switch">Use your existing BurnRate account. <a href={`${nativeApiOrigin}/privacy#contact`}>Get help signing in</a> · <a href={`${nativeApiOrigin}/privacy`}>Privacy policy</a></p>}
           {options?.demoEnabled && !trial && <button className="button secondary auth-submit" disabled={pending} onClick={() => perform('demo', {})}>Explore sample workspace <ArrowRight size={16} /></button>}
         </>}
         {register && !delivery && <p className="auth-switch">Already have an account? <a href="#login">Sign in</a></p>}

@@ -108,6 +108,46 @@ async function clientFor(company, name, role) {
   return client;
 }
 
+test('native and browser sessions share a workspace while keeping their credentials separate', async () => {
+  const browser = await register('MobileOwner');
+  const previous = process.env.BURNRATE_NATIVE_ENABLED;
+  process.env.BURNRATE_NATIVE_ENABLED = 'true';
+  try {
+    const webAccount = await browser.request('/auth/me', 200);
+    const appOrigin = 'capacitor://localhost';
+    const preflight = await fetch(`${origin}/api/auth/login`, { method: 'OPTIONS', headers: {
+      Origin: appOrigin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,authorization',
+    } });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), appOrigin);
+    assert.equal(preflight.headers.get('Access-Control-Allow-Credentials'), null);
+    const login = await fetch(`${origin}/api/auth/login`, { method: 'POST', headers: { Origin: appOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'mobileowner@example.test', password }) });
+    assert.equal(login.status, 200);
+    assert.equal(login.headers.get('Set-Cookie'), null);
+    const authorization = `Bearer ${login.headers.get('X-BurnRate-Session')}`;
+    assert.match(authorization, /^Bearer brn_[a-f0-9]{64}$/);
+    assert.equal((await login.json()).company.id, webAccount.company.id);
+    const request = (path, { headers, ...options } = {}) => fetch(`${origin}/api${path}`, {
+      ...options, headers: { Origin: 'https://localhost', Authorization: authorization, ...headers },
+    });
+    assert.equal((await request('/auth/me')).status, 200);
+    const entry = await request('/transactions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'expense', date, description: 'From Android', category: 'Software', amount: 42 }) });
+    assert.equal(entry.status, 201, JSON.stringify(await entry.json()));
+    assert.ok((await browser.request('/transactions', 200)).records.some(({ description }) => description === 'From Android'));
+    assert.equal((await request('/auth/me', { headers: { Origin: 'https://other.example' } })).status, 401);
+    assert.equal((await request('/auth/me', { headers: { Authorization: '', Cookie: browser.cookie } })).status, 401);
+    assert.equal((await request('/billing/checkout', { method: 'POST' })).status, 403);
+    assert.equal((await request('/auth/logout', { method: 'POST' })).status, 204);
+    assert.equal((await request('/auth/me')).status, 401);
+    await browser.request('/auth/me', 200);
+  } finally {
+    if (previous === undefined) delete process.env.BURNRATE_NATIVE_ENABLED;
+    else process.env.BURNRATE_NATIVE_ENABLED = previous;
+  }
+});
+
 test('isolated demo returns historical runway and a seeded ledger', async () => {
   const demo = new Client();
   await demo.request('/auth/demo', 201, 'POST', {});

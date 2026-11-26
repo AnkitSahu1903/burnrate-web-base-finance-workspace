@@ -34,6 +34,10 @@ export async function matchPassword(password, stored) {
 }
 
 function requestToken(req) {
+  if (req.burnrateNative) {
+    const value = /^Bearer (brn_[a-f0-9]{64})$/.exec(req.get('authorization') || '')?.[1];
+    return value ? digest(value) : undefined;
+  }
   const value = req.headers.cookie?.match(/(?:^|;\s*)burnrate_session=([a-f0-9]{64})(?:;|$)/)?.[1];
   return value ? digest(value) : undefined;
 }
@@ -63,19 +67,20 @@ export async function accountIdentity(company, user) {
 
 export async function beginSession(req, res, user, company) {
   const workspace = company ? await ensureOwner(company) : null;
-  const value = token();
+  const value = req.burnrateNative ? `brn_${token()}` : token();
   const maxAge = company?.demo ? Math.min(sessionDuration, +company.expiresAt - Date.now()) : sessionDuration;
   await Session.create({ user: user._id, passwordVersion: user.passwordVersion ?? 0, digest: digest(value), expiresAt: new Date(Date.now() + maxAge) });
   const previous = requestToken(req);
   if (previous) await Session.deleteOne({ digest: previous });
-  res.cookie(cookieName, value, { ...cookieOptions(), maxAge });
+  if (req.burnrateNative) res.set('X-BurnRate-Session', value);
+  else res.cookie(cookieName, value, { ...cookieOptions(), maxAge });
   return accountIdentity(workspace, user);
 }
 
 export async function endSession(req, res) {
   const previous = requestToken(req);
   if (previous) await Session.deleteOne({ digest: previous });
-  res.clearCookie(cookieName, cookieOptions());
+  if (!req.burnrateNative) res.clearCookie(cookieName, cookieOptions());
 }
 
 async function ensureOwner(company) {

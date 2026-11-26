@@ -2,6 +2,8 @@ import { AlertCircle, ArrowDown, ArrowRight, ArrowUp, Building2, Cloud, Box, Lay
 import { useEffect, useId, useRef, useState } from 'react';
 import { emberPath, flamePath } from '../../shared/brand.js';
 import { categories } from '../../shared/constants.js';
+import { apiResponse } from './api.js';
+import { native } from './native.js';
 
 export function Brand() {
   return <div className="brand"><span className="brand-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d={flamePath} /><path fill="#ffab8c" d={emberPath} /></svg></span><span>Burn<span>Rate</span></span></div>;
@@ -14,11 +16,25 @@ export function CornerOrbits() {
   </>;
 }
 
-export function Avatar({ user, src = user.photoUpdatedAt ? `/api/auth/profile/photo?v=${encodeURIComponent(user.photoUpdatedAt)}` : null, large }) {
+export function Avatar({ user, src, large }) {
   const [failed, setFailed] = useState(null);
+  const [privatePhoto, setPrivatePhoto] = useState(null);
+  const photoPath = src === undefined && user.photoUpdatedAt ? `/auth/profile/photo?v=${encodeURIComponent(user.photoUpdatedAt)}` : '';
+  useEffect(() => {
+    if (!native || !photoPath) return;
+    const controller = new AbortController();
+    let objectUrl;
+    void apiResponse(photoPath, { signal: controller.signal }).then((response) => response.ok ? response.blob() : null).then((blob) => {
+      if (!blob || controller.signal.aborted) return;
+      objectUrl = URL.createObjectURL(blob);
+      setPrivatePhoto({ path: photoPath, url: objectUrl });
+    }).catch(() => {});
+    return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [photoPath]);
+  const image = src ?? (photoPath ? native ? privatePhoto?.path === photoPath && privatePhoto.url : `/api${photoPath}` : null);
   const initials = user.name?.trim().split(/\s+/).slice(0, 2).map((name) => [...name][0]).join('').toUpperCase() || 'U';
   return <span className={`avatar${large ? ' avatar-large' : ''}`} aria-hidden="true">
-    {src && src !== failed ? <img src={src} alt="" onError={() => setFailed(src)} /> : initials}
+    {image && image !== failed ? <img src={image} alt="" onError={() => setFailed(image)} /> : initials}
   </span>;
 }
 

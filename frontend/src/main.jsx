@@ -6,17 +6,22 @@ import { billingSelection, trialHref } from '../../shared/billing.js';
 import { HostedCheckout, Onboarding } from './billing.jsx';
 import { savedTrial, storeTrial, trialFromHash } from './trial-intent.js';
 import { api } from './api.js';
+import { native, nativeLinkHash, nativeStoreBuild, openNativeNavigation } from './native.js';
 import { AuthScreen, EmailChangeScreen } from './auth.jsx';
 import { MarketingLayout, marketingPages } from './marketing/MarketingLayout.jsx';
+import { PrivacyPage } from './marketing/PrivacyPage.jsx';
 import { Brand, ErrorBox } from './ui.jsx';
 import './styles.css';
 import './motion.css';
+import './native.css';
 
 const Workspace = lazy(() => import('./workspace.jsx'));
 const authRoutes = ['login', 'register', 'invite', 'verify', 'verify-trial', 'forgot', 'reset', 'google-setup'];
 const readLocation = () => {
   const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
   const value = window.location.hash.slice(1);
+  if (native && (pathname !== '/' || !value || /^(?:start-trial|google-setup|landing-main|burn-rate)(?:=|$)/.test(value))) return { route: 'overview' };
+  if (nativeStoreBuild && /^(?:register|verify|verify-trial|invite)(?:=|$)/.test(value)) return { route: 'login' };
   if (pathname === '/payment') {
     const query = new URLSearchParams(window.location.search);
     return { route: 'payment', payment: billingSelection(query.get('plan'), query.get('billing')) };
@@ -73,6 +78,28 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (!native) return;
+    let active = true;
+    let cleanup;
+    const handleLink = (url) => {
+      const hash = nativeLinkHash(url);
+      if (active && hash) window.location.hash = hash;
+    };
+    const handleBack = () => {
+      const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+      if (dialog) { dialog.dispatchEvent(new Event('cancel', { cancelable: true })); return true; }
+      const sidebar = document.querySelector('.sidebar.sidebar-open .close-sidebar');
+      if (sidebar) { sidebar.click(); return true; }
+      return false;
+    };
+    void openNativeNavigation({ handleLink, handleBack }).then((close) => {
+      if (active) cleanup = close;
+      else close();
+    }).catch(() => {});
+    return () => { active = false; cleanup?.(); };
+  }, []);
+
+  useEffect(() => {
     async function start() {
       try {
         const [config, current] = await Promise.all([
@@ -123,7 +150,7 @@ function App() {
   }
 
   useEffect(() => {
-    if (ready && route === 'register' && options.billingRequired && !intent) window.location.replace('/pricing');
+    if (ready && route === 'register' && options.billingRequired && !intent) window.location.replace(native ? '/#login' : '/pricing');
   }, [ready, route, options.billingRequired, intent]);
   useEffect(() => {
     if (route === 'payment') window.location.replace(payment ? trialHref(payment) : '/pricing');
@@ -141,6 +168,12 @@ function App() {
     return <AuthScreen key={`${authRoute}:${token || ''}`} route={authRoute} token={token} trial={selected || intent} options={options} onSession={onSession} initialError={error} />;
   }
   if (route === 'checkout') return <HostedCheckout />;
+  if (native && !session.company) return <div className="billing-shell">
+    <header><Brand /></header><main><section className="panel billing-card">
+      <h1>Workspace setup required</h1><p>This account is waiting for its organization details.</p>
+      <ErrorBox>{error}</ErrorBox><button className="button secondary" onClick={logout}>Sign out</button>
+    </section></main>
+  </div>;
   if (!session.company || route === 'onboarding') return <Onboarding session={session} requested={selected || intent} returned={token === 'cashfree-return'}
     replace={(value) => { setSession(value); if (value.company) { storeTrial(null); setIntent(null); } }} logout={logout} />;
   return <Suspense fallback={<AppLoading />}>
@@ -149,4 +182,22 @@ function App() {
   </Suspense>;
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+function ConnectionStatus() {
+  const [online, setOnline] = useState(navigator.onLine);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
+  return !online && <p className="native-connection" role="status">You’re offline. Connect to refresh your workspace or save changes.</p>;
+}
+
+if (native) document.documentElement.classList.add('native-app');
+createRoot(document.getElementById('root')).render(<>{native && <ConnectionStatus />}{!native && /^\/privacy\/?$/.test(window.location.pathname) ? <PrivacyPage /> : <App />}</>);
+if (!native && import.meta.env.PROD && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('/burnrate-sw.js').catch(() => {});
+}

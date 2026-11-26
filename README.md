@@ -4,7 +4,7 @@ BurnRate is a MERN app for tracking company expenses and income, monitoring mont
 
 ## Run locally
 
-Use Node.js 22.12 or later and a running MongoDB instance. With MongoDB available on port 27017, the defaults are sufficient.
+Use Node.js 22.13 or later and a running MongoDB instance. With MongoDB available on port 27017, the defaults are sufficient.
 
 ```sh
 npm ci
@@ -15,6 +15,20 @@ Open [BurnRate](http://127.0.0.1:5173/). The home page includes the product over
 
 Run commands from the project root. To run the two parts in separate terminals, use `npm run dev:backend` for Express and `npm run dev:frontend` for Vite. Vite forwards `/api` requests to Express on port 4000 by default.
 
+## Android and iOS development
+
+Capacitor packages the same React screens, design tokens, fonts, charts, and motion styles used on the website. The mobile builds add safe-area handling, Android Back, secure device sessions, and native report sharing. A fresh app installation opens the BurnRate sign-in screen. The website can also be installed from a supported browser’s menu.
+
+Android uses JDK 21, Android Studio, Android SDK Platform 36, and the checked-in Gradle wrapper. iOS uses Xcode 26 or later and Swift Package Manager. Both native targets use `in.burnrate.app` as the proposed release identifier.
+
+1. Run a staging Express service with its own MongoDB database. Set `BURNRATE_NATIVE_ENABLED=true` on the service. Set `APP_URL` to the HTTPS origin serving the website and API.
+2. Run `npm ci` and `VITE_BURNRATE_API_URL=https://your-staging-origin.example npm run mobile:sync` from the repository root. This builds `frontend/dist-native` and copies the assets into both native projects. `npm run build` writes the browser build to `frontend/dist`.
+3. Use `npm run mobile:android` or `npm run mobile:ios` to open the native project. Select a device or simulator and run a debug build. Sign in with the same staging account on all three platforms to check that workspace changes appear across them.
+
+For emulator-only development, run Express on `127.0.0.1` with `BURNRATE_NATIVE_ENABLED=true`, the corresponding `APP_URL`, and a separate test database. For example, with port `4117`, run `adb reverse tcp:4117 tcp:4117` for Android and build using `VITE_BURNRATE_API_URL=http://127.0.0.1:4117 VITE_BURNRATE_LOCAL_API=true npm run mobile:sync`. Sync with the HTTPS endpoint for release builds.
+
+The first mobile builds support email accounts and viewing an existing workspace subscription. Google sign-in, production email app links, and mobile purchase flows require provider or store configuration before release.
+
 ## Project layout
 
 | Path | Contents |
@@ -24,6 +38,7 @@ Run commands from the project root. To run the two parts in separate terminals, 
 | `backend/src/` | Express API, MongoDB models, authentication, analytics, and report generation |
 | `backend/test/` | API integration and forecast tests |
 | `shared/` | Categories, currencies, and roles used by both sides |
+| `android/`, `ios/` | Capacitor native projects and platform resources |
 | `scripts/` | Development launcher for both processes |
 
 The project root holds the npm manifest and lockfile, local environment configuration, and Render deployment configuration.

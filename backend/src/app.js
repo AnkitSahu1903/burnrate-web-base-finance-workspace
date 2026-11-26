@@ -41,6 +41,7 @@ const editor = permit('admin', 'finance');
 const isProd = () => process.env.NODE_ENV === 'production';
 const requiredCsvColumns = ['description', 'category', 'date', 'amount'];
 const csvColumns = [...requiredCsvColumns, 'type', 'notes', 'excludefromburn'];
+const mobileAccountCreation = new Set(['/auth/register', '/auth/resend', '/auth/verify', '/auth/invitation']);
 
 function limit(window, capacity, identify = (req) => req.ip) {
   const requests = new Map();
@@ -165,6 +166,26 @@ export function createApp() {
   api.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
     const supplied = req.get('origin');
+    if (process.env.BURNRATE_NATIVE_ENABLED === 'true') {
+      res.vary('Origin');
+      if (supplied === 'capacitor://localhost' || supplied === 'https://localhost') {
+        if (isProd() && !req.secure) return next(new HttpError(403, 'Use HTTPS to connect to BurnRate.'));
+        req.burnrateNative = true;
+        res.set({
+          'Access-Control-Allow-Origin': supplied,
+          'Access-Control-Allow-Methods': 'GET, HEAD, POST, PATCH, DELETE, OPTIONS',
+          'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-BurnRate-Workspace',
+          'Access-Control-Expose-Headers': 'Content-Disposition, X-Report-Password, X-BurnRate-Session',
+        });
+        if (req.method === 'OPTIONS') return res.sendStatus(204);
+        const path = req.path.toLowerCase().replace(/\/+$/, '');
+        if ((path.startsWith('/billing/') && !['GET', 'HEAD'].includes(req.method)) || path.startsWith('/auth/google/') ||
+            (isProd() && mobileAccountCreation.has(path))) {
+          return next(new HttpError(403, 'This action is unavailable in the mobile app.'));
+        }
+        return next();
+      }
+    }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && (supplied && supplied !== origin(req) || req.get('sec-fetch-site') === 'cross-site')) {
       return next(new HttpError(403, 'Request origin is not allowed.'));
     }
