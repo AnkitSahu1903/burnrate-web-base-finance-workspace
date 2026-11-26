@@ -4,7 +4,7 @@ import { billingConfig, checkoutSelection, currentTerms } from './billing-config
 import { BillingDraft, BillingMandate, BillingPayment, BillingSubscription, BillingUpgrade } from './billing-models.js';
 import { assertBillingOwner, beginCheckout, billingTransaction, cancelSubscription, discardMandate, lockBillingWorkspace, pendingMandate, reconcileMandate, resumeCheckout, startTrial, startWorkspaceTrial, subscriptionView } from './billing-subscriptions.js';
 import { processBillingWebhook, processRazorpayWebhook, retryCharge } from './billing-lifecycle.js';
-import { beginUpgrade, closeUpgrade, processUpgradeWebhook, reconcileUpgrade, resumeUpgrade, upgradeCheckoutEnabled } from './billing-upgrades.js';
+import { beginStandardCheckout, beginUpgrade, closeUpgrade, processStandardCheckoutWebhook, processUpgradeWebhook, reconcileUpgrade, resumeUpgrade, upgradeCheckoutEnabled, verifyStandardCheckout } from './billing-upgrades.js';
 import { verifiedRazorpayWebhook, verifiedUpgradeReturn } from './razorpay.js';
 import { verifiedWebhook } from './cashfree.js';
 import { saveOnboarding } from './onboarding.js';
@@ -39,7 +39,8 @@ async function billingState(user, company) {
     graceHours: config.graceHours, manageable, managed: Boolean(company?.billingManaged),
     subscription: view, draft,
     payments: [...payments, ...upgrades].sort((a, b) => +b.createdAt - +a.createdAt).slice(0, 50),
-    upgradeAvailable, canPayOnce: Boolean(canPayOnce), upgrade: upgrade ? { id: String(upgrade._id), terms: upgrade.terms, oneTime: Boolean(upgrade.oneTime) } : null,
+    upgradeAvailable, canPayOnce: Boolean(canPayOnce), upgrade: upgrade ? { id: String(upgrade._id), terms: upgrade.terms,
+      oneTime: Boolean(upgrade.oneTime), standardCheckout: Boolean(upgrade.standardCheckout) } : null,
     pending: pending ? { status: pending.status, terms: { ...pending.terms, methods: pending.methods }, expiresAt: pending.checkoutExpires,
       authType: pending.authType, bankProcessing: +pending.bankApprovalUntil > Date.now() } : null,
     canRetry: subscription?.status === 'past_due' && !subscription.retryRequested &&
@@ -72,7 +73,9 @@ export function registerBillingCallbacks(api, wrap) {
     const event = verifiedRazorpayWebhook(req.body, req.get('x-razorpay-signature'), config.webhookSecret);
     if (!event) throw new HttpError(401, 'Invalid Razorpay signature.');
     if (['payment_link.paid', 'payment_link.expired', 'payment_link.cancelled'].includes(event.event)) await processUpgradeWebhook(event);
-    else if (config.enabled) await processRazorpayWebhook(event, req.get('x-razorpay-event-id'), req.body);
+    else if (!await processStandardCheckoutWebhook(event, config.mode) && config.enabled) {
+      await processRazorpayWebhook(event, req.get('x-razorpay-event-id'), req.body);
+    }
     res.sendStatus(204);
   }));
   api.get('/billing/razorpay/upgrade/return', wrap(async (req, res) => {
@@ -115,6 +118,13 @@ export function registerBillingRoutes(api, { accountAuth, wrap, limit, origin })
   }));
   api.post('/billing/plan-payment', accountAuth, mutationLimit, wrap(async (req, res) => {
     res.json(await beginUpgrade(req.user, req.billingCompany, req.body ?? {}, origin(req), 'plan-payment'));
+  }));
+  api.post('/billing/create-order', accountAuth, mutationLimit, wrap(async (req, res) => {
+    res.json(await beginStandardCheckout(req.user, req.billingCompany, req.body ?? {}));
+  }));
+  api.post('/billing/verify-payment', accountAuth, mutationLimit, wrap(async (req, res) => {
+    const result = await verifyStandardCheckout(req.user, req.billingCompany, req.body ?? {});
+    res.status(result.status === 'pending' ? 202 : 200).json(result);
   }));
   for (const [action, handle] of Object.entries({
     reconcile: (checkout) => reconcileUpgrade(checkout),

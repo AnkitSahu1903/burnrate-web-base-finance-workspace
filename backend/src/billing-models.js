@@ -54,12 +54,13 @@ subscription.index({ status: 1, nextBillAt: 1 });
 const upgrade = new Schema({
   company: { ...ref('Company'), required: true, index: true }, subscription: { ...ref('BillingSubscription'), required: true },
   terms: { type: terms, required: true }, mode: { type: String, enum: ['sandbox', 'production'], required: true },
-  oneTime: Boolean,
+  oneTime: Boolean, standardCheckout: Boolean,
   status: { type: String, enum: ['open', 'paid', 'expired', 'cancelled'], required: true },
   expiresAt: { type: Date, required: true }, checkedAt: Date, creatingAt: Date,
-  gatewayId: String, paymentId: String, settledAt: Date,
+  gatewayId: String, gatewayOrderId: String, paymentId: String, settledAt: Date,
 }, { timestamps: true });
 upgrade.index({ status: 1, mode: 1, checkedAt: 1 });
+upgrade.index({ gatewayOrderId: 1 }, { unique: true, sparse: true });
 
 const payment = new Schema({
   subscription: { ...ref('BillingSubscription'), required: true },

@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import Razorpay from 'razorpay';
 import { planById } from '../../shared/billing.js';
 import { HttpError } from './validation.js';
 
@@ -45,6 +46,7 @@ function hostedUrl(value) {
 const reference = (mandate) => `brm-${mandate._id}`;
 const receipt = (payment) => `brp-${payment._id}`;
 const upgradeReference = (upgrade) => `bru-${upgrade._id}`;
+const standardReceipt = (upgrade) => `brs-${upgrade._id}`;
 const epoch = (date) => Math.floor(+date / second);
 
 export function razorpayClient(config, transport = fetch) {
@@ -248,6 +250,74 @@ export function upgradeLinkSnapshot(upgrade, link) {
   const url = link.status === 'created' ? hostedUrl(link.short_url) : null;
   if (link.status === 'created' && !url) invalid('Razorpay returned an invalid checkout URL.');
   return { id: link.id, status: link.status, url, paymentId: payment?.payment_id };
+}
+
+export function razorpayStandardCheckout(config) {
+  const client = new Razorpay({ key_id: config.clientId, key_secret: config.secret });
+  Object.assign(client.api.rq.defaults, { timeout: 8000, maxRedirects: 0 });
+  async function request(call) {
+    try {
+      return await call();
+    } catch (error) {
+      const denied = [401, 403].includes(error.statusCode);
+      const failure = new HttpError(denied ? 401 : 500,
+        denied ? 'Razorpay rejected the server’s payment credentials.' : 'Razorpay could not complete the request.',
+        denied ? 'GATEWAY_ACCESS_DENIED' : 'GATEWAY_UNAVAILABLE');
+      failure.providerStatus = error.statusCode;
+      throw failure;
+    }
+  }
+
+  function assertStandardOrder(checkout, order) {
+    if (!razorpayId('order', order?.id) || order.receipt !== standardReceipt(checkout) || order.currency !== 'INR' ||
+        order.amount !== checkout.terms.amountCents || (checkout.gatewayOrderId && order.id !== checkout.gatewayOrderId) ||
+        !['created', 'attempted', 'paid'].includes(order.status)) invalid('Razorpay returned an order that does not match this checkout.');
+    return order;
+  }
+
+  function verifyStandardPayment(checkout, orderId, payment) {
+    if (!razorpayId('payment', payment?.id) || payment.order_id !== orderId || payment.currency !== 'INR' ||
+        payment.amount !== checkout.terms.amountCents) invalid('Razorpay returned a payment that does not match this checkout.');
+    return payment.status === 'captured' && !payment.amount_refunded ? payment.id : null;
+  }
+
+  return {
+    async createOrder(checkout) {
+      const order = await request(() => client.orders.create({
+        amount: checkout.terms.amountCents, currency: 'INR', receipt: standardReceipt(checkout),
+      }));
+      return assertStandardOrder(checkout, order);
+    },
+    async getOrder(checkout) {
+      if (checkout.gatewayOrderId) {
+        if (!razorpayId('order', checkout.gatewayOrderId)) invalid('This checkout has an invalid Razorpay order.');
+        return assertStandardOrder(checkout, await request(() => client.orders.fetch(checkout.gatewayOrderId)));
+      }
+      const { items } = await request(() => client.orders.all({ receipt: standardReceipt(checkout) }));
+      if (!Array.isArray(items)) invalid('Razorpay returned an invalid list of orders.');
+      const matches = items.filter((order) => order.receipt === standardReceipt(checkout));
+      if (matches.length > 1) invalid('More than one Razorpay order matches this checkout.');
+      return matches.length ? assertStandardOrder(checkout, matches[0]) : null;
+    },
+    async capturedPayment(checkout, order, paymentId) {
+      if (paymentId) {
+        const payment = await request(() => client.payments.fetch(paymentId));
+        if (payment?.id !== paymentId) invalid('Razorpay returned an unexpected payment.');
+        return verifyStandardPayment(checkout, order.id, payment);
+      }
+      if (order.status !== 'paid') return null;
+      const { items } = await request(() => client.orders.fetchPayments(order.id));
+      const payment = items?.find((item) => item.status === 'captured' && !item.amount_refunded);
+      return payment ? verifyStandardPayment(checkout, order.id, payment) : null;
+    },
+  };
+}
+
+export function verifiedCheckoutSignature(orderId, paymentId, signature, secret) {
+  if (!secret || !razorpayId('order', orderId) || !razorpayId('payment', paymentId) ||
+      typeof signature !== 'string' || !/^[a-f0-9]{64}$/i.test(signature)) return false;
+  const expected = createHmac('sha256', secret).update(`${orderId}|${paymentId}`).digest();
+  return timingSafeEqual(expected, Buffer.from(signature, 'hex'));
 }
 
 export function verifiedUpgradeReturn(query, secret) {

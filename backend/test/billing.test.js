@@ -3,6 +3,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { after, before, test } from 'node:test';
 import mongoose from 'mongoose';
+import Razorpay from 'razorpay';
 import { trialDuration } from '../../shared/billing.js';
 import { createApp } from '../src/app.js';
 import { hasSubscriptionAccess } from '../src/billing-access.js';
@@ -777,4 +778,62 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
   assert.equal(changed.subscription.nextBillAt, undefined);
   assert.equal(changed.subscription.workspaceLimit, 3);
   await browser.request('/transactions/activity', 403);
+
+  const addResources = Razorpay.prototype.addResources;
+  let standardOrder;
+  let standardCreates = 0;
+  let standardStatus = 'authorized';
+  const standardPayment = () => ({ id: 'pay_StandardFixture', order_id: standardOrder.id, currency: 'INR',
+    amount: standardOrder.amount, status: standardStatus, amount_refunded: 0 });
+  t.mock.method(Razorpay.prototype, 'addResources', function () {
+    addResources.call(this);
+    assert.equal(this.key_id, settings.RAZORPAY_KEY_ID);
+    this.orders.create = async (fields) => {
+      assert.match(fields.receipt, /^brs-[a-f0-9]{24}$/);
+      assert.equal(fields.amount, 58882);
+      assert.equal(fields.currency, 'INR');
+      assert.equal(fields.subscription_id, undefined);
+      standardCreates += 1;
+      standardOrder = { ...fields, id: 'order_StandardFixture', status: 'created' };
+      return standardOrder;
+    };
+    this.orders.fetch = async (id) => {
+      assert.equal(id, standardOrder.id);
+      return standardOrder;
+    };
+    this.orders.fetchPayments = async () => ({ items: [standardPayment()] });
+    this.payments.fetch = async (id) => {
+      assert.equal(id, 'pay_StandardFixture');
+      return standardPayment();
+    };
+  });
+  const standardInput = { selection: { plan: 'starter', cycle: 'monthly', seats: 1, workspaces: 1 }, amount: 58882, currency: 'INR' };
+  await new Browser().request('/billing/create-order', 401, 'POST', standardInput);
+  await browser.request('/billing/create-order', 400, 'POST', { ...standardInput, amount: 99 });
+  await browser.request('/billing/create-order', 409, 'POST', { ...standardInput, amount: 100 });
+  const standard = await browser.request('/billing/create-order', 200, 'POST', standardInput);
+  assert.equal(standard.order_id, 'order_StandardFixture');
+  assert.equal(standard.amount, 58882);
+  assert.equal(standard.currency, 'INR');
+  assert.equal(standard.key_id, settings.RAZORPAY_KEY_ID);
+  assert.ok(!JSON.stringify(standard).includes(secret));
+  assert.equal((await browser.request('/billing/create-order', 200, 'POST', standardInput)).order_id, standard.order_id);
+  assert.equal((await browser.request(`/billing/upgrade/${standard.id}/resume`, 200, 'POST')).order_id, standard.order_id);
+  assert.equal((await browser.request('/billing', 200)).upgrade.standardCheckout, true);
+  assert.equal(standardCreates, 1);
+
+  const signedPayment = { razorpay_order_id: standard.order_id, razorpay_payment_id: 'pay_StandardFixture' };
+  const orderSignature = createHmac('sha256', secret).update(`${standard.order_id}|pay_StandardFixture`).digest('hex');
+  await browser.request('/billing/verify-payment', 400, 'POST', signedPayment);
+  await browser.request('/billing/verify-payment', 400, 'POST', { ...signedPayment, razorpay_signature: '0'.repeat(64) });
+  const validPayment = { ...signedPayment, razorpay_signature: orderSignature };
+  assert.equal((await browser.request('/billing/verify-payment', 202, 'POST', validPayment)).status, 'pending');
+  assert.equal((await browser.request('/billing', 200)).subscription.accessPlan, 'growth');
+  standardStatus = 'captured';
+  standardOrder.status = 'paid';
+  assert.equal((await browser.request('/billing/verify-payment', 200, 'POST', validPayment)).status, 'paid');
+  assert.equal((await browser.request('/billing/verify-payment', 200, 'POST', validPayment)).status, 'paid');
+  const standardPaid = await browser.request('/billing', 200);
+  assert.equal(standardPaid.subscription.accessPlan, 'starter');
+  assert.equal(standardPaid.payments.length, 5);
 });

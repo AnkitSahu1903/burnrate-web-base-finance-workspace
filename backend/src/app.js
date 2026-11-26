@@ -154,11 +154,15 @@ export function createApp() {
   if (proxy) app.set('trust proxy', /^\d+$/.test(proxy) ? Number(proxy) : proxy);
   app.use((req, res, next) => {
     const cashfree = req.path === '/checkout';
+    const razorpay = req.path === '/';
+    const paymentScript = cashfree ? ' https://sdk.cashfree.com' : razorpay ? ' https://checkout.razorpay.com' : '';
+    const paymentSources = cashfree ? ' https://payments.cashfree.com https://sandbox.cashfree.com; connect-src \'self\' https://*.cashfree.com; frame-src https://*.cashfree.com' :
+      razorpay ? ' https://api.razorpay.com https://checkout.razorpay.com; connect-src \'self\' https://*.razorpay.com; frame-src https://api.razorpay.com https://checkout.razorpay.com' : '';
     res.set({
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'X-Frame-Options': 'DENY',
-      'Content-Security-Policy': `default-src 'self'; script-src 'self'${cashfree ? ' https://sdk.cashfree.com' : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'${cashfree ? " https://payments.cashfree.com https://sandbox.cashfree.com; connect-src 'self' https://*.cashfree.com; frame-src https://*.cashfree.com" : ''}`,
+      'Content-Security-Policy': `default-src 'self'; script-src 'self'${paymentScript}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'${paymentSources}`,
     });
     if (isProd() && req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
     next();

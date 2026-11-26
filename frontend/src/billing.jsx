@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { ArrowRight, CreditCard, ReceiptText, ShieldCheck } from 'lucide-react';
 import { basePrice, planById, plans, priceTerms, seatCount, trialDays, validWorkspaceCount, workspaceCount } from '../../shared/billing.js';
 import { currencies } from '../../shared/constants.js';
@@ -221,22 +222,35 @@ export function PlanDetails({ subscription }) {
   </dl>;
 }
 
-async function openPaymentLink(path, body, navigation) {
-  navigation.clear();
-  const response = await api(path, { method: 'POST', body });
-  if (response.status === 'paid') {
-    window.location.replace('#overview');
-  } else if (response.url) {
-    navigation.open(response.url, `#profile=billing/upgrade-return.${response.id}`);
-  } else {
-    throw new Error('This checkout has ended. Start a new payment to try again.');
-  }
+let razorpayScript;
+function loadRazorpay() {
+  if (window.Razorpay) return Promise.resolve(window.Razorpay);
+  razorpayScript ??= new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    function fail() {
+      clearTimeout(timer);
+      script.remove();
+      reject(new Error('Razorpay Checkout could not load. Try again.'));
+    }
+    const timer = setTimeout(fail, 12_000);
+    script.onload = () => {
+      if (!window.Razorpay) return fail();
+      clearTimeout(timer);
+      resolve(window.Razorpay);
+    };
+    script.onerror = fail;
+    document.head.append(script);
+  }).catch((error) => { razorpayScript = undefined; throw error; });
+  return razorpayScript;
 }
 
 function UpgradePicker({ billing, recommended, close, refresh }) {
   const { run, busy, error } = useBillingAction(refresh);
   const navigation = useGatewayNavigation();
   const checkout = billing.upgrade;
+  const [gatewayOpen, setGatewayOpen] = useState(false);
+  const [gatewayMessage, setGatewayMessage] = useState('');
   const current = billing.subscription.currentTerms;
   const [selection, setSelection] = useState(() => {
     const plan = planById(recommended) ?? planById(current.plan);
@@ -251,10 +265,75 @@ function UpgradePicker({ billing, recommended, close, refresh }) {
     setSelection({ ...selection, plan: plan.id, seats: Math.min(selection.seats, plan.seats) });
   }
 
+  function openStandard(Razorpay, response) {
+    let verifying = false;
+    let failed = false;
+    const instance = new Razorpay({
+      key: response.key_id,
+      order_id: response.order_id,
+      amount: response.amount,
+      currency: response.currency,
+      name: 'BurnRate',
+      description: 'Workspace package',
+      theme: { color: '#5b44c4' },
+      handler: async ({ razorpay_order_id, razorpay_payment_id, razorpay_signature }) => {
+        verifying = true;
+        try {
+          const result = await api('/billing/verify-payment', {
+            method: 'POST', body: { razorpay_order_id, razorpay_payment_id, razorpay_signature },
+          });
+          refresh();
+          window.location.replace(result.status === 'paid' ? '#overview' : `#profile=billing/upgrade-return.${result.id}`);
+        } catch (failure) {
+          setGatewayMessage(failure.message);
+          setGatewayOpen(false);
+        }
+      },
+      modal: { ondismiss() {
+        if (verifying) return;
+        setGatewayMessage(failed ? 'Payment failed. Resume checkout to try again.' : 'Checkout closed. You can resume this order.');
+        setGatewayOpen(false);
+      } },
+    });
+    instance.on('payment.failed', () => {
+      failed = true;
+      setGatewayMessage('Payment failed. You can retry in Razorpay.');
+    });
+    // Razorpay inserts its own overlay outside the native package dialog.
+    flushSync(() => setGatewayOpen(true));
+    try { instance.open(); } catch (failure) {
+      setGatewayOpen(false);
+      throw failure;
+    }
+  }
+
+  function continuePayment(path, body) {
+    return run(async () => {
+      navigation.clear();
+      setGatewayMessage('');
+      const Razorpay = !checkout || checkout.standardCheckout ? await loadRazorpay() : null;
+      const response = await api(path, { method: 'POST', body });
+      if (response.status === 'paid') {
+        refresh();
+        window.location.replace('#overview');
+      } else if (response.order_id && response.key_id && Razorpay) {
+        openStandard(Razorpay, response);
+      } else if (response.url) {
+        navigation.open(response.url, `#profile=billing/upgrade-return.${response.id}`);
+      } else if (response.status === 'open') {
+        window.location.replace(`#profile=billing/upgrade-return.${response.id}`);
+      } else {
+        throw new Error('This checkout has ended. Start a new payment to try again.');
+      }
+    });
+  }
+
+  if (gatewayOpen) return gatewayMessage && <p className="billing-callout" role="status">{gatewayMessage}</p>;
   return <Modal className="upgrade-dialog" title={checkout ? 'Resume package payment' : 'Choose a package'}
-    description={checkout ? 'Finish your existing checkout or close it to choose a different package.' : 'Choose your package and quantities, then pay for one billing period on Razorpay.'}
+    description={checkout ? 'Continue with your saved package and total.' : 'Choose your package and quantities, then pay for one billing period on Razorpay.'}
     close={() => { if (!busy) close(); }}>
     <ErrorBox>{error}</ErrorBox>
+    {gatewayMessage && <p className="billing-callout" role="status">{gatewayMessage}</p>}
     <GatewayLink url={navigation.link} />
     {!billing.upgradeAvailable && <p className="billing-callout">Razorpay checkout is unavailable right now.</p>}
     {billing.processing && <p className="billing-callout">Your previous payment is processing. You can pay for a package once it clears.</p>}
@@ -263,17 +342,17 @@ function UpgradePicker({ billing, recommended, close, refresh }) {
       <p className="upgrade-context">{planById(checkout.terms.plan).name} · {checkout.terms.cycle} · {seatCount(checkout.terms)} {seatCount(checkout.terms) === 1 ? 'user' : 'users'} per workspace · {workspaceCount(checkout.terms)} {workspaceCount(checkout.terms) === 1 ? 'workspace' : 'workspaces'}</p>
       <CheckoutSummary terms={checkout.terms} />
       <div className="billing-actions">
-        <button type="button" className="button primary" disabled={busy || !available} onClick={() => run(() =>
-          openPaymentLink(`/billing/upgrade/${checkout.id}/resume`, undefined, navigation))}>Resume on Razorpay <ArrowRight size={16} /></button>
-        <button type="button" className="button secondary" disabled={busy || !billing.manageable} onClick={() => run(async () => {
+        <button type="button" className="button primary" disabled={busy || !available} onClick={() =>
+          continuePayment(`/billing/upgrade/${checkout.id}/resume`)}>Resume on Razorpay <ArrowRight size={16} /></button>
+        {!checkout.standardCheckout && <button type="button" className="button secondary" disabled={busy || !billing.manageable} onClick={() => run(async () => {
           await api('/billing/upgrade', { method: 'DELETE' });
           navigation.clear();
-        })}>Close checkout</button>
+        })}>Close checkout</button>}
       </div>
     </> : <form className="form-stack" onSubmit={(event) => {
       event.preventDefault();
       if (!terms || !available) return;
-      void run(() => openPaymentLink('/billing/plan-payment', { selection: quantities, amountCents: terms.amountCents }, navigation));
+      void continuePayment('/billing/create-order', { selection: quantities, amount: terms.amountCents, currency: 'INR' });
     }}>
       <fieldset className="billing-package-options" disabled={busy}>
         <legend>Package</legend>
