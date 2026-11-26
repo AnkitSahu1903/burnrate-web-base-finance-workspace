@@ -19,9 +19,9 @@ export function billingConfig() {
   const secret = razorpay ? process.env.RAZORPAY_KEY_SECRET : process.env.CASHFREE_CLIENT_SECRET;
   const webhookSecret = razorpay ? process.env.RAZORPAY_WEBHOOK_SECRET : secret;
   const methods = razorpay ? ['enach'] : (process.env.CASHFREE_ZERO_AUTH_METHODS || '').split(',').map((method) => method.trim()).filter(Boolean);
-  const taxSetting = process.env.BILLING_TAX_BPS;
+  const taxSetting = process.env.BILLING_TAX_BPS?.trim() || (razorpay ? '1800' : '');
   const taxBps = Number(taxSetting || 0);
-  const taxConfigured = Boolean(taxSetting?.trim()) && Number.isInteger(taxBps) && taxBps >= 0 && taxBps <= 10000;
+  const taxConfigured = Boolean(taxSetting) && Number.isInteger(taxBps) && taxBps >= 0 && taxBps <= 10000;
   const graceHours = Number(process.env.BILLING_GRACE_HOURS ?? 96);
   const trialPolicy = process.env.BILLING_TRIAL_POLICY || 'account';
   const upiLimit = Number(process.env.CASHFREE_UPI_LIMIT_INR ?? 15000);

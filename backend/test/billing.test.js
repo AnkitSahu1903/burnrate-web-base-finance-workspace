@@ -335,11 +335,13 @@ test('payment review quotes a plan and onboarding can be saved while authorizati
   if (!canTransact) return t.skip('Trial signup requires a replica set.');
   const previousNodeEnv = process.env.NODE_ENV;
   const previousMode = process.env.BILLING_MODE;
+  const previousProvider = process.env.BILLING_PROVIDER;
   const previousTax = process.env.BILLING_TAX_BPS;
   try {
     process.env.NODE_ENV = 'production';
     process.env.BILLING_MODE = 'disabled';
-    process.env.BILLING_TAX_BPS = '1800';
+    process.env.BILLING_PROVIDER = 'razorpay';
+    delete process.env.BILLING_TAX_BPS;
     const browser = new Browser();
     const options = await browser.request('/auth/options', 200);
     assert.equal(options.trialEnrollmentEnabled, false);
@@ -349,6 +351,10 @@ test('payment review quotes a plan and onboarding can be saved while authorizati
     assert.equal(quote.taxConfigured, true);
     assert.equal(quote.checkoutAvailable, false);
     await browser.request('/billing/quote?plan=unknown&billing=yearly', 400);
+    process.env.BILLING_TAX_BPS = '0';
+    const override = await browser.request('/billing/quote?plan=growth&billing=yearly', 200);
+    assert.equal(override.terms.amountCents, 958800);
+    process.env.BILLING_TAX_BPS = '1800';
 
     process.env.NODE_ENV = 'test'; // Local verification links keep mail off during tests.
     const draft = await startAccount('growth', 'yearly');
@@ -361,6 +367,8 @@ test('payment review quotes a plan and onboarding can be saved while authorizati
   } finally {
     process.env.NODE_ENV = previousNodeEnv;
     process.env.BILLING_MODE = previousMode;
+    if (previousProvider === undefined) delete process.env.BILLING_PROVIDER;
+    else process.env.BILLING_PROVIDER = previousProvider;
     process.env.BILLING_TAX_BPS = previousTax;
   }
 });
