@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, CreditCard, LayoutGrid, LockKeyhole, ReceiptText, ShieldCheck, Tag } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, CreditCard, LayoutGrid, LockKeyhole, Pencil, ReceiptText, ShieldCheck, Tag } from 'lucide-react';
 import { basePrice, discountedTerms, planById, plans, priceTerms, seatCount, trialDays, validWorkspaceCount, workspaceCount } from '../../shared/billing.js';
 import { currencies } from '../../shared/constants.js';
 import { businessTypes, countries, industries, monthsOfYear } from '../../shared/onboarding.js';
@@ -68,24 +68,64 @@ function clearCheckoutSession() {
   try { sessionStorage.removeItem(checkoutKey); } catch { /* Storage is optional on return. */ }
 }
 
-function CheckoutSummary({ terms, taxBps, promo, quoteError, children }) {
+function CheckoutSummary({ terms, taxBps, promo, quoteError, editButton, editor, children }) {
   const seats = terms && seatCount(terms);
   const workspaces = terms && workspaceCount(terms);
   return <aside className="panel billing-order-summary" aria-label="Order summary">
-    <h3>Order summary</h3>
-    {terms ? <>
-      <div className="billing-summary-plan"><strong>{planById(terms.plan).name} · {terms.cycle === 'yearly' ? 'Yearly' : 'Monthly'}</strong>
-        <p>{seats} {seats === 1 ? 'user' : 'users'} per workspace · {workspaces} {workspaces === 1 ? 'workspace' : 'workspaces'}</p></div>
+    <div className="billing-summary-heading"><h3>Order summary</h3>{editButton}</div>
+    {terms && <div className="billing-summary-plan"><strong>{planById(terms.plan).name} · {terms.cycle === 'yearly' ? 'Yearly' : 'Monthly'}</strong>
+      <p>{seats} {seats === 1 ? 'user' : 'users'} per workspace · {workspaces} {workspaces === 1 ? 'workspace' : 'workspaces'}</p></div>}
+    {editor}
+    {terms ?
       <dl className="billing-summary">
         <div><dt>Subtotal</dt><dd>{money(terms.baseCents + (promo?.discountCents ?? 0), 'INR')}</dd></div>
         {promo && <div className="billing-discount"><dt>Promo discount</dt><dd>−{money(promo.discountCents, 'INR')}</dd></div>}
         <div><dt>GST{taxBps == null ? '' : ` (${taxBps / 100}%)`}</dt><dd>{money(terms.taxCents, 'INR')}</dd></div>
-        <div className="billing-total"><dt>Total due</dt><dd aria-live="polite">{money(terms.amountCents, 'INR')}</dd></div>
-      </dl>
-    </> : quoteError ? <p className="billing-promo-error" role="status">{quoteError}</p> :
+        <div className="billing-total"><dt>Total due</dt><dd aria-live="polite"><span key={terms.amountCents}>{money(terms.amountCents, 'INR')}</span></dd></div>
+      </dl> : quoteError ? <p className="billing-promo-error" role="status">{quoteError}</p> :
       <p className="billing-summary-placeholder">Enter a valid workspace count to see your total.</p>}
     {children}
   </aside>;
+}
+
+function CheckoutPackageEditor({ selection, busy, error, save, close }) {
+  const [draft, setDraft] = useState(selection);
+  const planInput = useRef(null);
+  const seatLimit = planById(draft.plan).seats;
+  const quantities = { ...draft, workspaces: Number(draft.workspaces) };
+  const valid = validWorkspaceCount(quantities);
+
+  useEffect(() => { planInput.current?.focus(); }, []);
+
+  return <form className="billing-order-editor" aria-label="Edit order" aria-busy={busy} onSubmit={(event) => {
+    event.preventDefault();
+    if (valid && !busy) save(quantities);
+  }} onKeyDown={(event) => {
+    if (event.key === 'Escape' && !busy) close();
+  }}>
+    <fieldset className="form-stack billing-edit-fields" disabled={busy}>
+      <legend className="sr-only">Package details</legend>
+      <label>Plan<select ref={planInput} value={draft.plan} onChange={(event) => {
+        const plan = planById(event.target.value);
+        setDraft({ ...draft, plan: plan.id, seats: Math.min(draft.seats, plan.seats) });
+      }}>
+        {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
+      </select></label>
+      <label>Users per workspace<select value={draft.seats} onChange={(event) => setDraft({ ...draft, seats: Number(event.target.value) })}>
+        {Array.from({ length: seatLimit }, (_, index) => <option key={index + 1}>{index + 1}</option>)}
+      </select></label>
+      <label>Workspaces<input type="number" min={1} step={1} required value={draft.workspaces} aria-invalid={valid ? undefined : true}
+        onChange={(event) => setDraft({ ...draft, workspaces: event.target.value })} /></label>
+    </fieldset>
+    {!valid && <p className="billing-promo-error">Enter a valid number of workspaces.</p>}
+    <ErrorBox>{error}</ErrorBox>
+    <div className="billing-edit-actions">
+      <button className="button secondary" type="button" onClick={close} disabled={busy}>Cancel</button>
+      <button className="button primary" type="submit" disabled={busy || !valid}>
+        <Check size={14} aria-hidden="true" /> {busy ? 'Updating…' : 'Update order'}
+      </button>
+    </div>
+  </form>;
 }
 
 function CompanyStep({ draft, selection, complete }) {
@@ -264,19 +304,25 @@ function loadRazorpay() {
 function BillingCheckout({ billing, checkout, recommended, refresh }) {
   const { run, busy, error } = useBillingAction(refresh);
   const promoAction = useBillingAction();
+  const editAction = useBillingAction();
+  const editButton = useRef(null);
   const navigation = useGatewayNavigation();
   const [gatewayOpen, setGatewayOpen] = useState(false);
   const [gatewayMessage, setGatewayMessage] = useState('');
   const [promoDraft, setPromoDraft] = useState('');
   const [promoChange, setPromoChange] = useState(undefined);
+  const [editing, setEditing] = useState(false);
+  const [orderSelection, setOrderSelection] = useState(null);
+  const [editNotice, setEditNotice] = useState('');
   const current = billing.subscription.currentTerms;
   const [selection, setSelection] = useState(() => {
     const plan = planById(recommended) ?? planById(current.plan);
     return { plan: plan.id, cycle: current.cycle, seats: Math.min(seatCount(current), plan.seats), workspaces: workspaceCount(current) };
   });
-  const quantities = checkout ? { plan: checkout.terms.plan, cycle: checkout.terms.cycle,
-    seats: seatCount(checkout.terms), workspaces: workspaceCount(checkout.terms) } : { ...selection, workspaces: Number(selection.workspaces) };
-  const savedPrice = checkout && promoChange === undefined;
+  const savedSelection = checkout && { plan: checkout.terms.plan, cycle: checkout.terms.cycle,
+    seats: seatCount(checkout.terms), workspaces: workspaceCount(checkout.terms) };
+  const quantities = orderSelection ?? savedSelection ?? { ...selection, workspaces: Number(selection.workspaces) };
+  const savedPrice = checkout && !orderSelection && promoChange === undefined;
   const lockedPrice = checkout?.standardCheckout && checkout.status === 'open';
   const promo = savedPrice ? checkout.promo : promoChange;
   const taxBps = promoChange?.taxBps ?? billing.taxBps;
@@ -286,7 +332,39 @@ function BillingCheckout({ billing, checkout, recommended, refresh }) {
   const seatLimit = planById(selection.plan).seats;
   const available = billing.upgradeAvailable && !billing.processing && checkout?.status !== 'paid';
   const disabled = busy || gatewayOpen;
-  const selectionDisabled = disabled || promoAction.busy;
+  const selectionDisabled = disabled || promoAction.busy || editing;
+
+  function closeEditor() {
+    setEditing(false);
+    requestAnimationFrame(() => editButton.current?.focus());
+  }
+
+  async function quotePromo(code, selection) {
+    const quote = await api('/billing/promo', { method: 'POST', body: { code, selection } });
+    return { ...quote.promo, taxBps: quote.taxBps };
+  }
+
+  function saveOrder(next) {
+    if (next.plan === quantities.plan && next.seats === quantities.seats && next.workspaces === quantities.workspaces) {
+      closeEditor();
+      return;
+    }
+    void editAction.run(async () => {
+      setEditNotice('');
+      if (promo) {
+        try {
+          setPromoChange(await quotePromo(promo.code, next));
+        } catch (failure) {
+          if (!['INVALID_PROMO_CODE', 'PROMO_AMOUNT_TOO_HIGH'].includes(failure.code)) throw failure;
+          setPromoChange(null);
+          setEditNotice('The previous promo code could not be applied to this order. Review the updated total before paying.');
+        }
+      }
+      if (checkout) setOrderSelection(next);
+      else setSelection(next);
+      closeEditor();
+    });
+  }
 
   function choose(plan) {
     setSelection({ ...selection, plan: plan.id, seats: Math.min(selection.seats, plan.seats) });
@@ -296,8 +374,8 @@ function BillingCheckout({ billing, checkout, recommended, refresh }) {
     event.preventDefault();
     if (!promoDraft.trim() || !regularTerms || selectionDisabled || lockedPrice) return;
     void promoAction.run(async () => {
-      const quote = await api('/billing/promo', { method: 'POST', body: { code: promoDraft, selection: quantities } });
-      setPromoChange({ ...quote.promo, taxBps: quote.taxBps });
+      setPromoChange(await quotePromo(promoDraft, quantities));
+      setEditNotice('');
       setPromoDraft('');
     });
   }
@@ -417,13 +495,24 @@ function BillingCheckout({ billing, checkout, recommended, refresh }) {
       </div>
     </form>}
     <CheckoutSummary terms={terms} taxBps={savedPrice ? undefined : taxBps} promo={discounted}
+      editButton={!lockedPrice && <button type="button" className="billing-edit-button" ref={editButton}
+        aria-controls="billing-order-editor" aria-expanded={editing} disabled={disabled || promoAction.busy || editAction.busy}
+        onClick={() => {
+          if (editing) closeEditor();
+          else { editAction.clearError(); setEditing(true); }
+        }}><Pencil size={14} aria-hidden="true" /> Edit</button>}
+      editor={<div id="billing-order-editor" hidden={!editing}>
+        {editing && <CheckoutPackageEditor selection={checkout ? quantities : selection} busy={editAction.busy} error={editAction.error}
+          save={saveOrder} close={closeEditor} />}
+      </div>}
       quoteError={promo && regularTerms && !discounted ? 'Choose a larger package or remove the promo code. At least ₹1 must remain payable.' : undefined}>
       {checkout && notices}
+      {editNotice && <p className="billing-callout" role="status">{editNotice}</p>}
       {promo ? <div className="billing-promo billing-promo-active">
         {discounted ? <p className="billing-promo-applied" role="status"><Check size={15} aria-hidden="true" /> {promo.code} applied
           {promo.percent ? ` · ${promo.percent}% off` : promo.amountPaise ? ` · ${money(promo.amountPaise, 'INR')} off` : ''}</p> :
           <p className="billing-promo-applied"><Tag size={15} aria-hidden="true" /> {promo.code}</p>}
-        {!lockedPrice && <button className="text-link" type="button" disabled={disabled} onClick={() => setPromoChange(null)}>Remove</button>}
+        {!lockedPrice && <button className="text-link" type="button" disabled={selectionDisabled} onClick={() => setPromoChange(null)}>Remove</button>}
       </div> : <form className="billing-promo" onSubmit={applyPromo} aria-busy={promoAction.busy}>
         <label htmlFor="billing-promo-code"><Tag size={15} aria-hidden="true" /> Promo code</label>
         <div className="billing-promo-field">

@@ -938,7 +938,7 @@ test('Razorpay promo quotes price and settle percentage and fixed discounts on t
   assert.equal(orders.size, 2);
 });
 
-test('hosted payment retries retain the package and replace an unpaid link when the promo changes', async (t) => {
+test('hosted payment retries replace unpaid links only after validating edited orders', async (t) => {
   if (!canTransact) return t.skip('Billing requires a replica set.');
   const settings = {
     BILLING_PROVIDER: 'razorpay', BILLING_TAX_BPS: '1800', RAZORPAY_KEY_ID: 'rzp_test_review', RAZORPAY_KEY_SECRET: 'review-test-secret',
@@ -979,12 +979,13 @@ test('hosted payment retries retain the package and replace an unpaid link when 
   });
 
   const { browser, business } = await startAccount('starter');
-  await browser.request('/billing/onboarding', 200, 'POST', { business });
+  const { company } = await browser.request('/billing/onboarding', 200, 'POST', { business });
+  await User.create({ company: company.id, name: 'Checkout teammate', email: 'checkout-teammate@example.test', role: 'finance', verified: true });
   const selection = { plan: 'growth', cycle: 'monthly', seats: 2, workspaces: 2 };
   const regularPrice = 471528;
   const discountPrice = regularPrice - 29500;
-  const pay = (expected, checkoutId, amountCents = regularPrice, promoCode) => browser.request('/billing/plan-payment', expected, 'POST',
-    { selection, amountCents, promoCode, checkoutId });
+  const pay = (expected, checkoutId, amountCents = regularPrice, promoCode, packageSelection = selection) =>
+    browser.request('/billing/plan-payment', expected, 'POST', { selection: packageSelection, amountCents, promoCode, checkoutId });
   const first = await pay(200);
   const summary = await browser.request(`/billing/upgrade/${first.id}`, 200);
   assert.deepEqual(summary.terms, { ...selection, baseCents: 399600, taxCents: 71928, amountCents: regularPrice });
@@ -1008,12 +1009,28 @@ test('hosted payment retries retain the package and replace an unpaid link when 
   assert.deepEqual(renewedSummary.promo, { code: 'SAVE250', discountCents: 25000 });
   assert.equal(renewedSummary.terms.amountCents, discountPrice);
 
-  captureOnCancel = true;
-  const paid = await pay(200, renewed.id);
-  assert.deepEqual(paid, { id: renewed.id, status: 'paid' });
-  assert.deepEqual(await pay(200, renewed.id), paid);
+  const starter = { plan: 'starter', cycle: 'monthly', seats: 1, workspaces: 1 };
+  const invalid = await pay(409, renewed.id, 58882, undefined, starter);
+  assert.equal(invalid.code, 'TEAM_LIMIT');
+  assert.equal(links.get('plink_Review3').status, 'created');
   assert.equal(links.size, 3);
+
+  const edited = { plan: 'team', cycle: 'monthly', seats: 3, workspaces: 3 };
+  const editedRegular = 1591938;
+  const editedDiscount = editedRegular - 29500;
+  const changed = await pay(200, renewed.id, editedDiscount, 'SAVE250', edited);
+  assert.notEqual(changed.id, renewed.id);
+  assert.equal(links.get('plink_Review3').status, 'cancelled');
+  assert.equal(links.get('plink_Review4').amount, editedDiscount);
+  const changedSummary = await browser.request(`/billing/upgrade/${changed.id}`, 200);
+  assert.deepEqual(changedSummary.terms, { ...edited, baseCents: 1324100, taxCents: 238338, amountCents: editedDiscount });
+
+  captureOnCancel = true;
+  const paid = await pay(200, changed.id, editedRegular, undefined, edited);
+  assert.deepEqual(paid, { id: changed.id, status: 'paid' });
+  assert.deepEqual(await pay(200, changed.id, editedRegular, undefined, edited), paid);
+  assert.equal(links.size, 4);
   const billing = await browser.request('/billing', 200);
-  assert.equal(billing.subscription.currentTerms.amountCents, regularPrice);
-  assert.equal(billing.payments[0].terms.amountCents, discountPrice);
+  assert.equal(billing.subscription.currentTerms.amountCents, editedRegular);
+  assert.equal(billing.payments[0].terms.amountCents, editedDiscount);
 });

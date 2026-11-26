@@ -50,9 +50,10 @@ async function reserveUpgrade(company, input, config, now, kind, allowReplacemen
       if (previous.status === 'paid') return previous;
       if (saved?.status === 'open') throw new HttpError(409, 'Checkout changed. Review the latest order before paying.');
     }
-    const canUpdate = expected && !saved.standardCheckout && saved.mode === config.mode && samePackage(saved.terms, selection);
+    const canUpdate = expected && !saved.standardCheckout && saved.mode === config.mode;
     // An unmodified retry uses the quote already attached to the provider link.
-    if (canUpdate && input.amountCents === saved.terms.amountCents && input.promoCode === saved.promo?.code) return saved;
+    if (canUpdate && samePackage(saved.terms, selection) && input.amountCents === saved.terms.amountCents &&
+        input.promoCode === saved.promo?.code) return saved;
 
     const { terms, promo } = planPayment && input.promoCode !== undefined ? promoCheckoutTerms(selection, input.promoCode, config) :
       { terms: selection ? currentTerms(selection, config) : subscription.terms };
@@ -66,7 +67,11 @@ async function reserveUpgrade(company, input, config, now, kind, allowReplacemen
           saved.terms.cycle !== terms.cycle || seatCount(saved.terms) !== seatCount(terms) ||
           workspaceCount(saved.terms) !== workspaceCount(terms) || saved.terms.amountCents !== terms.amountCents ||
           saved.promo?.code !== promo?.code || saved.promo?.discountCents !== promo?.discountCents) {
-        if (canUpdate && allowReplacement) return { replace: saved };
+        if (canUpdate && allowReplacement) {
+          await lockBillingWorkspace(company, session);
+          await teamFitsPlan(company, terms, session);
+          return { replace: saved };
+        }
         throw new HttpError(409, 'Checkout changed. Review the latest order before paying.');
       }
       return saved;
