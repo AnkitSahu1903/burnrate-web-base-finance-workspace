@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { billingCycles, plans } from '../../shared/billing.js';
+import { billingCycles, plans, razorpayMandateAuthTypes } from '../../shared/billing.js';
 
 const { Schema, model } = mongoose;
 const ref = (name) => ({ type: Schema.Types.ObjectId, ref: name });
@@ -23,7 +23,7 @@ const draft = new Schema({
 const mandate = new Schema({
   user: { ...ref('User'), required: true, index: true }, company: ref('Company'),
   subscription: ref('BillingSubscription'), purpose: { type: String, enum: ['trial', 'subscribe', 'change'] },
-  terms: { type: terms, required: true }, methods: [String],
+  terms: { type: terms, required: true }, methods: [String], authType: { type: String, enum: razorpayMandateAuthTypes },
   provider,
   mode: { type: String, enum: ['sandbox', 'production'], required: true },
   status: { type: String, enum: ['creating', 'pending', 'authorized', 'failed', 'superseded', 'revoked'], required: true },
@@ -54,6 +54,7 @@ subscription.index({ status: 1, nextBillAt: 1 });
 const upgrade = new Schema({
   company: { ...ref('Company'), required: true, index: true }, subscription: { ...ref('BillingSubscription'), required: true },
   terms: { type: terms, required: true }, mode: { type: String, enum: ['sandbox', 'production'], required: true },
+  oneTime: Boolean,
   status: { type: String, enum: ['open', 'paid', 'expired', 'cancelled'], required: true },
   expiresAt: { type: Date, required: true }, checkedAt: Date, creatingAt: Date,
   gatewayId: String, paymentId: String, settledAt: Date,

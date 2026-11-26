@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { eligiblePaymentMethods, planAccess, seatCount, trialDays, trialDuration, workspaceCount } from '../../shared/billing.js';
+import { eligiblePaymentMethods, planAccess, razorpayMandateAuthTypes, seatCount, trialDays, trialDuration, workspaceCount } from '../../shared/billing.js';
 import { BillingDraft, BillingEvent, BillingMandate, BillingNotification, BillingPayment, BillingSubscription } from './billing-models.js';
 import { billingConfig, checkoutSelection, currentTerms, selectedPlan } from './billing-config.js';
 import { mandateId } from './cashfree.js';
@@ -133,14 +133,16 @@ function checkedMandate(mandate, remote) {
 
 async function claimGatewayCreation(mandate) {
   if (recordProvider(mandate) !== 'razorpay') return;
+  const startedAt = new Date();
   const claimed = await BillingMandate.updateOne({ _id: mandate._id, status: 'creating', gatewayCreationStartedAt: null,
-    revokeRequested: { $ne: true } }, { $set: { gatewayCreationStartedAt: new Date() } });
+    revokeRequested: { $ne: true } }, { $set: { gatewayCreationStartedAt: startedAt } });
   if (!claimed.modifiedCount) {
-    throw new HttpError(409, 'This payment request is already in progress. Check its status or close it to start again.');
+    throw new HttpError(409, 'The AutoPay link is still being prepared. Resume checkout in a moment.');
   }
+  mandate.gatewayCreationStartedAt = startedAt;
 }
 
-async function reserveMandate(user, company, selection, expectedAmount, config) {
+async function reserveMandate(user, company, selection, expectedAmount, config, authType) {
   assertBillingOwner(user, company);
   const terms = currentTerms(selection, config);
   const methods = eligiblePaymentMethods(terms, config);
@@ -175,6 +177,9 @@ async function reserveMandate(user, company, selection, expectedAmount, config) 
         if (!sameTerms(pending.terms, terms)) {
           throw new HttpError(409, 'Close the pending payment authorization before changing plans.');
         }
+        if (authType && authType !== (pending.authType ?? 'netbanking')) {
+          throw new HttpError(409, 'Close the pending payment authorization before changing how you approve AutoPay.');
+        }
         if (pending.terms.amountCents !== expectedAmount) throw new HttpError(409, 'The quoted amount changed. Refresh your billing details.');
         return pending;
       }
@@ -194,7 +199,7 @@ async function reserveMandate(user, company, selection, expectedAmount, config) 
       throw new HttpError(409, 'The current plan stays available until access ends. You can resume it now or choose a new plan after that date.');
     }
     const [mandate] = await BillingMandate.create([{
-      user: user._id, company: company?._id, subscription: subscription?._id, purpose, terms, methods, mode: config.mode, provider: config.provider,
+      user: user._id, company: company?._id, subscription: subscription?._id, purpose, terms, methods, authType, mode: config.mode, provider: config.provider,
       status: 'creating', merchantCustomerRef: `brc-${user._id}`, requestId: randomUUID(), checkoutExpires: new Date(+now + 45 * 60_000),
     }], { session });
     if (subscription) {
@@ -213,9 +218,13 @@ export async function beginCheckout(user, company, input, origin) {
   const config = billingConfig();
   const client = billingGateway(config);
   const selection = checkoutSelection(input.selection);
+  const authType = config.provider === 'razorpay' ? input.authType : undefined;
+  if (authType !== undefined && !razorpayMandateAuthTypes.includes(authType)) {
+    throw new HttpError(400, 'Choose a supported bank authorization method.');
+  }
   const phone = typeof input.phone === 'string' ? input.phone.trim() : (user.phone || '').replace(/^\+91/, '');
   if (!/^[6-9]\d{9}$/.test(phone)) throw new HttpError(400, 'Enter a 10-digit Indian mobile number.');
-  const mandate = await reserveMandate(user, company, selection, input.amountCents, config);
+  const mandate = await reserveMandate(user, company, selection, input.amountCents, config, authType);
   const destination = company ? 'billing' : 'onboarding';
   const returnUrl = new URL(`/api/billing/cashfree/return?destination=${destination}`, origin).href;
   let remote;
@@ -227,10 +236,40 @@ export async function beginCheckout(user, company, input, origin) {
     try {
       remote = await client.create(mandate, user, phone, returnUrl);
     } catch (creationError) {
-      if (creationError.providerStatus !== 409) throw creationError;
-      remote = await client.get(mandate);
+      if (config.provider === 'razorpay') {
+        if ([400, 401, 403, 422].includes(creationError.providerStatus)) {
+          await billingTransaction(async (session) => {
+            const failed = await BillingMandate.updateOne({ _id: mandate._id, status: 'creating', gatewayId: null },
+              { $set: { status: 'failed' } }, { session });
+            if (failed.modifiedCount) await clearMandatePointer(mandate, session);
+          });
+          throw creationError;
+        }
+        remote = await client.get(mandate).catch(() => { throw creationError; });
+      } else {
+        if (creationError.providerStatus !== 409) throw creationError;
+        remote = await client.get(mandate);
+      }
     }
   }
+  return checkoutResult(mandate, remote, destination);
+}
+
+export async function resumeCheckout(user, company) {
+  assertBillingOwner(user, company);
+  const mandate = await pendingMandate(user, company);
+  if (!mandate || !['creating', 'pending'].includes(mandate.status)) {
+    throw new HttpError(409, 'This AutoPay checkout has ended. Start a new setup from Plan and Billing.');
+  }
+  try {
+    return await checkoutResult(mandate, await gatewayFor(mandate).get(mandate), company ? 'billing' : 'onboarding');
+  } catch (error) {
+    if (error.providerStatus !== 404 || mandate.status !== 'creating') throw error;
+    throw new HttpError(409, 'The AutoPay link is still being prepared. Resume checkout in a moment, or close it to start over.');
+  }
+}
+
+async function checkoutResult(mandate, remote, destination) {
   let snapshot;
   try {
     snapshot = checkedMandate(mandate, remote);
@@ -249,11 +288,13 @@ export async function beginCheckout(user, company, input, origin) {
   const closed = ['failed', 'revoked'].includes(snapshot.state);
   const saved = await BillingMandate.updateOne({ _id: mandate._id, status: { $in: ['creating', 'pending'] }, revokeRequested: { $ne: true } },
     { $set: { status: closed ? 'failed' : 'pending', gatewayId: snapshot.id, gatewayOrderId: snapshot.orderId,
-      customerId: snapshot.customerId, gatewayTokenId: snapshot.tokenId, ...(closed && { revokeRequested: true }) } });
+      customerId: snapshot.customerId, gatewayTokenId: snapshot.tokenId,
+      ...(snapshot.bankPending && { bankApprovalUntil: new Date(+mandate.checkoutExpires + 10 * day) }),
+      ...(closed && { revokeRequested: true }) } });
   if (!saved.matchedCount || closed) throw new HttpError(409, 'This checkout has closed. Refresh your billing status.');
   if (!snapshot.sessionId && !snapshot.checkoutUrl) return { awaiting: true };
   return { ...(snapshot.sessionId && { sessionId: snapshot.sessionId }), ...(snapshot.checkoutUrl && { url: snapshot.checkoutUrl }),
-    provider: config.provider, mode: mandate.mode, destination };
+    provider: recordProvider(mandate), mode: mandate.mode, destination };
 }
 
 export async function lockBillingWorkspace(company, session) {
@@ -377,8 +418,9 @@ export async function reconcileMandate(mandate) {
     throw error;
   }
   if (snapshot.state === 'authorized') return applyAuthorization(mandate, remote);
-  if (snapshot.state === 'pending' && (snapshot.bankPending || snapshot.tokenId)) {
+  if (snapshot.state === 'pending' && (snapshot.orderId || snapshot.bankPending || snapshot.tokenId)) {
     const fields = {
+      ...(snapshot.orderId && { gatewayId: snapshot.id, gatewayOrderId: snapshot.orderId, customerId: snapshot.customerId, status: 'pending' }),
       ...(snapshot.tokenId && { gatewayTokenId: snapshot.tokenId }),
       ...(snapshot.bankPending && { bankApprovalUntil: new Date(+mandate.checkoutExpires + 10 * day) }),
     };
@@ -402,6 +444,12 @@ export async function pendingMandate(user, company, session = null) {
   return id ? BillingMandate.findOne({ _id: id, user: user._id }).session(session).lean() : null;
 }
 
+async function clearMandatePointer(mandate, session) {
+  await BillingDraft.updateOne({ user: mandate.user, mandate: mandate._id }, { $unset: { mandate: '' } }, { session });
+  if (mandate.subscription) await BillingSubscription.updateOne({ _id: mandate.subscription, pendingMandate: mandate._id },
+    { $unset: { pendingMandate: '' } }, { session });
+}
+
 export async function discardMandate(user, company) {
   assertBillingOwner(user, company);
   await billingTransaction(async (session) => {
@@ -410,9 +458,7 @@ export async function discardMandate(user, company) {
     const result = await BillingMandate.updateOne({ _id: pending._id, status: { $in: ['creating', 'pending', 'failed'] } },
       { $set: { status: 'superseded', revokeRequested: true } }, { session });
     if (!result.matchedCount) return;
-    await BillingDraft.updateOne({ user: user._id, mandate: pending._id }, { $unset: { mandate: '' } }, { session });
-    if (company) await BillingSubscription.updateOne({ company: company._id, pendingMandate: pending._id },
-      { $unset: { pendingMandate: '' } }, { session });
+    await clearMandatePointer(pending, session);
     await recordEvent({ key: `mandate:${pending._id}:discarded`, type: 'checkout-discarded', company: company?._id, user: user._id }, session);
   });
 }

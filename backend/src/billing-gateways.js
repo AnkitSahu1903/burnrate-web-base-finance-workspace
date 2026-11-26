@@ -1,5 +1,6 @@
 import { authDetails, cashfreeClient } from './cashfree.js';
 import { razorpayClient } from './razorpay.js';
+import { HttpError } from './validation.js';
 
 export const recordProvider = (record) => record?.provider ?? 'cashfree';
 export const providerName = (provider) => provider === 'razorpay' ? 'Razorpay' : 'Cashfree';
@@ -9,6 +10,9 @@ export function gatewayFilter(config) {
 }
 
 export function billingGateway(config) {
+  if (config.provider === 'razorpay' && !config.enabled) {
+    throw new HttpError(503, 'Razorpay AutoPay is unavailable right now.', 'BILLING_UNAVAILABLE');
+  }
   return config.provider === 'razorpay' ? razorpayClient(config) : cashfreeClient(config);
 }
 

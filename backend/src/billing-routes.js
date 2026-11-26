@@ -2,9 +2,9 @@ import express from 'express';
 import { billingCycles, eligiblePaymentMethods, plans, workspaceCount } from '../../shared/billing.js';
 import { billingConfig, checkoutSelection, currentTerms } from './billing-config.js';
 import { BillingDraft, BillingMandate, BillingPayment, BillingSubscription, BillingUpgrade } from './billing-models.js';
-import { assertBillingOwner, beginCheckout, billingTransaction, cancelSubscription, discardMandate, lockBillingWorkspace, pendingMandate, reconcileMandate, startTrial, startWorkspaceTrial, subscriptionView } from './billing-subscriptions.js';
+import { assertBillingOwner, beginCheckout, billingTransaction, cancelSubscription, discardMandate, lockBillingWorkspace, pendingMandate, reconcileMandate, resumeCheckout, startTrial, startWorkspaceTrial, subscriptionView } from './billing-subscriptions.js';
 import { processBillingWebhook, processRazorpayWebhook, retryCharge } from './billing-lifecycle.js';
-import { beginUpgrade, closeUpgrade, processUpgradeWebhook, reconcileUpgrade, upgradeCheckoutEnabled } from './billing-upgrades.js';
+import { beginUpgrade, closeUpgrade, processUpgradeWebhook, reconcileUpgrade, resumeUpgrade, upgradeCheckoutEnabled } from './billing-upgrades.js';
 import { verifiedRazorpayWebhook, verifiedUpgradeReturn } from './razorpay.js';
 import { verifiedWebhook } from './cashfree.js';
 import { saveOnboarding } from './onboarding.js';
@@ -17,25 +17,34 @@ async function billingState(user, company) {
   const config = billingConfig();
   const manageable = !company || (!company.demo && String(company.owner) === String(user._id));
   const subscription = company ? await BillingSubscription.findOne({ company: company._id }).lean() : null;
-  const currentMandate = manageable && subscription?.mandate ? await BillingMandate.findById(subscription.mandate).lean() : null;
-  const draft = !company ? await BillingDraft.findOne({ user: user._id }).select('selection business step').lean() : null;
-  const pending = manageable ? await pendingMandate(user, company) : null;
-  const upgrade = manageable && subscription?.pendingUpgrade ? await BillingUpgrade.findById(subscription.pendingUpgrade).lean() : null;
-  const payments = manageable && subscription ? await BillingPayment.find({ subscription: subscription._id })
-    .sort({ createdAt: -1 }).limit(50).select('terms dueAt scheduledAt status settledAt createdAt').lean() : [];
-  const upgrades = manageable && subscription ? await BillingUpgrade.find({ subscription: subscription._id, status: 'paid' })
-    .sort({ settledAt: -1 }).limit(50).select('terms status settledAt createdAt').lean() : [];
+  const [currentMandate, draft, pending, upgrade, payments, upgrades] = await Promise.all([
+    manageable && subscription?.mandate ? BillingMandate.findById(subscription.mandate).lean() : null,
+    !company ? BillingDraft.findOne({ user: user._id }).select('selection business step').lean() : null,
+    !manageable ? null : subscription ? subscription.pendingMandate && BillingMandate.findOne({ _id: subscription.pendingMandate, user: user._id }).lean() : pendingMandate(user, company),
+    manageable && subscription?.pendingUpgrade ? BillingUpgrade.findById(subscription.pendingUpgrade).lean() : null,
+    manageable && subscription ? BillingPayment.find({ subscription: subscription._id })
+      .sort({ createdAt: -1 }).limit(50).select('terms dueAt scheduledAt status settledAt createdAt').lean() : [],
+    manageable && subscription ? BillingUpgrade.find({ subscription: subscription._id, status: 'paid' })
+      .sort({ settledAt: -1 }).limit(50).select('terms status settledAt createdAt').lean() : [],
+  ]);
+  const view = subscriptionView(subscription, currentMandate);
+  const processing = payments.some((payment) => String(payment._id) === String(subscription?.payment) && ['queued', 'submitting', 'pending'].includes(payment.status));
+  const upgradeAvailable = upgradeCheckoutEnabled(config);
+  const canPayOnce = manageable && upgradeAvailable && view && !view.access && !processing && !subscription.pendingMandate && !upgrade &&
+    (!subscription.mandate || (view.mode === config.mode && view.provider === config.provider)) &&
+    Number.isSafeInteger(view.amountCents) && view.amountCents >= 100;
   return {
     mode: config.mode, provider: config.provider, checkoutAvailable: config.enabled, taxConfigured: config.taxConfigured,
     taxBps: config.taxBps, methods: config.methods ?? [], paymentLimits: config.paymentLimits,
     graceHours: config.graceHours, manageable, managed: Boolean(company?.billingManaged),
-    subscription: subscriptionView(subscription, currentMandate), draft,
+    subscription: view, draft,
     payments: [...payments, ...upgrades].sort((a, b) => +b.createdAt - +a.createdAt).slice(0, 50),
-    upgradeAvailable: upgradeCheckoutEnabled(config), upgrade: upgrade ? { id: String(upgrade._id), terms: upgrade.terms } : null,
-    pending: pending ? { status: pending.status, terms: { ...pending.terms, methods: pending.methods }, expiresAt: pending.checkoutExpires } : null,
+    upgradeAvailable, canPayOnce: Boolean(canPayOnce), upgrade: upgrade ? { id: String(upgrade._id), terms: upgrade.terms, oneTime: Boolean(upgrade.oneTime) } : null,
+    pending: pending ? { status: pending.status, terms: { ...pending.terms, methods: pending.methods }, expiresAt: pending.checkoutExpires,
+      authType: pending.authType, bankProcessing: +pending.bankApprovalUntil > Date.now() } : null,
     canRetry: subscription?.status === 'past_due' && !subscription.retryRequested &&
       payments.some((payment) => String(payment._id) === String(subscription.payment) && payment.status === 'failed'),
-    processing: payments.some((payment) => String(payment._id) === String(subscription?.payment) && ['queued', 'submitting', 'pending'].includes(payment.status)),
+    processing,
     quotes: Object.fromEntries(plans.map(({ id }) => [id, Object.fromEntries(
       billingCycles.map((cycle) => {
         const terms = currentTerms({ plan: id, cycle }, config);
@@ -57,13 +66,13 @@ export function registerBillingCallbacks(api, wrap) {
   api.post('/billing/razorpay/webhook', express.raw({ type: 'application/json', limit: '64kb' }), wrap(async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const config = billingConfig();
-    if (!config.enabled || config.provider !== 'razorpay' || !config.webhookSecret) {
+    if (!config.paymentLinksEnabled || !config.webhookSecret) {
       throw new HttpError(503, 'Razorpay webhooks are unavailable.');
     }
     const event = verifiedRazorpayWebhook(req.body, req.get('x-razorpay-signature'), config.webhookSecret);
     if (!event) throw new HttpError(401, 'Invalid Razorpay signature.');
     if (['payment_link.paid', 'payment_link.expired', 'payment_link.cancelled'].includes(event.event)) await processUpgradeWebhook(event);
-    else await processRazorpayWebhook(event, req.get('x-razorpay-event-id'), req.body);
+    else if (config.enabled) await processRazorpayWebhook(event, req.get('x-razorpay-event-id'), req.body);
     res.sendStatus(204);
   }));
   api.get('/billing/razorpay/upgrade/return', wrap(async (req, res) => {
@@ -101,12 +110,23 @@ export function registerBillingRoutes(api, { accountAuth, wrap, limit, origin })
   api.post('/billing/upgrade', accountAuth, mutationLimit, wrap(async (req, res) => {
     res.json(await beginUpgrade(req.user, req.billingCompany, req.body ?? {}, origin(req)));
   }));
-  api.post('/billing/upgrade/:id/reconcile', accountAuth, mutationLimit, wrap(async (req, res) => {
-    const root = req.billingCompany;
-    if (!root || !/^[a-f0-9]{24}$/i.test(req.params.id)) throw new HttpError(404, 'Upgrade checkout not found.');
-    assertBillingOwner(req.user, root);
-    res.json(await reconcileUpgrade(await BillingUpgrade.findOne({ _id: req.params.id, company: root._id }).lean()));
+  api.post('/billing/one-time-payment', accountAuth, mutationLimit, wrap(async (req, res) => {
+    res.json(await beginUpgrade(req.user, req.billingCompany, req.body ?? {}, origin(req), 'renewal'));
   }));
+  api.post('/billing/plan-payment', accountAuth, mutationLimit, wrap(async (req, res) => {
+    res.json(await beginUpgrade(req.user, req.billingCompany, req.body ?? {}, origin(req), 'plan-payment'));
+  }));
+  for (const [action, handle] of Object.entries({
+    reconcile: (checkout) => reconcileUpgrade(checkout),
+    resume: (checkout, req) => resumeUpgrade(checkout, origin(req)),
+  })) {
+    api.post('/billing/upgrade/:id/' + action, accountAuth, mutationLimit, wrap(async (req, res) => {
+      const root = req.billingCompany;
+      if (!root || !/^[a-f0-9]{24}$/i.test(req.params.id)) throw new HttpError(404, 'Checkout not found.');
+      assertBillingOwner(req.user, root);
+      res.json(await handle(await BillingUpgrade.findOne({ _id: req.params.id, company: root._id }).lean(), req));
+    }));
+  }
   api.delete('/billing/upgrade', accountAuth, mutationLimit, wrap(async (req, res) => {
     const root = req.billingCompany;
     if (!root) throw new HttpError(404, 'Upgrade checkout not found.');
@@ -131,6 +151,9 @@ export function registerBillingRoutes(api, { accountAuth, wrap, limit, origin })
   api.post('/billing/checkout', accountAuth, mutationLimit, wrap(async (req, res) => {
     assertBillingOwner(req.user, req.billingCompany);
     res.json(await beginCheckout(req.user, req.billingCompany, req.body ?? {}, origin(req)));
+  }));
+  api.post('/billing/checkout/resume', accountAuth, mutationLimit, wrap(async (req, res) => {
+    res.json(await resumeCheckout(req.user, req.billingCompany));
   }));
   api.post('/billing/reconcile', accountAuth, mutationLimit, wrap(async (req, res) => {
     assertBillingOwner(req.user, req.billingCompany);

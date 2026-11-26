@@ -211,8 +211,8 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     </> : billing ? <>{subscription?.access && !included && <p className="billing-callout">This workspace is outside your subscription. Switch to your primary workspace or add capacity in billing.</p>}
       <SubscriptionPage billing={billing} requested={requestedPlan} refresh={refreshBilling} returned={['checkout-return', 'cashfree-return'].includes(token)}
         upgradeReturn={/^upgrade-return\.[a-f0-9]{24}$/.test(token) ? token.slice(15) : null} unverified={token === 'upgrade-unverified'}
-        user={user} replace={replace} upgrade={['growth', 'team'].find((plan) => token === `upgrade-${plan}`) ??
-          (isPlanUpgrade(subscription?.accessPlan, requestedPlan?.plan) ? requestedPlan.plan : null)} /></> : <Empty title="Loading plan…" />;
+        replace={replace} upgrade={token === 'upgrade' || ['starter', 'growth', 'team'].find((plan) => token === `upgrade-${plan}`) ||
+          (!token && isPlanUpgrade(subscription?.accessPlan, requestedPlan?.plan) ? requestedPlan.plan : null)} /></> : <Empty title="Loading plan…" />;
   else if (lockedRoute) content = <div className="panel panel-padding"><Empty title={workspacePages[route].label}>Included with Growth and Team.</Empty></div>;
   else if (route === 'transactions') content = <Transactions company={company} version={version} canEdit={canEdit} open={setModal} activity={features.team} showUpgrade={showUpgrade} />;
   else if (route === 'reports') content = <Reports company={company} version={version} passwordProtection={features.team} showUpgrade={showUpgrade} />;

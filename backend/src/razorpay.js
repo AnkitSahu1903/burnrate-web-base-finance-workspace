@@ -17,7 +17,12 @@ export function razorpayId(type, value) {
 
 export class RazorpayError extends HttpError {
   constructor(status) {
-    super(502, 'Razorpay could not process this request. Check the authorization status or try again.', 'GATEWAY_UNAVAILABLE');
+    const denied = [401, 403].includes(status);
+    const rejected = [400, 422].includes(status);
+    super(denied ? 503 : 502, denied ? 'Razorpay could not authorize this checkout. Contact BurnRate support.' :
+      rejected ? 'Razorpay rejected the checkout request. Refresh Plan and Billing or try a different payment option.' :
+        'Razorpay is not responding as expected. Try again from Plan and Billing.', denied ? 'GATEWAY_ACCESS_DENIED' :
+          rejected ? 'GATEWAY_REJECTED' : 'GATEWAY_UNAVAILABLE');
     this.providerStatus = status;
   }
 }
@@ -43,7 +48,6 @@ const upgradeReference = (upgrade) => `bru-${upgrade._id}`;
 const epoch = (date) => Math.floor(+date / second);
 
 export function razorpayClient(config, transport = fetch) {
-  if (!config.enabled) throw new HttpError(503, 'Razorpay checkout is unavailable in this environment.', 'BILLING_UNAVAILABLE');
   const authorization = 'Basic ' + Buffer.from(config.clientId + ':' + config.secret).toString('base64');
   async function request(path, body, method = body === undefined ? 'GET' : 'POST') {
     try {
@@ -68,17 +72,28 @@ export function razorpayClient(config, transport = fetch) {
         (mandate.customerId && mandate.customerId !== invoice.customer_id)) {
       invalid('Razorpay returned registration details that do not match this ₹0 authorization.');
     }
+    const checkoutUrl = invoice.status === 'issued' ? hostedUrl(invoice.short_url) : null;
+    if (invoice.status === 'issued' && !checkoutUrl) invalid('Razorpay did not provide a valid AutoPay checkout link.');
     return {
       reference: invoice.receipt, id: invoice.id, orderId: invoice.order_id, customerId: invoice.customer_id,
       amountCents: invoice.amount, currency: invoice.currency, method: 'enach',
       state: ['cancelled', 'expired'].includes(invoice.status) ? 'revoked' : 'pending',
-      checkoutUrl: invoice.status === 'issued' ? hostedUrl(invoice.short_url) : null,
+      checkoutUrl,
     };
   }
 
   async function readRegistration(mandate) {
-    if (!mandate.gatewayId) throw new RazorpayError(404);
-    const invoice = await request(`/invoices/${mandate.gatewayId}`);
+    let invoice;
+    if (mandate.gatewayId) {
+      invoice = await request(`/invoices/${mandate.gatewayId}`);
+    } else if (mandate.gatewayCreationStartedAt) {
+      const { items } = await request('/invoices?' + new URLSearchParams({ type: 'link', receipt: reference(mandate) }));
+      if (!Array.isArray(items)) invalid('Razorpay returned an invalid list of AutoPay links.');
+      const matches = items.filter((item) => item.receipt === reference(mandate));
+      if (matches.length > 1) invalid('More than one Razorpay link matches this AutoPay request.');
+      [invoice] = matches;
+    }
+    if (!invoice) throw new RazorpayError(404);
     const result = registration(mandate, invoice);
     if (invoice.status !== 'paid' || !razorpayId('payment', invoice.payment_id)) {
       if (invoice.status === 'cancelled' || +mandate.checkoutExpires > Date.now()) return result;
@@ -126,7 +141,7 @@ export function razorpayClient(config, transport = fetch) {
       return request('/payment_links', {
         amount: upgrade.terms.amountCents, currency: 'INR', accept_partial: false,
         reference_id: upgradeReference(upgrade), expire_by: epoch(upgrade.expiresAt),
-        description: `BurnRate ${planById(upgrade.terms.plan).name} · ${upgrade.terms.cycle} upgrade`,
+        description: `BurnRate ${planById(upgrade.terms.plan).name} · ${upgrade.terms.cycle} ${upgrade.oneTime ? 'subscription payment' : 'upgrade'}`,
         notify: { sms: false, email: false }, reminder_enable: false, callback_url: callbackUrl, callback_method: 'get',
       });
     },
@@ -146,11 +161,11 @@ export function razorpayClient(config, transport = fetch) {
     async create(mandate, user, phone) {
       const expiry = epoch(mandate.checkoutExpires);
       const invoice = await request('/subscription_registration/auth_links', {
-        customer: { name: user.name || 'BurnRate customer', email: user.email, contact: '+91' + phone },
+        customer: { name: user.name?.trim().slice(0, 50) || 'BurnRate customer', email: user.email, contact: phone },
         type: 'link', amount: 0, currency: 'INR',
         description: `BurnRate ${planById(mandate.terms.plan).name} ${mandate.terms.cycle} bank mandate`,
         subscription_registration: {
-          method: 'emandate', auth_type: 'netbanking', max_amount: mandate.terms.amountCents,
+          method: 'emandate', auth_type: mandate.authType ?? 'netbanking', max_amount: mandate.terms.amountCents,
           expire_at: expiry + 5 * year,
         },
         receipt: reference(mandate), expire_by: expiry, sms_notify: false, email_notify: false,
@@ -227,7 +242,8 @@ export function upgradeLinkSnapshot(upgrade, link) {
       link.reference_id !== upgradeReference(upgrade) || link.amount !== upgrade.terms.amountCents || link.currency !== 'INR' ||
       !['created', 'expired', 'cancelled', 'paid'].includes(link.status)) invalid('Razorpay returned a payment link that differs from this upgrade.');
   const payment = link.status === 'paid' && Array.isArray(link.payments) ? link.payments.find((row) =>
-    row.status === 'captured' && row.plink_id === link.id && row.amount === link.amount && razorpayId('payment', row.payment_id)) : null;
+    row.status === 'captured' && (row.plink_id == null || row.plink_id === link.id) &&
+    row.amount === link.amount && razorpayId('payment', row.payment_id)) : null;
   if (link.status === 'paid' && (link.amount_paid !== link.amount || !payment)) invalid('Razorpay has not confirmed the full upgrade payment.');
   const url = link.status === 'created' ? hostedUrl(link.short_url) : null;
   if (link.status === 'created' && !url) invalid('Razorpay returned an invalid checkout URL.');

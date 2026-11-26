@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { ArrowRight, CreditCard, ShieldCheck } from 'lucide-react';
-import { billingSelection, eligiblePaymentMethods, isPlanUpgrade, planById, plans, priceTerms, seatCount, trialDays, validWorkspaceCount, workspaceCount } from '../../shared/billing.js';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, CreditCard, ReceiptText, ShieldCheck } from 'lucide-react';
+import { basePrice, planById, plans, priceTerms, seatCount, trialDays, validWorkspaceCount, workspaceCount } from '../../shared/billing.js';
 import { currencies } from '../../shared/constants.js';
 import { businessTypes, countries, industries, monthsOfYear } from '../../shared/onboarding.js';
 import { api, money, useData } from './api.js';
@@ -8,132 +8,67 @@ import { AccountTabs, Brand, CornerOrbits, ErrorBox, Modal, PageTitle } from './
 import './billing.css';
 
 const checkoutKey = 'burnrate-payment-checkout';
-const gatewayName = (provider) => provider === 'razorpay' ? 'Razorpay' : 'Cashfree';
+const razorpayOnboardingReturn = '#onboarding=razorpay-return';
 const dateTime = (value) => value ? new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(value)) + ' IST' : '—';
 const statuses = {
   trialing: 'Free trial', active: 'Active', past_due: 'Payment due', cancelled: 'Cancelled',
   queued: 'Queued', submitting: 'Submitting', pending: 'Processing', paid: 'Paid', failed: 'Failed',
 };
-const methodNames = { upi: 'UPI AutoPay', card: 'Card mandate', enach: 'eNACH mandate' };
 
 function useBillingAction(refresh) {
+  const running = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function run(action) {
-    if (busy) return false;
+    if (running.current) return false;
+    running.current = true;
     setBusy(true);
     setError('');
     try {
       await action();
-      refresh?.();
       return true;
     } catch (failure) {
       setError(failure.message);
       return false;
     } finally {
+      running.current = false;
+      refresh?.();
       setBusy(false);
     }
   }
   return { busy, error, run };
 }
 
-function CheckoutSummary({ terms, subscription, taxBps }) {
-  const due = Math.max(+new Date(subscription?.trialEnd ?? 0), +new Date(subscription?.paidThrough ?? 0));
-  const plan = planById(terms.plan);
-  const period = terms.cycle === 'yearly' ? 'year' : 'month';
-  const count = workspaceCount(terms);
+function useGatewayNavigation() {
+  const [link, setLink] = useState('');
+  function open(url, returnHash) {
+    setLink(url);
+    window.history.replaceState(null, '', returnHash);
+    window.location.assign(url);
+  }
+  return { link, open, clear: () => setLink('') };
+}
+
+function GatewayLink({ url }) {
+  return url && <p className="billing-launch" role="status">
+    Opening Razorpay… <a className="text-link" href={url}>Open checkout</a> if the page stays here.
+  </p>;
+}
+
+function clearCheckoutSession() {
+  try { sessionStorage.removeItem(checkoutKey); } catch { /* Storage is optional on return. */ }
+}
+
+function CheckoutSummary({ terms, taxBps }) {
   return <aside className="billing-order-summary" aria-label="Order summary" aria-live="polite">
     <h3>Order summary</h3>
     <dl className="billing-summary">
-      <div><dt>Plan</dt><dd>{plan.name} · {terms.cycle}</dd></div>
-      <div><dt>Users per workspace</dt><dd>{seatCount(terms)}</dd></div>
-      <div><dt>Workspaces</dt><dd>{count}</dd></div>
+      <div><dt>Package</dt><dd>{planById(terms.plan).name} · {terms.cycle}</dd></div>
       <div><dt>Subtotal</dt><dd>{money(terms.baseCents, 'INR')}</dd></div>
       <div><dt>GST{taxBps == null ? '' : ` (${taxBps / 100}%)`}</dt><dd>{money(terms.taxCents, 'INR')}</dd></div>
-      <div className="billing-total"><dt>Total per {period}</dt><dd>{money(terms.amountCents, 'INR')}</dd></div>
-      <div><dt>First payment due</dt><dd>{due > Date.now() ? dateTime(due) : 'After AutoPay approval'}</dd></div>
+      <div className="billing-total"><dt>Total due</dt><dd>{money(terms.amountCents, 'INR')}</dd></div>
     </dl>
-    <h4>What’s included</h4>
-    <ul>{plans.slice(0, plans.indexOf(plan) + 1).flatMap(({ highlights }) => highlights).map((feature) => <li key={feature}>{feature}</li>)}</ul>
   </aside>;
-}
-
-function ChoosePlan({ selection, onChange, currentPlan }) {
-  const choices = plans.filter(({ id }) => id === selection.plan || !isPlanUpgrade(currentPlan, id));
-  return <div className="form-row">
-    {choices.length === 1 ? <label>Plan<input readOnly value={planById(selection.plan).name} /></label> : <label>Plan<select value={selection.plan} onChange={(event) => onChange({ ...selection, plan: event.target.value })}>
-      {choices.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-    </select></label>}
-    <label>Billing period<select value={selection.cycle} onChange={(event) => onChange({ ...selection, cycle: event.target.value })}>
-      <option value="monthly">Monthly</option><option value="yearly">Yearly</option>
-    </select></label>
-  </div>;
-}
-
-function PaymentSetup({ billing, selection, onChange, refresh, phone }) {
-  const { run, busy, error } = useBillingAction(refresh);
-  const pending = ['creating', 'pending'].includes(billing.pending?.status);
-  const quantities = { ...selection, workspaces: Number(selection.workspaces) };
-  const terms = billing.pending?.terms ?? (validWorkspaceCount(quantities) ? priceTerms(quantities, billing.taxBps) : null);
-  const methods = terms ? terms.methods ?? eligiblePaymentMethods(terms, billing) : [];
-  const gateway = gatewayName(billing.provider);
-  const mobile = (phone || '').replace(/^\+91/, '');
-
-  function changePlan(next) {
-    onChange({ ...next, seats: Math.min(selection.seats, planById(next.plan).seats) });
-  }
-
-  async function checkout(event) {
-    event.preventDefault();
-    const phone = new FormData(event.currentTarget).get('phone');
-    await run(async () => {
-      const { plan, cycle, seats, workspaces, amountCents } = terms;
-      const response = await api('/billing/checkout', { method: 'POST', body: { selection: { plan, cycle, seats, workspaces }, amountCents, phone } });
-      if (response.confirmed || response.awaiting) return;
-      if (response.provider === 'razorpay') {
-        window.history.replaceState(null, '', '/#profile=billing/checkout-return');
-        window.location.assign(response.url);
-        return;
-      }
-      try { sessionStorage.setItem(checkoutKey, JSON.stringify(response)); }
-      catch { throw new Error('Enable browser storage to continue to secure checkout.'); }
-      window.location.assign('/checkout');
-    });
-  }
-
-  return <div className="billing-checkout-grid" aria-busy={busy}>
-    <div className="form-stack">
-      {billing.mode === 'sandbox' && <p className="billing-callout">{gateway} sandbox · test authorizations only</p>}
-      {!billing.pending && <>
-        <ChoosePlan selection={selection} onChange={changePlan} currentPlan={billing.subscription?.accessPlan} />
-        <div className="form-row">
-          <label>Users per workspace<select value={selection.seats} onChange={(event) => onChange({ ...selection, seats: Number(event.target.value) })}>
-            {Array.from({ length: planById(selection.plan).seats }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
-          </select></label>
-          <label>Number of workspaces<input type="number" min={1} step={1} value={selection.workspaces}
-            onChange={(event) => onChange({ ...selection, workspaces: event.target.value })} /></label>
-        </div>
-        <p>Each workspace includes the owner in its user count.</p>
-      </>}
-      {billing.pending && <div className="billing-callout">
-        <p>{pending ? `Waiting for ${gateway} authorization. You can resume checkout or check its status.` : 'The authorization ended. Close it to update your selection or try again.'}</p>
-        <div className="billing-actions">
-          {pending && <button type="button" className="button secondary" disabled={busy} onClick={() => run(() => api('/billing/reconcile', { method: 'POST' }))}>Check authorization</button>}
-          <button type="button" className="button secondary" disabled={busy} onClick={() => run(() => api('/billing/checkout', { method: 'DELETE' }))}>Close authorization</button>
-        </div>
-      </div>}
-      {billing.checkoutAvailable && methods.length > 0 && <p>Payment method · {methods.map((method) => methodNames[method]).join(', ')}</p>}
-      {!billing.checkoutAvailable && <p className="billing-callout" role="status">Payment authorization is temporarily unavailable.</p>}
-      <ErrorBox>{error || (!terms ? 'Enter a valid number of workspaces.' : billing.checkoutAvailable && !methods.length ? 'Choose a different billing period or quantity to see available payment methods.' : '')}</ErrorBox>
-      {billing.checkoutAvailable && methods.length > 0 && (!billing.pending || pending) && <form className="form-stack" onSubmit={checkout}>
-        <label>Indian mobile number<input name="phone" type="tel" inputMode="numeric" autoComplete="tel-national" pattern="[6-9][0-9]{9}" maxLength={10} placeholder="10-digit mobile number" defaultValue={/^[6-9]\d{9}$/.test(mobile) ? mobile : ''} required /></label>
-        <p>{gateway} will ask you to approve AutoPay. Bank processing time can affect when access resumes after your trial.</p>
-        <label className="checkbox-label"><input type="checkbox" required /> I authorize recurring payments of {money(terms.amountCents, 'INR')} {terms.cycle} until I cancel.</label>
-        <button className="button primary" type="submit" disabled={busy}><ShieldCheck size={17} />{busy ? `Opening ${gateway}…` : `Continue to ${gateway}`}</button>
-      </form>}
-    </div>
-    {terms && <CheckoutSummary terms={terms} subscription={billing.subscription} taxBps={billing.pending ? null : billing.taxBps} />}
-  </div>;
 }
 
 function CompanyStep({ draft, selection, complete }) {
@@ -188,6 +123,7 @@ export function Onboarding({ session, requested, replace, logout, returned }) {
   const action = useBillingAction(refresh);
   const selection = requested ?? data?.draft?.selection;
   const pending = data?.pending;
+  const fromGateway = returned || window.location.hash === razorpayOnboardingReturn;
   function complete(value) {
     replace(value);
     window.location.replace('#overview');
@@ -198,9 +134,10 @@ export function Onboarding({ session, requested, replace, logout, returned }) {
     if (value.company) complete(value);
   }
   useEffect(() => {
+    if (fromGateway) clearCheckoutSession();
     if (session.company) complete(session);
-    else if (returned) void action.run(check);
-  }, [session.company?.id, returned]);
+    else if (fromGateway) void action.run(check);
+  }, [session.company?.id, fromGateway]);
 
   return <BillingShell logout={logout}>
     <h1>Organization details</h1>
@@ -240,28 +177,24 @@ function checkoutSession() {
 export function HostedCheckout() {
   const [checkout] = useState(checkoutSession);
   const { error, busy, run } = useBillingAction();
-  const back = checkout?.destination === 'billing' ? '/#billing=cashfree-return' : '/#onboarding=cashfree-return';
-  const razorpay = checkout?.provider === 'razorpay';
-  const gateway = gatewayName(checkout?.provider);
-  useEffect(() => {
-    try { sessionStorage.removeItem(checkoutKey); } catch { /* Storage is optional until checkout. */ }
-  }, []);
+  const back = checkout?.destination === 'onboarding' ? '/#onboarding=cashfree-return' : '/#profile=billing/cashfree-return';
+  if (!checkout?.sessionId || checkout.provider === 'razorpay') return <BillingShell>
+    <h1>Checkout has ended</h1>
+    <a className="button primary" href={back}>Return to Plan and Billing <ArrowRight size={17} /></a>
+  </BillingShell>;
   return <BillingShell>
     <span className="feature-icon purple"><ShieldCheck size={24} /></span>
-    <h1>Continue to {gateway}</h1>
-    <p>{razorpay ? 'Open Razorpay in a new tab to authorize your bank mandate. Return here and check authorization when you finish.' :
-      'Authorize a supported payment method in Cashfree’s secure checkout. BurnRate will confirm your authorization when you return.'}</p>
+    <h1>Continue to Cashfree</h1>
+    <p>Authorize a supported payment method in Cashfree’s secure checkout. BurnRate will confirm your authorization when you return.</p>
     <ErrorBox>{error}</ErrorBox>
-    {razorpay && checkout.url && <a className="button primary" href={checkout.url} target="_blank" rel="noopener noreferrer">
-      Open Razorpay <ArrowRight size={17} /></a>}
-    {!razorpay && checkout?.sessionId && <button type="button" className="button primary" disabled={busy} onClick={() => run(async () => {
+    <button type="button" className="button primary" disabled={busy} onClick={() => run(async () => {
       const Cashfree = await loadCashfree();
       const result = await Cashfree({ mode: checkout.mode }).subscriptionsCheckout({
         subsSessionId: checkout.sessionId, redirectTarget: '_self',
       });
       if (result?.error) throw new Error('Cashfree could not complete the authorization. Try again or return to BurnRate.');
-    })}>{busy ? 'Opening Cashfree…' : 'Open secure checkout'} <ArrowRight size={17} /></button>}
-    <a className="text-link" href={back}>{razorpay ? "Check authorization and return" : "Return to BurnRate"}</a>
+    })}>{busy ? 'Opening Cashfree…' : 'Open secure checkout'} <ArrowRight size={17} /></button>
+    <a className="text-link" href={back}>Return to BurnRate</a>
   </BillingShell>;
 }
 
@@ -288,178 +221,197 @@ export function PlanDetails({ subscription }) {
   </dl>;
 }
 
+async function openPaymentLink(path, body, navigation) {
+  navigation.clear();
+  const response = await api(path, { method: 'POST', body });
+  if (response.status === 'paid') {
+    window.location.replace('#overview');
+  } else if (response.url) {
+    navigation.open(response.url, `#profile=billing/upgrade-return.${response.id}`);
+  } else {
+    throw new Error('This checkout has ended. Start a new payment to try again.');
+  }
+}
+
 function UpgradePicker({ billing, recommended, close, refresh }) {
   const { run, busy, error } = useBillingAction(refresh);
+  const navigation = useGatewayNavigation();
+  const checkout = billing.upgrade;
   const current = billing.subscription.currentTerms;
-  const seats = seatCount(current);
-  const workspaces = workspaceCount(current);
-  const period = current.cycle === 'yearly' ? 'year' : 'month';
-  async function checkout(terms) {
-    await run(async () => {
-      const response = await api('/billing/upgrade', { method: 'POST', body: { plan: terms.plan, amountCents: terms.amountCents } });
-      if (response.status === 'paid') {
-        refresh();
-        window.location.replace('/#overview');
-      } else if (response.url) {
-        window.history.replaceState(null, '', `/#profile=billing/upgrade-return.${response.id}`);
-        window.location.assign(response.url);
-      } else {
-        throw new Error('This checkout has ended. Open the plan picker again to retry.');
-      }
-    });
+  const [selection, setSelection] = useState(() => {
+    const plan = planById(recommended) ?? planById(current.plan);
+    return { plan: plan.id, cycle: current.cycle, seats: Math.min(current.seats ?? 1, plan.seats), workspaces: workspaceCount(current) };
+  });
+  const quantities = { ...selection, workspaces: Number(selection.workspaces) };
+  const terms = validWorkspaceCount(quantities) ? priceTerms(quantities, billing.taxBps) : null;
+  const seatLimit = planById(selection.plan).seats;
+  const available = billing.manageable && billing.upgradeAvailable && !billing.processing;
+
+  function choose(plan) {
+    setSelection({ ...selection, plan: plan.id, seats: Math.min(selection.seats, plan.seats) });
   }
-  return <Modal className="upgrade-dialog" title="Upgrade your plan" description="Choose a higher plan to pay for a new billing period. Your upgrade activates when Razorpay confirms payment."
+
+  return <Modal className="upgrade-dialog" title={checkout ? 'Resume package payment' : 'Choose a package'}
+    description={checkout ? 'Finish your existing checkout or close it to choose a different package.' : 'Choose your package and quantities, then pay for one billing period on Razorpay.'}
     close={() => { if (!busy) close(); }}>
-    <p className="upgrade-context">{seats} {seats === 1 ? 'user' : 'users'} per workspace · {workspaces} {workspaces === 1 ? 'workspace' : 'workspaces'} · Total includes GST</p>
-    {!billing.manageable && <p className="billing-callout">Your workspace owner can upgrade this plan.</p>}
-    {billing.manageable && !billing.upgradeAvailable && <p className="billing-callout">Razorpay checkout is unavailable in this environment.</p>}
     <ErrorBox>{error}</ErrorBox>
-    <div className="upgrade-grid">
-      {plans.map((plan) => {
-        const isCurrent = plan.id === current.plan;
-        const higher = isPlanUpgrade(current.plan, plan.id);
-        const terms = isCurrent ? current : priceTerms({ plan: plan.id, cycle: current.cycle,
-          seats: Math.min(seats, plan.seats), workspaces }, billing.taxBps);
-        const pending = billing.upgrade?.terms.plan === plan.id;
-        return <section className="upgrade-plan" data-recommended={recommended === plan.id && higher || undefined} key={plan.id}>
-          <h3>{plan.name}</h3>
-          <p>{plan.title}</p>
-          <strong className="upgrade-price">{money(terms.amountCents, 'INR')} <small>/ {period}</small></strong>
-          <div className="upgrade-inclusions"><strong>{plan.includes}</strong><ul>{plan.highlights.map((feature) => <li key={feature}>{feature}</li>)}</ul></div>
-          {higher ? <button type="button" className={`button ${recommended === plan.id ? 'primary' : 'secondary'}`}
-            disabled={busy || !billing.manageable || !billing.upgradeAvailable || Boolean(billing.upgrade && !pending) || billing.processing || Boolean(billing.pending)}
-            onClick={() => checkout(pending ? billing.upgrade.terms : terms)}>{pending ? 'Resume checkout' : `Upgrade to ${plan.name}`} <ArrowRight size={15} /></button> :
-            <span className="upgrade-plan-state">{isCurrent ? 'Current plan' : 'Lower tier'}</span>}
-        </section>;
-      })}
-    </div>
-    {billing.manageable && billing.subscription.authorized && <p className="upgrade-context">Set up AutoPay again at the new price after the upgrade.</p>}
-    {billing.pending && <p className="billing-callout">Close or finish your pending AutoPay setup before upgrading.</p>}
-    {billing.processing && <p className="billing-callout">A payment is processing. You can upgrade once it clears.</p>}
+    <GatewayLink url={navigation.link} />
+    {!billing.upgradeAvailable && <p className="billing-callout">Razorpay checkout is unavailable right now.</p>}
+    {billing.processing && <p className="billing-callout">Your previous payment is processing. You can pay for a package once it clears.</p>}
+    {!billing.manageable && <p className="billing-callout">Only the workspace owner can pay for a package.</p>}
+    {checkout ? <>
+      <p className="upgrade-context">{planById(checkout.terms.plan).name} · {checkout.terms.cycle} · {seatCount(checkout.terms)} {seatCount(checkout.terms) === 1 ? 'user' : 'users'} per workspace · {workspaceCount(checkout.terms)} {workspaceCount(checkout.terms) === 1 ? 'workspace' : 'workspaces'}</p>
+      <CheckoutSummary terms={checkout.terms} />
+      <div className="billing-actions">
+        <button type="button" className="button primary" disabled={busy || !available} onClick={() => run(() =>
+          openPaymentLink(`/billing/upgrade/${checkout.id}/resume`, undefined, navigation))}>Resume on Razorpay <ArrowRight size={16} /></button>
+        <button type="button" className="button secondary" disabled={busy || !billing.manageable} onClick={() => run(async () => {
+          await api('/billing/upgrade', { method: 'DELETE' });
+          navigation.clear();
+        })}>Close checkout</button>
+      </div>
+    </> : <form className="form-stack" onSubmit={(event) => {
+      event.preventDefault();
+      if (!terms || !available) return;
+      void run(() => openPaymentLink('/billing/plan-payment', { selection: quantities, amountCents: terms.amountCents }, navigation));
+    }}>
+      <fieldset className="billing-package-options" disabled={busy}>
+        <legend>Package</legend>
+        <div className="upgrade-grid">
+          {plans.map((plan) => <label className="upgrade-plan" data-recommended={selection.plan === plan.id || undefined} key={plan.id}>
+            <span className="billing-package-label">
+              <input type="radio" name="package" value={plan.id} checked={selection.plan === plan.id} onChange={() => choose(plan)} />
+              <strong>{plan.name}</strong>
+              {current.plan === plan.id && <span className="billing-status">Current</span>}
+            </span>
+            <span className="upgrade-price">{money(basePrice({ plan: plan.id, cycle: selection.cycle }), 'INR')}
+              <small> / user / {selection.cycle === 'yearly' ? 'year' : 'month'}</small></span>
+            <span className="upgrade-context">{plan.description}</span>
+          </label>)}
+        </div>
+      </fieldset>
+      <div className="billing-checkout-grid">
+        <div className="form-stack">
+          <label>Billing period<select value={selection.cycle} disabled={busy} onChange={(event) => setSelection({ ...selection, cycle: event.target.value })}>
+            <option value="monthly">Monthly</option><option value="yearly">Yearly</option>
+          </select></label>
+          <div className="form-row">
+            <label>Users per workspace<select value={selection.seats} disabled={busy} onChange={(event) => setSelection({ ...selection, seats: Number(event.target.value) })}>
+              {Array.from({ length: seatLimit }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}
+            </select></label>
+            <label>Workspaces<input type="number" min={1} step={1} required value={selection.workspaces} disabled={busy}
+              onChange={(event) => setSelection({ ...selection, workspaces: event.target.value })} /></label>
+          </div>
+          {!terms && <p className="billing-callout">Enter a valid number of workspaces.</p>}
+        </div>
+        {terms && <CheckoutSummary terms={terms} taxBps={billing.taxBps} />}
+      </div>
+      <p className="upgrade-context">Your selected package starts when Razorpay confirms payment.
+        {billing.subscription.authorized && ' This payment replaces your existing automatic renewal.'}</p>
+      <div className="billing-actions">
+        <button type="submit" className="button primary" disabled={busy || !available || !terms}>
+          {busy ? 'Opening Razorpay…' : terms ? `Pay ${money(terms.amountCents, 'INR')} on Razorpay` : 'Continue to Razorpay'} <ArrowRight size={16} />
+        </button>
+      </div>
+    </form>}
   </Modal>;
 }
 
-export function SubscriptionPage({ billing, requested, refresh, returned, user, replace, upgrade, upgradeReturn, unverified }) {
-  const subscription = billing.subscription;
-  const [selected, setSelected] = useState(() => {
-    const initial = requested ?? subscription ?? { plan: 'starter', cycle: 'yearly' };
-    return { ...billingSelection(initial.plan, initial.cycle), seats: initial.seats ?? 1, workspaces: workspaceCount(initial) };
-  });
-  const [showPayment, setShowPayment] = useState(Boolean(billing.pending));
-  const [upgradeStatus, setUpgradeStatus] = useState('');
-  function openPayment(plan) {
-    const initial = plan ?? subscription ?? selected;
-    setSelected({ plan: initial.plan, cycle: initial.cycle, seats: initial.seats ?? 1, workspaces: workspaceCount(initial) });
-    setShowPayment(true);
-  }
-  const [confirm, setConfirm] = useState(false);
+export function SubscriptionPage({ billing, requested, refresh, returned, replace, upgrade, upgradeReturn, unverified }) {
+  const { subscription, processing } = billing;
+  const terms = subscription?.currentTerms;
+  const [paymentStatus, setPaymentStatus] = useState('');
   const { busy, error, run } = useBillingAction(refresh);
+
   useEffect(() => {
-    if (returned && billing?.manageable) void run(() => api('/billing/reconcile', { method: 'POST' }));
-  }, [returned, billing?.manageable]);
-  useEffect(() => {
-    if (returned && subscription?.authorized && !billing.pending) setShowPayment(false);
-  }, [returned, subscription?.authorized, billing.pending]);
+    if (returned) clearCheckoutSession();
+  }, [returned]);
+
   useEffect(() => {
     if (!upgradeReturn || !billing.manageable) return;
     const controller = new AbortController();
     let timer;
     let checks = 0;
+    setPaymentStatus('Confirming your Razorpay payment…');
     async function check() {
       try {
         const result = await api(`/billing/upgrade/${upgradeReturn}/reconcile`, { method: 'POST', signal: controller.signal });
         if (result.status === 'paid') {
           refresh();
-          window.location.replace('/#overview');
+          window.location.replace('#overview');
         } else if (result.status === 'open' && ++checks < 8) {
-          setUpgradeStatus('Waiting for Razorpay to confirm your upgrade.');
           timer = setTimeout(check, 5000);
         } else {
-          setUpgradeStatus(result.status === 'open' ? 'Razorpay has yet to confirm payment. You can resume checkout or check again.' : 'This checkout has ended. Choose a plan to start another upgrade.');
+          setPaymentStatus(result.status === 'open' ? 'Razorpay is waiting for payment. Use Upgrade to resume checkout.' : 'This checkout has ended.');
           refresh();
         }
       } catch (failure) {
-        if (!controller.signal.aborted) setUpgradeStatus(failure.message);
+        if (controller.signal.aborted) return;
+        if ((!failure.status || failure.status >= 500) && ++checks < 8) timer = setTimeout(check, 5000);
+        else setPaymentStatus(failure.message);
       }
     }
     void check();
-    return () => { controller.abort(); clearTimeout(timer); };
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      setPaymentStatus('');
+    };
   }, [upgradeReturn, billing.manageable]);
-  const nextPlan = plans.find((plan) => isPlanUpgrade(subscription?.accessPlan, plan.id));
-  return <>
-    <PageTitle title="Plan and Billing" description="Manage your workspace plan, AutoPay, and payment history." />
+
+  const renewalDate = subscription?.paidThrough ?? subscription?.trialEnd;
+  return <div className="billing-dashboard">
+    <PageTitle title="Plan and Billing" description="Your workspace subscription and payments." />
     <AccountTabs active="billing" />
     <ErrorBox>{error}</ErrorBox>
-    {(upgradeStatus || unverified) && <p className="billing-callout" role="status">{upgradeStatus || 'Razorpay payment could not be confirmed from this return link. Check your upgrade status below.'}</p>}
-    {billing.upgrade && <div className="billing-banner">
-      <div><strong>{planById(billing.upgrade.terms.plan).name} upgrade checkout</strong><p>Your current plan stays active while payment is pending.</p></div>
-      <div className="billing-actions">
-        <a className="button secondary" href={`#profile=billing/upgrade-${billing.upgrade.terms.plan}`}>Resume checkout</a>
-        <button className="button secondary" type="button" disabled={busy} onClick={() => run(async () => {
-          const result = await api(`/billing/upgrade/${billing.upgrade.id}/reconcile`, { method: 'POST' });
-          if (result.status === 'paid') window.location.replace('/#overview');
-          else setUpgradeStatus(result.status === 'open' ? 'Razorpay is waiting for payment.' : 'This checkout has ended.');
-        })}>Check payment</button>
-        <button className="button secondary" type="button" disabled={busy} onClick={() => run(() => api('/billing/upgrade', { method: 'DELETE' }))}>Close checkout</button>
-      </div>
-    </div>}
-    {subscription && !subscription.access && <p className="billing-callout" role="status">{billing.processing ? 'Your payment is processing. Workspace access resumes once payment clears.' :
-      `Workspace access is paused. ${billing.manageable ? subscription.authorized && !billing.canRetry ? 'Check your AutoPay and payment status here.' : 'Complete your subscription payment to restore access.' : 'Contact your workspace owner to restore access.'}`}</p>}
-    {subscription ? <section className="panel panel-padding billing-panel">
-      <div className="billing-panel-heading">
-        <span className="feature-icon purple"><CreditCard size={22} /></span>
-        <div><h2>Your plan</h2><p>{statuses[subscription.status]}{subscription.mode === 'sandbox' ? ` · ${gatewayName(subscription.provider)} sandbox` : ''}</p></div>
-      </div>
-      <PlanDetails subscription={subscription} />
-      <dl className="billing-summary">
-        <div><dt>Users per workspace</dt><dd>{seatCount(subscription.currentTerms)}</dd></div>
-        <div><dt>Workspaces</dt><dd>{workspaceCount(subscription.currentTerms)}</dd></div>
-        {subscription.accessPlan !== subscription.plan && <div><dt>Upcoming plan</dt><dd>{planById(subscription.plan).name}</dd></div>}
-        {subscription.nextBillAt && <div><dt>Next billing date</dt><dd>{dateTime(subscription.nextBillAt)}</dd></div>}
-        {subscription.status === 'past_due' && subscription.access && subscription.graceUntil && <div><dt>Grace period ends</dt><dd>{dateTime(subscription.graceUntil)}</dd></div>}
-        {billing.manageable && <div><dt>Payment method</dt><dd>{subscription.paymentMethod ? `${methodNames[subscription.paymentMethod.method]}${subscription.paymentMethod.last4 ? ' ••' + subscription.paymentMethod.last4 : ''}` : 'AutoPay setup required'}</dd></div>}
-      </dl>
-      {billing.manageable && <div className="billing-actions">
-        {nextPlan && !billing.upgrade && <a className="button primary" href={`#profile=billing/upgrade-${nextPlan.id}`}>Upgrade</a>}
-        {subscription.status === 'cancelled' || !subscription.authorized ?
-          <button type="button" className="button secondary" disabled={Boolean(billing.upgrade)} onClick={() => openPayment(subscription)}>{subscription.status === 'cancelled' ? 'Resume subscription' : 'Start AutoPay'}</button> :
-          <>
-            <button type="button" className="button secondary" disabled={billing.processing || Boolean(billing.upgrade)} onClick={() => openPayment(subscription)}>Update AutoPay</button>
-            <button type="button" className="button secondary" disabled={Boolean(billing.upgrade)} onClick={() => setConfirm(true)}>Cancel subscription</button>
-          </>}
-        {billing.canRetry && <button type="button" className="button primary" disabled={busy || Boolean(billing.upgrade)} onClick={() => run(() => api('/billing/retry', { method: 'POST' }))}>Retry payment</button>}
-      </div>}
-    </section> : <section className="panel panel-padding billing-panel">
+    {unverified && <p className="billing-callout" role="status">Razorpay could not verify this return link. Use Upgrade to check the outstanding payment.</p>}
+    {paymentStatus && <p className="billing-callout" role="status">{paymentStatus}</p>}
+    {subscription ? <div className="billing-overview">
+      <section className="panel billing-plan-card" aria-label="Current plan">
+        <div className="billing-card-top">
+          <span className="feature-icon purple"><CreditCard size={21} /></span>
+          <div className="billing-badges">
+            {billing.mode === 'sandbox' && <span className="billing-status">Test mode</span>}
+            <span className="billing-status" data-status={subscription.status}>{statuses[subscription.status] ?? subscription.status}</span>
+          </div>
+        </div>
+        <h2>{planById(terms.plan).name}</h2>
+        <p className="billing-plan-price">{money(terms.amountCents, 'INR')} <span>/ {terms.cycle === 'yearly' ? 'year' : 'month'}</span></p>
+        <dl className="billing-plan-facts">
+          <div><dt>Users per workspace</dt><dd>{seatCount(terms)}</dd></div>
+          <div><dt>Workspaces</dt><dd>{workspaceCount(terms)}</dd></div>
+          {renewalDate && <div><dt>{subscription.paidThrough ? 'Paid through' : 'Trial ends'}</dt><dd>{dateTime(renewalDate)}</dd></div>}
+          {subscription.nextBillAt && <div><dt>Next debit</dt><dd>{dateTime(subscription.nextBillAt)}</dd></div>}
+          {subscription.accessPlan !== subscription.plan && <div><dt>Upcoming plan</dt><dd>{planById(subscription.plan).name}</dd></div>}
+        </dl>
+      </section>
+      <section className="panel billing-payment-card" aria-label="Payment actions">
+        <span className="feature-icon purple"><ShieldCheck size={21} /></span>
+        <h2>{processing ? 'Payment processing' : billing.upgrade ? 'Checkout ready' : 'Choose a package'}</h2>
+        <p>{!billing.manageable ? 'Your workspace owner manages billing.' : processing ? 'BurnRate will update your plan after the payment clears.' :
+          billing.upgrade ? 'You can resume your Razorpay checkout.' : 'Choose Starter, Growth, or Team and pay on Razorpay.'}</p>
+        {billing.manageable && !processing && <a className="button primary" href="#profile=billing/upgrade">Upgrade <ArrowRight size={16} /></a>}
+      </section>
+    </div> : <section className="panel panel-padding billing-panel">
       <h2>{requested ? `Start your ${planById(requested.plan).name} trial` : 'Choose a subscription'}</h2>
-      {billing.manageable && requested && !billing.pending ? <>
+      {billing.manageable && (requested ? <>
         <p>Start a {trialDays}-day free trial on this workspace with {requested.cycle} billing.</p>
         <button className="button primary" type="button" disabled={busy} onClick={() => run(async () => {
           await api('/billing/trial', { method: 'POST', body: requested });
           replace(await api('/auth/me'));
           window.location.replace('#overview');
         })}>Start your free trial</button>
-      </> : billing.manageable && !billing.pending && <a className="button primary" href="/pricing">View plans</a>}
+      </> : <a className="button primary" href="/pricing">View plans</a>)}
     </section>}
-    {billing.manageable && !billing.upgrade && (billing.pending || showPayment) && <section className="panel panel-padding billing-panel">
-      <h2>Set up AutoPay</h2>
-      {subscription && <p>Your selected plan, users, and workspaces take effect once the payment for them clears.</p>}
-      <PaymentSetup billing={billing} selection={selected} onChange={setSelected} refresh={refresh} phone={user.phone} />
-      {!billing.pending && <button type="button" className="text-link" onClick={() => setShowPayment(false)}>Close billing setup</button>}
-    </section>}
-    {billing.manageable && <section className="panel panel-padding billing-panel">
-      <h2>Billing history</h2>
-      {billing.payments.length ? <div className="table-scroll"><table><thead><tr><th>Billing date</th><th>Payment date</th><th>Plan</th><th>Amount</th><th>Status</th></tr></thead>
-        <tbody>{billing.payments.map(({ _id, terms, dueAt, scheduledAt, settledAt, status }) => <tr key={_id}><td>{dateTime(dueAt ?? settledAt)}</td><td>{dateTime(settledAt ?? scheduledAt)}</td><td>{planById(terms.plan).name}</td><td>{money(terms.amountCents, 'INR')}</td><td>{statuses[status]}</td></tr>)}</tbody>
-      </table></div> : <p>Subscription payments will appear here.</p>}
+    {billing.manageable && <section className="panel billing-history">
+      <div className="billing-history-heading"><ReceiptText size={19} /><h2>Payment history</h2></div>
+      {billing.payments.length ? <div className="table-scroll"><table><thead><tr><th>Payment date</th><th>Plan</th><th>Amount</th><th>Status</th></tr></thead>
+        <tbody>{billing.payments.map(({ _id, terms, dueAt, scheduledAt, settledAt, status }) => <tr key={_id}>
+          <td>{dateTime(settledAt ?? scheduledAt ?? dueAt)}</td><td>{planById(terms.plan).name}</td><td>{money(terms.amountCents, 'INR')}</td>
+          <td><span className="billing-status" data-status={status}>{statuses[status] ?? status}</span></td>
+        </tr>)}</tbody>
+      </table></div> : <p>Completed and attempted payments will appear here.</p>}
     </section>}
     {subscription && upgrade && <UpgradePicker billing={billing} recommended={upgrade} refresh={refresh} close={() => { window.location.hash = 'profile=billing'; }} />}
-    {confirm && <Modal title="Cancel your subscription?" description="Automatic renewal stops. Your trial or paid access continues until its current end date. A payment already submitted may still settle." close={() => setConfirm(false)}>
-      <ErrorBox>{error}</ErrorBox><div className="modal-actions">
-        <button type="button" className="button secondary" onClick={() => setConfirm(false)}>Keep subscription</button>
-        <button type="button" disabled={busy} className="button danger" onClick={async () => {
-          if (await run(() => api('/billing/cancel', { method: 'POST' }))) { setConfirm(false); setShowPayment(false); }
-        }}>Confirm cancellation</button>
-      </div>
-    </Modal>}
-  </>;
+  </div>;
 }

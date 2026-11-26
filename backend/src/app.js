@@ -11,7 +11,7 @@ import { cents, choice, dateValue, earliestTransactionYear, emailAddress, entryF
 import { Company, Entry, PendingSignup, Session, User } from './models.js';
 import { accountIdentity, authenticate, authenticateAccount, beginSession, deliverLink, digest, endSession, hashPassword, identity, mailState, matchPassword, needsPasswordUpgrade, permit, token, tokenExpiry } from './auth.js';
 import { supportsTransactions, withRegistrationTransaction } from './database.js';
-import { BillingDraft } from './billing-models.js';
+import { BillingDraft, BillingSubscription } from './billing-models.js';
 import { billingRequired, selectedPlan, trialEnrollmentEnabled } from './billing-config.js';
 import { completeGoogle, finishGoogleSetup, getGoogleSetup, googleEnabled, startGoogle } from './google-auth.js';
 import { activeEntries, operatingEntries, summarize } from './analytics.js';
@@ -111,6 +111,9 @@ async function changeTeam(req, change) {
     const access = await workspaceAccess(company);
     requireWorkspaceAccess(access);
     requirePlanFeature(access, 'growth');
+    if (root.billingManaged && await BillingSubscription.exists({ company: root._id, pendingUpgrade: { $ne: null } })) {
+      deny(409, 'Finish or close your plan checkout before changing the team.');
+    }
     return await change(company, String(company.owner) === String(user._id), access);
   } finally {
     await Company.updateOne({ _id: root._id, teamLock: marker }, { $unset: { teamLock: '', teamLockUntil: '' } });

@@ -1,6 +1,7 @@
 export const trialDays = 7;
 export const trialDuration = trialDays * 86_400_000;
 export const billingCycles = ['monthly', 'yearly'];
+export const razorpayMandateAuthTypes = ['netbanking', 'debitcard', 'aadhaar'];
 
 export const plans = [
   {

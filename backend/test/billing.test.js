@@ -381,6 +381,25 @@ test('payment review quotes a plan and onboarding can be saved while authorizati
   }
 });
 
+test('live Payment Links can run while Razorpay AutoPay is awaiting approval', (t) => {
+  t.mock.property(process, 'env', {
+    ...process.env,
+    APP_URL: 'https://billing.example.test',
+    BILLING_MODE: 'production',
+    BILLING_PROVIDER: 'razorpay',
+    BILLING_LIVE_CONFIRMED: 'true',
+    RAZORPAY_EMANDATE_CONFIRMED: 'false',
+    RAZORPAY_KEY_ID: ' rzp_live_fixture ',
+    RAZORPAY_KEY_SECRET: ' fixture-only ',
+    RAZORPAY_WEBHOOK_SECRET: ' fixture-webhook ',
+  });
+  assert.equal(billingConfig().paymentLinksEnabled, true);
+  assert.equal(billingConfig().enabled, false);
+  assert.equal(billingConfig().clientId, 'rzp_live_fixture');
+  delete process.env.RAZORPAY_WEBHOOK_SECRET;
+  assert.equal(billingConfig().paymentLinksEnabled, false);
+});
+
 test('Razorpay bills an immediate trial once and unlocks purchased workspaces after settlement', async (t) => {
   if (!canTransact) return t.skip('Billing activation requires a replica set.');
   const signingSecret = 'razorpay-test-webhook-secret';
@@ -396,6 +415,7 @@ test('Razorpay bills an immediate trial once and unlocks purchased workspaces af
   const total = 117764;
 
   let invoice;
+  let rejectRegistration = true;
   let tokenStatus = 'initiated';
   let registrationRequests = 0;
   let renewalRequests = 0;
@@ -412,14 +432,22 @@ test('Razorpay bills an immediate trial once and unlocks purchased workspaces af
       assert.equal(body.amount, 0);
       assert.equal(body.currency, 'INR');
       assert.equal(body.subscription_registration.method, 'emandate');
+      assert.equal(body.subscription_registration.auth_type, 'debitcard');
       assert.equal(body.subscription_registration.max_amount, total);
       assert.equal(body.subscription_registration.first_payment_amount, undefined);
       assert.equal(body.subscription_registration.bank_account, undefined);
       assert.equal(body.sms_notify, false);
       assert.equal(body.email_notify, false);
+      assert.equal(body.customer.contact, '9876543210');
+      if (rejectRegistration) return answer({ error: { description: 'Internal provider error details' } }, 401);
       invoice = { id: 'inv_Fixture', customer_id: 'cust_Fixture', order_id: 'order_Registration', amount: 0,
         currency: 'INR', receipt: body.receipt, status: 'issued', short_url: 'https://rzp.io/i/Fixture' };
-      return answer(invoice);
+      throw new Error('Simulated timeout after Razorpay created the AutoPay checkout');
+    }
+    if (url.pathname === '/v1/invoices') {
+      assert.equal(url.searchParams.get('type'), 'link');
+      assert.equal(url.searchParams.get('receipt'), invoice.receipt);
+      return answer({ items: [invoice] });
     }
     if (url.pathname === '/v1/invoices/inv_Fixture') return answer(invoice);
     if (url.pathname === '/v1/payments/pay_Registration') {
@@ -483,11 +511,20 @@ test('Razorpay bills an immediate trial once and unlocks purchased workspaces af
   assert.equal((await browser.request('/billing/quote?plan=team&billing=yearly&seats=10&workspaces=1000', 200)).checkoutAvailable, false);
   const checkoutBody = { selection: { ...selection, seats: 1, workspaces: 2 }, amountCents: total };
   await browser.request('/billing/checkout', 409, 'POST', { ...checkoutBody, amountCents: 99800 });
-  const checkout = await browser.request('/billing/checkout', 200, 'POST', checkoutBody);
+  await browser.request('/billing/checkout', 400, 'POST', { ...checkoutBody, authType: 'upi' });
+  const checkoutDenied = await browser.request('/billing/checkout', 503, 'POST', { ...checkoutBody, authType: 'debitcard' });
+  assert.equal(checkoutDenied.code, 'GATEWAY_ACCESS_DENIED');
+  assert.doesNotMatch(checkoutDenied.message, /Internal provider error details/);
+  assert.equal((await browser.request('/billing', 200)).pending, null);
+  rejectRegistration = false;
+  const checkout = await browser.request('/billing/checkout', 200, 'POST', { ...checkoutBody, authType: 'debitcard' });
   assert.equal(checkout.provider, 'razorpay');
   assert.match(checkout.url, /^https:\/\/rzp\.io\//);
+  assert.equal((await browser.request('/billing', 200)).pending.authType, 'debitcard');
+  await browser.request('/billing/checkout', 409, 'POST', { ...checkoutBody, authType: 'netbanking' });
+  assert.equal((await browser.request('/billing/checkout/resume', 200, 'POST')).url, checkout.url);
   assert.equal((await browser.request('/billing/checkout', 200, 'POST', checkoutBody)).url, checkout.url);
-  assert.equal(registrationRequests, 1);
+  assert.equal(registrationRequests, 2);
 
   async function sendEvent(event, id, valid = true) {
     const raw = JSON.stringify(event);
@@ -504,7 +541,7 @@ test('Razorpay bills an immediate trial once and unlocks purchased workspaces af
   invoice.payment_id = 'pay_Registration';
   await sendEvent(invoiceEvent, 'evt_paid');
   assert.equal((await browser.request('/billing', 200)).subscription.authorized, false);
-  const waiting = await BillingMandate.findOne({ user: identity.user.id }).lean();
+  const waiting = await BillingMandate.findOne({ user: identity.user.id, status: 'pending' }).lean();
   assert.ok(waiting.bankApprovalUntil);
   await BillingMandate.updateOne({ _id: waiting._id }, { checkoutExpires: new Date(Date.now() - 60_000) });
   await runBillingCycle(new Date(Date.now() + 2 * 60_000));
@@ -586,6 +623,9 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
 
   const links = new Map();
   let creations = 0;
+  let referenceLookups = 0;
+  let rejectLink = true;
+  let loseCreateResponse = false;
   t.mock.method(globalThis, 'fetch', (input, options) => {
     const url = new URL(input);
     if (url.hostname !== 'api.razorpay.com') return networkFetch(input, options);
@@ -594,12 +634,15 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
       assert.equal(body.callback_url, origin + '/api/billing/razorpay/upgrade/return');
       assert.equal(body.callback_method, 'get');
       assert.equal(body.accept_partial, false);
+      if (rejectLink) return Response.json({ error: { description: 'Request rejected' } }, { status: 400 });
       const id = 'plink_Upgrade' + ++creations;
       const link = { id, status: 'created', short_url: 'https://rzp.io/rzp/' + id, ...body };
       links.set(id, link);
+      if (loseCreateResponse) throw new Error('Simulated timeout after Razorpay created the payment link');
       return Response.json(link);
     }
     if (url.pathname === '/v1/payment_links') {
+      referenceLookups += 1;
       return Response.json({ payment_links: [...links.values()].filter((link) => link.reference_id === url.searchParams.get('reference_id')) });
     }
     const [, id, cancel] = /^\/v1\/payment_links\/([^/]+)(\/cancel)?$/.exec(url.pathname) ?? [];
@@ -614,7 +657,11 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
   const original = (await browser.request('/billing', 200)).subscription;
   const quote = { plan: 'growth', amountCents: 117882 };
   await browser.request('/billing/upgrade', 409, 'POST', { ...quote, amountCents: 1 });
+  assert.equal((await browser.request('/billing/upgrade', 502, 'POST', quote)).code, 'GATEWAY_REJECTED');
+  assert.equal((await browser.request('/billing', 200)).upgrade, null);
+  rejectLink = false;
   const abandoned = await browser.request('/billing/upgrade', 200, 'POST', quote);
+  assert.equal(referenceLookups, 0);
   await browser.request('/billing/upgrade', 204, 'DELETE');
   assert.equal(links.get('plink_Upgrade1').status, 'cancelled');
 
@@ -638,7 +685,7 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
 
   function captured(link, amount = link.amount) {
     Object.assign(link, { status: 'paid', amount_paid: amount, payments: [{
-      status: 'captured', amount, plink_id: link.id, payment_id: 'pay_' + link.id.slice(6),
+      status: 'captured', amount, method: 'upi', payment_id: 'pay_' + link.id.slice(6),
     }] });
   }
 
@@ -682,4 +729,52 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
   assert.equal(upgraded.payments.length, 2);
   await browser.request('/transactions/activity', 200);
   await browser.request('/billing/upgrade', 400, 'POST', quote);
+
+  const oneTimeBody = { amountCents: upgraded.subscription.amountCents };
+  assert.equal(upgraded.canPayOnce, false);
+  await browser.request('/billing/one-time-payment', 409, 'POST', oneTimeBody);
+  await BillingSubscription.updateOne({ _id: original.id }, { $set: { trialEnd: new Date(0), paidThrough: new Date(0) } });
+  await browser.request('/analytics', 402);
+  assert.equal((await browser.request('/billing', 200)).canPayOnce, true);
+  await browser.request('/billing/one-time-payment', 409, 'POST', { amountCents: 100 });
+  loseCreateResponse = true;
+  const oneTime = await browser.request('/billing/one-time-payment', 200, 'POST', oneTimeBody);
+  loseCreateResponse = false;
+  const oneTimeLink = links.get('plink_Upgrade4');
+  assert.equal(oneTimeLink.amount, oneTimeBody.amountCents);
+  assert.match(oneTimeLink.description, /subscription payment$/);
+  assert.equal((await browser.request('/billing/one-time-payment', 200, 'POST', oneTimeBody)).url, oneTime.url);
+  assert.equal((await browser.request('/billing', 200)).upgrade.oneTime, true);
+  assert.equal(creations, 4);
+  await browser.request('/analytics', 402);
+  captured(oneTimeLink);
+  assert.equal((await callback(oneTimeLink)).headers.get('location'), '/#overview');
+  const restored = await browser.request('/billing', 200);
+  assert.equal(restored.subscription.currentTerms.plan, 'team');
+  assert.equal(restored.subscription.authorized, false);
+  assert.equal(restored.payments.length, 3);
+  await browser.request('/analytics', 200);
+
+  const pendingMandate = await BillingMandate.create({ company: workspace.id, user: identity.user.id, subscription: original.id,
+    terms: restored.subscription.currentTerms, methods: ['enach'], status: 'pending', mode: 'sandbox', provider: 'razorpay', requestId: randomUUID() });
+  await BillingSubscription.updateOne({ _id: original.id }, { $set: { pendingMandate: pendingMandate._id } });
+  const packageSelection = { plan: 'growth', cycle: 'yearly', seats: 2, workspaces: 3 };
+  const packagePayment = { selection: packageSelection, amountCents: 6_788_304 };
+  await browser.request('/billing/plan-payment', 400, 'POST', { ...packagePayment, selection: { ...packageSelection, seats: 4 } });
+  await browser.request('/billing/plan-payment', 409, 'POST', { ...packagePayment, amountCents: 1 });
+  const packageCheckout = await browser.request('/billing/plan-payment', 200, 'POST', packagePayment);
+  const packageLink = links.get('plink_Upgrade5');
+  assert.equal(packageLink.amount, packagePayment.amountCents);
+  assert.equal((await BillingMandate.findById(pendingMandate._id)).status, 'superseded');
+  assert.equal((await browser.request('/billing', 200)).subscription.currentTerms.plan, 'team');
+  assert.equal((await browser.request(`/billing/upgrade/${packageCheckout.id}/resume`, 200, 'POST')).url, packageCheckout.url);
+  assert.equal(creations, 5);
+  captured(packageLink);
+  assert.equal((await callback(packageLink)).headers.get('location'), '/#overview');
+  const changed = await browser.request('/billing', 200);
+  assert.deepEqual(changed.subscription.currentTerms, { ...packageSelection, baseCents: 5_752_800, taxCents: 1_035_504, amountCents: packagePayment.amountCents });
+  assert.equal(changed.subscription.authorized, false);
+  assert.equal(changed.subscription.nextBillAt, undefined);
+  assert.equal(changed.subscription.workspaceLimit, 3);
+  await browser.request('/transactions/activity', 403);
 });

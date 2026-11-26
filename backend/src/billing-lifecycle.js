@@ -358,7 +358,6 @@ async function each(items, action) {
 export async function runBillingCycle(now = new Date()) {
   if (mongoose.connection.readyState !== 1) return;
   const config = billingConfig();
-  if (!config.enabled) return processDueNotifications(now);
   if (upgradeCheckoutEnabled(config)) {
     const upgrades = await BillingUpgrade.find({ status: 'open', mode: config.mode,
       $or: [{ checkedAt: null }, { checkedAt: { $lte: new Date(+now - 60_000) } }],
@@ -368,6 +367,7 @@ export async function runBillingCycle(now = new Date()) {
       if (claimed.modifiedCount) await reconcileUpgrade(upgrade, undefined, now);
     });
   }
+  if (!config.enabled) return processDueNotifications(now);
   const due = await BillingSubscription.find({ ...gatewayFilter(config), status: { $in: ['trialing', 'active', 'past_due'] },
     mandate: { $ne: null }, pendingUpgrade: null, nextBillAt: { $lte: now }, $or: [{ payment: null }, { retryRequested: true }],
   }).sort({ nextBillAt: 1 }).limit(50).select('_id').lean();
@@ -415,7 +415,8 @@ async function processDueNotifications(now) {
 }
 
 export function startBillingWorker() {
-  if ((!billingConfig().enabled && !mailState().mail) || process.env.BILLING_WEB_WORKER === 'false') return;
+  const config = billingConfig();
+  if ((!config.enabled && !config.paymentLinksEnabled && !mailState().mail) || process.env.BILLING_WEB_WORKER === 'false') return;
   let running = false;
   const run = async () => {
     if (running) return;

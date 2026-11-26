@@ -12,7 +12,8 @@ try {
     process.exit(1);
   }
   const db = await connectDatabase(uri);
-  if (billingConfig().enabled && !(await supportsTransactions())) throw new Error('Billing requires a MongoDB replica set.');
+  const billing = billingConfig();
+  if ((billing.enabled || billing.paymentLinksEnabled) && !(await supportsTransactions())) throw new Error('Billing requires a MongoDB replica set.');
   await Promise.all(databaseModels.map((model) => model.init()));
   console.log(`BurnRate connected to MongoDB database ${db.databaseName}`);
 } catch (error) {
