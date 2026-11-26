@@ -837,3 +837,103 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
   assert.equal(standardPaid.subscription.accessPlan, 'starter');
   assert.equal(standardPaid.payments.length, 5);
 });
+
+test('Razorpay promo quotes price and settle percentage and fixed discounts on the server', async (t) => {
+  if (!canTransact) return t.skip('Billing requires a replica set.');
+  const secret = 'promo-api-test-secret';
+  const settings = {
+    BILLING_PROVIDER: 'razorpay', BILLING_TAX_BPS: '1800', RAZORPAY_KEY_ID: 'rzp_test_promo', RAZORPAY_KEY_SECRET: secret,
+    BILLING_PROMO_CODES: JSON.stringify({
+      WELCOME10: { percent: 10 }, OTHER10: { percent: 10 }, SAVE250: { amountPaise: 25000 },
+      SAVE499: { amountPaise: 49900 }, BROKEN: { percent: 5, amountPaise: 2000 },
+    }),
+  };
+  const originalSettings = Object.fromEntries(Object.keys(settings).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  t.after(() => {
+    for (const [key, value] of Object.entries(originalSettings)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const orders = new Map();
+  const capturedPayment = (order) => ({ id: order.id.replace('order_', 'pay_'), order_id: order.id,
+    amount: order.capturedAmount ?? order.amount, currency: 'INR', status: 'captured', amount_refunded: 0 });
+  const addResources = Razorpay.prototype.addResources;
+  t.mock.method(Razorpay.prototype, 'addResources', function () {
+    addResources.call(this);
+    this.orders.create = async (fields) => {
+      const order = { ...fields, id: `order_Promo${orders.size + 1}`, status: 'created' };
+      orders.set(order.id, order);
+      return order;
+    };
+    this.orders.fetch = async (id) => orders.get(id);
+    this.orders.fetchPayments = async (id) => ({ items: [capturedPayment(orders.get(id))] });
+    this.payments.fetch = async (id) => capturedPayment(orders.get(id.replace('pay_', 'order_')));
+  });
+
+  const { browser, business } = await startAccount('starter');
+  const selection = { plan: 'starter', cycle: 'monthly', seats: 1, workspaces: 1 };
+  const quote = (code, expected = 200) => browser.request('/billing/promo', expected, 'POST', { code, selection });
+  await new Browser().request('/billing/promo', 401, 'POST', { code: 'WELCOME10', selection });
+  await quote('WELCOME10', 404);
+  await browser.request('/billing/onboarding', 200, 'POST', { business });
+
+  assert.equal((await quote('UNKNOWN', 400)).code, 'INVALID_PROMO_CODE');
+  assert.equal((await quote('BROKEN', 400)).code, 'INVALID_PROMO_CODE');
+  assert.equal((await quote('SAVE499', 400)).code, 'PROMO_AMOUNT_TOO_HIGH');
+  await browser.request('/billing/promo', 400, 'POST', { code: 'WELCOME10', selection: { ...selection, seats: 2 } });
+
+  const percentage = await quote(' welcome10 ');
+  assert.deepEqual(percentage.promo, { code: 'WELCOME10', percent: 10, discountCents: 4990 });
+  assert.deepEqual(percentage.terms, { ...selection, baseCents: 44910, taxCents: 8084, amountCents: 52994 });
+  const fixed = await quote('SAVE250');
+  assert.deepEqual(fixed.promo, { code: 'SAVE250', amountPaise: 25000, discountCents: 25000 });
+  assert.deepEqual(fixed.terms, { ...selection, baseCents: 24900, taxCents: 4482, amountCents: 29382 });
+
+  const create = (amount, promoCode, expected = 200) => browser.request('/billing/create-order', expected, 'POST',
+    { selection, currency: 'INR', amount, promoCode });
+  await create(52994, undefined, 409);
+  await create(52994, 'UNKNOWN', 400);
+  await create(52994, 'SAVE499', 400);
+  await create(52993, 'WELCOME10', 409);
+  assert.equal(orders.size, 0);
+
+  const percentOrder = await create(52994, 'WELCOME10');
+  await create(52994, 'OTHER10', 409);
+  assert.equal((await create(52994, 'welcome10')).order_id, percentOrder.order_id);
+  process.env.BILLING_PROMO_CODES = '{"SAVE250":{"amountPaise":25000}}';
+  await quote('WELCOME10', 400);
+
+  async function settle(checkout, promo, amount) {
+    const order = orders.get(checkout.order_id);
+    assert.equal(order.amount, amount);
+    const resumed = await browser.request(`/billing/upgrade/${checkout.id}/resume`, 200, 'POST');
+    assert.equal(resumed.order_id, order.id);
+    assert.equal(resumed.amount, amount);
+    const open = await browser.request('/billing', 200);
+    assert.deepEqual(open.upgrade.promo, promo);
+    assert.equal(open.upgrade.terms.amountCents, amount);
+
+    order.status = 'paid';
+    const payment = capturedPayment(order);
+    const signature = createHmac('sha256', secret).update(`${order.id}|${payment.id}`).digest('hex');
+    const receipt = { razorpay_order_id: order.id, razorpay_payment_id: payment.id, razorpay_signature: signature };
+    order.capturedAmount = amount - 1;
+    assert.equal((await browser.request('/billing/verify-payment', 502, 'POST', receipt)).code, 'INVALID_GATEWAY_RESPONSE');
+    assert.equal((await browser.request('/billing', 200)).upgrade.id, checkout.id);
+    delete order.capturedAmount;
+    assert.equal((await browser.request('/billing/verify-payment', 200, 'POST', receipt)).status, 'paid');
+    assert.equal((await browser.request('/billing/verify-payment', 200, 'POST', receipt)).status, 'paid');
+    const paid = await browser.request('/billing', 200);
+    assert.equal(paid.subscription.currentTerms.amountCents, 58882);
+    assert.equal(paid.payments.find((row) => row._id === checkout.id).terms.amountCents, amount);
+    const event = await BillingEvent.findOne({ key: `upgrade:${checkout.id}:paid` }).lean();
+    assert.deepEqual(event.details, { plan: 'starter', amountCents: amount, promoCode: promo.code, discountCents: promo.discountCents });
+  }
+
+  await settle(percentOrder, { code: 'WELCOME10', discountCents: 4990 }, 52994);
+  await settle(await create(29382, 'SAVE250'), { code: 'SAVE250', discountCents: 25000 }, 29382);
+  assert.equal(orders.size, 2);
+});

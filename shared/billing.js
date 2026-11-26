@@ -94,10 +94,22 @@ export function validWorkspaceCount(selection) {
     Number.isSafeInteger(basePrice(selection) * seats * workspaces * 10000);
 }
 
+export const minimumCheckoutAmountCents = 100;
+
+function withTax(terms, baseCents, taxBps) {
+  const taxCents = Math.round(baseCents * taxBps / 10000);
+  return { ...terms, baseCents, taxCents, amountCents: baseCents + taxCents };
+}
+
 export function priceTerms(selection, taxBps) {
   const baseCents = basePrice(selection) * (selection.seats ?? 1) * workspaceCount(selection);
-  const taxCents = Math.round(baseCents * taxBps / 10000);
-  return { ...selection, baseCents, taxCents, amountCents: baseCents + taxCents };
+  return withTax(selection, baseCents, taxBps);
+}
+
+export function discountedTerms(regularTerms, taxBps, { percent, amountPaise }) {
+  const discountCents = amountPaise ?? Math.round(regularTerms.baseCents * Math.round(percent * 100) / 10000);
+  const terms = withTax(regularTerms, regularTerms.baseCents - discountCents, taxBps);
+  return terms.amountCents >= minimumCheckoutAmountCents ? { terms, discountCents } : null;
 }
 
 export function eligiblePaymentMethods(terms, config) {

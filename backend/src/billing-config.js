@@ -1,4 +1,4 @@
-import { billingSelection, planById, priceTerms, validWorkspaceCount } from '../../shared/billing.js';
+import { billingSelection, discountedTerms, planById, priceTerms, validWorkspaceCount } from '../../shared/billing.js';
 import { HttpError } from './validation.js';
 
 export const billingMode = () => process.env.BILLING_MODE || 'disabled';
@@ -54,4 +54,31 @@ export function billingConfig() {
 
 export function currentTerms(selection, config = billingConfig()) {
   return priceTerms(selection, config.taxBps);
+}
+
+function checkoutPromo(value) {
+  const input = typeof value === 'string' ? value.trim() : '';
+  const invalid = () => new HttpError(400, 'This promo code is invalid or no longer available.', 'INVALID_PROMO_CODE');
+  if (!/^[a-zA-Z0-9-]{1,32}$/.test(input)) throw invalid();
+
+  const code = input.toUpperCase();
+  let codes;
+  try { codes = JSON.parse(process.env.BILLING_PROMO_CODES || '{}'); } catch {
+    throw new Error('Invalid billing promo configuration.');
+  }
+  if (!codes || typeof codes !== 'object' || Array.isArray(codes)) throw new Error('Invalid billing promo configuration.');
+  const rule = Object.hasOwn(codes, code) ? codes[code] : null;
+  if (!rule || typeof rule !== 'object' || Object.keys(rule).length !== 1) throw invalid();
+  const { percent, amountPaise } = rule;
+  if (typeof percent === 'number' && percent > 0 && percent < 100 && Number(percent.toFixed(2)) === percent) return { code, percent };
+  if (Number.isSafeInteger(amountPaise) && amountPaise > 0) return { code, amountPaise };
+  throw invalid();
+}
+
+export function promoCheckoutTerms(selection, value, config = billingConfig()) {
+  const rule = checkoutPromo(value);
+  const regularTerms = currentTerms(selection, config);
+  const discounted = discountedTerms(regularTerms, config.taxBps, rule);
+  if (!discounted) throw new HttpError(400, 'This promo code requires a larger package. At least ₹1 must remain payable.', 'PROMO_AMOUNT_TOO_HIGH');
+  return { terms: discounted.terms, promo: { ...rule, discountCents: discounted.discountCents, regularTerms } };
 }

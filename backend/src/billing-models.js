@@ -54,6 +54,7 @@ subscription.index({ status: 1, nextBillAt: 1 });
 const upgrade = new Schema({
   company: { ...ref('Company'), required: true, index: true }, subscription: { ...ref('BillingSubscription'), required: true },
   terms: { type: terms, required: true }, mode: { type: String, enum: ['sandbox', 'production'], required: true },
+  promo: new Schema({ code: String, percent: Number, amountPaise: Number, discountCents: Number, regularTerms: terms }, { _id: false }),
   oneTime: Boolean, standardCheckout: Boolean,
   status: { type: String, enum: ['open', 'paid', 'expired', 'cancelled'], required: true },
   expiresAt: { type: Date, required: true }, checkedAt: Date, creatingAt: Date,

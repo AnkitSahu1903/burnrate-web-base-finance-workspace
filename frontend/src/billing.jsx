@@ -1,16 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
-import { ArrowRight, CreditCard, ReceiptText, ShieldCheck } from 'lucide-react';
-import { basePrice, planById, plans, priceTerms, seatCount, trialDays, validWorkspaceCount, workspaceCount } from '../../shared/billing.js';
+import { ArrowLeft, ArrowRight, Check, CreditCard, LayoutGrid, LockKeyhole, ReceiptText, ShieldCheck, Tag } from 'lucide-react';
+import { basePrice, discountedTerms, planById, plans, priceTerms, seatCount, trialDays, validWorkspaceCount, workspaceCount } from '../../shared/billing.js';
 import { currencies } from '../../shared/constants.js';
 import { businessTypes, countries, industries, monthsOfYear } from '../../shared/onboarding.js';
 import { api, money, useData } from './api.js';
-import { AccountTabs, Brand, CornerOrbits, ErrorBox, Modal, PageTitle } from './ui.jsx';
+import { AccountTabs, Brand, CornerOrbits, ErrorBox, PageTitle } from './ui.jsx';
 import './billing.css';
 
 const checkoutKey = 'burnrate-payment-checkout';
 const razorpayOnboardingReturn = '#onboarding=razorpay-return';
+const billingHref = '#profile=billing';
+const billingSections = [
+  { id: 'overview', label: 'Overview', href: billingHref, Icon: LayoutGrid },
+  { id: 'payments', label: 'Payments', href: `${billingHref}/payments`, Icon: ReceiptText },
+  { id: 'checkout', label: 'Checkout', href: `${billingHref}/checkout`, Icon: CreditCard },
+];
+const periodLabel = (cycle) => cycle === 'yearly' ? 'year' : 'month';
 const dateTime = (value) => value ? new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(value)) + ' IST' : '—';
+const historyDate = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' });
+const historyTime = new Intl.DateTimeFormat('en-IN', { timeStyle: 'short', timeZone: 'Asia/Kolkata' });
 const statuses = {
   trialing: 'Free trial', active: 'Active', past_due: 'Payment due', cancelled: 'Cancelled',
   queued: 'Queued', submitting: 'Submitting', pending: 'Processing', paid: 'Paid', failed: 'Failed',
@@ -37,7 +45,7 @@ function useBillingAction(refresh) {
       setBusy(false);
     }
   }
-  return { busy, error, run };
+  return { busy, error, run, clearError: () => setError('') };
 }
 
 function useGatewayNavigation() {
@@ -60,15 +68,23 @@ function clearCheckoutSession() {
   try { sessionStorage.removeItem(checkoutKey); } catch { /* Storage is optional on return. */ }
 }
 
-function CheckoutSummary({ terms, taxBps }) {
-  return <aside className="billing-order-summary" aria-label="Order summary" aria-live="polite">
+function CheckoutSummary({ terms, taxBps, promo, quoteError, children }) {
+  const seats = terms && seatCount(terms);
+  const workspaces = terms && workspaceCount(terms);
+  return <aside className="panel billing-order-summary" aria-label="Order summary">
     <h3>Order summary</h3>
-    <dl className="billing-summary">
-      <div><dt>Package</dt><dd>{planById(terms.plan).name} · {terms.cycle}</dd></div>
-      <div><dt>Subtotal</dt><dd>{money(terms.baseCents, 'INR')}</dd></div>
-      <div><dt>GST{taxBps == null ? '' : ` (${taxBps / 100}%)`}</dt><dd>{money(terms.taxCents, 'INR')}</dd></div>
-      <div className="billing-total"><dt>Total due</dt><dd>{money(terms.amountCents, 'INR')}</dd></div>
-    </dl>
+    {terms ? <>
+      <div className="billing-summary-plan"><strong>{planById(terms.plan).name} · {terms.cycle === 'yearly' ? 'Yearly' : 'Monthly'}</strong>
+        <p>{seats} {seats === 1 ? 'user' : 'users'} per workspace · {workspaces} {workspaces === 1 ? 'workspace' : 'workspaces'}</p></div>
+      <dl className="billing-summary">
+        <div><dt>Subtotal</dt><dd>{money(terms.baseCents + (promo?.discountCents ?? 0), 'INR')}</dd></div>
+        {promo && <div className="billing-discount"><dt>Promo discount</dt><dd>−{money(promo.discountCents, 'INR')}</dd></div>}
+        <div><dt>GST{taxBps == null ? '' : ` (${taxBps / 100}%)`}</dt><dd>{money(terms.taxCents, 'INR')}</dd></div>
+        <div className="billing-total"><dt>Total due</dt><dd aria-live="polite">{money(terms.amountCents, 'INR')}</dd></div>
+      </dl>
+    </> : quoteError ? <p className="billing-promo-error" role="status">{quoteError}</p> :
+      <p className="billing-summary-placeholder">Enter a valid workspace count to see your total.</p>}
+    {children}
   </aside>;
 }
 
@@ -110,10 +126,10 @@ function CompanyStep({ draft, selection, complete }) {
   </form>;
 }
 
-export function BillingShell({ children, logout }) {
+export function BillingShell({ children, logout, checkout }) {
   return <div className="billing-shell">
     <header><a href="/" aria-label="BurnRate home"><Brand /></a>{logout && <button className="button secondary" type="button" onClick={logout}>Sign out</button>}</header>
-    <main><CornerOrbits /><section className="panel billing-card">{children}</section></main>
+    <main><CornerOrbits /><section className={`panel billing-card${checkout ? ' hosted-checkout-card' : ''}`}>{children}</section></main>
   </div>;
 }
 
@@ -179,14 +195,15 @@ export function HostedCheckout() {
   const [checkout] = useState(checkoutSession);
   const { error, busy, run } = useBillingAction();
   const back = checkout?.destination === 'onboarding' ? '/#onboarding=cashfree-return' : '/#profile=billing/cashfree-return';
-  if (!checkout?.sessionId || checkout.provider === 'razorpay') return <BillingShell>
+  if (!checkout?.sessionId || checkout.provider === 'razorpay') return <BillingShell checkout>
+    <span className="feature-icon purple"><CreditCard size={22} aria-hidden="true" /></span>
     <h1>Checkout has ended</h1>
-    <a className="button primary" href={back}>Return to Plan and Billing <ArrowRight size={17} /></a>
+    <a className="button secondary" href={back}><ArrowLeft size={16} aria-hidden="true" /> Return to {checkout?.destination === 'onboarding' ? 'setup' : 'Plan and Billing'}</a>
   </BillingShell>;
-  return <BillingShell>
-    <span className="feature-icon purple"><ShieldCheck size={24} /></span>
+  return <BillingShell checkout>
+    <span className="feature-icon purple"><ShieldCheck size={22} aria-hidden="true" /></span>
     <h1>Continue to Cashfree</h1>
-    <p>Authorize a supported payment method in Cashfree’s secure checkout. BurnRate will confirm your authorization when you return.</p>
+    <p>Authorize your payment method on Cashfree. BurnRate will confirm it when you return.</p>
     <ErrorBox>{error}</ErrorBox>
     <button type="button" className="button primary" disabled={busy} onClick={() => run(async () => {
       const Cashfree = await loadCashfree();
@@ -195,7 +212,7 @@ export function HostedCheckout() {
       });
       if (result?.error) throw new Error('Cashfree could not complete the authorization. Try again or return to BurnRate.');
     })}>{busy ? 'Opening Cashfree…' : 'Open secure checkout'} <ArrowRight size={17} /></button>
-    <a className="text-link" href={back}>Return to BurnRate</a>
+    <a className="text-link" href={back}><ArrowLeft size={14} aria-hidden="true" /> Return to BurnRate</a>
   </BillingShell>;
 }
 
@@ -213,11 +230,10 @@ export function SubscriptionBanner({ billing, showProfileLink }) {
 export function PlanDetails({ subscription }) {
   if (!subscription) return <p className="plan-empty">No workspace plan selected.</p>;
   const terms = subscription.currentTerms;
-  const period = terms.cycle === 'yearly' ? 'year' : 'month';
   const expiry = subscription.paidThrough ?? subscription.trialEnd;
   return <dl className="plan-details">
     <div><dt>Current plan</dt><dd>{planById(terms.plan).name}</dd></div>
-    <div><dt>{subscription.paidThrough || subscription.authorized ? 'Plan price' : 'Plan price after trial'}</dt><dd>{money(terms.amountCents, 'INR')} / {period}</dd></div>
+    <div><dt>{subscription.paidThrough || subscription.authorized ? 'Plan price' : 'Plan price after trial'}</dt><dd>{money(terms.amountCents, 'INR')} / {periodLabel(terms.cycle)}</dd></div>
     <div><dt>{subscription.paidThrough ? 'Current period ends' : 'Trial ends'}</dt><dd>{dateTime(expiry)}</dd></div>
   </dl>;
 }
@@ -245,24 +261,42 @@ function loadRazorpay() {
   return razorpayScript;
 }
 
-function UpgradePicker({ billing, recommended, close, refresh }) {
+function BillingCheckout({ billing, recommended, refresh }) {
   const { run, busy, error } = useBillingAction(refresh);
+  const promoAction = useBillingAction();
   const navigation = useGatewayNavigation();
   const checkout = billing.upgrade;
   const [gatewayOpen, setGatewayOpen] = useState(false);
   const [gatewayMessage, setGatewayMessage] = useState('');
+  const [promoDraft, setPromoDraft] = useState('');
+  const [promo, setPromo] = useState(null);
   const current = billing.subscription.currentTerms;
   const [selection, setSelection] = useState(() => {
     const plan = planById(recommended) ?? planById(current.plan);
-    return { plan: plan.id, cycle: current.cycle, seats: Math.min(current.seats ?? 1, plan.seats), workspaces: workspaceCount(current) };
+    return { plan: plan.id, cycle: current.cycle, seats: Math.min(seatCount(current), plan.seats), workspaces: workspaceCount(current) };
   });
   const quantities = { ...selection, workspaces: Number(selection.workspaces) };
-  const terms = validWorkspaceCount(quantities) ? priceTerms(quantities, billing.taxBps) : null;
+  const taxBps = promo?.taxBps ?? billing.taxBps;
+  const regularTerms = validWorkspaceCount(quantities) ? priceTerms(quantities, taxBps) : null;
+  const discounted = promo && regularTerms ? discountedTerms(regularTerms, taxBps, promo) : null;
+  const terms = promo ? discounted?.terms : regularTerms;
   const seatLimit = planById(selection.plan).seats;
-  const available = billing.manageable && billing.upgradeAvailable && !billing.processing;
+  const available = billing.upgradeAvailable && !billing.processing;
+  const disabled = busy || gatewayOpen;
+  const selectionDisabled = disabled || promoAction.busy;
 
   function choose(plan) {
     setSelection({ ...selection, plan: plan.id, seats: Math.min(selection.seats, plan.seats) });
+  }
+
+  function applyPromo(event) {
+    event.preventDefault();
+    if (!promoDraft.trim() || !regularTerms || selectionDisabled) return;
+    void promoAction.run(async () => {
+      const quote = await api('/billing/promo', { method: 'POST', body: { code: promoDraft, selection: quantities } });
+      setPromo({ ...quote.promo, taxBps: quote.taxBps });
+      setPromoDraft('');
+    });
   }
 
   function openStandard(Razorpay, response) {
@@ -299,8 +333,7 @@ function UpgradePicker({ billing, recommended, close, refresh }) {
       failed = true;
       setGatewayMessage('Payment failed. You can retry in Razorpay.');
     });
-    // Razorpay inserts its own overlay outside the native package dialog.
-    flushSync(() => setGatewayOpen(true));
+    setGatewayOpen(true);
     try { instance.open(); } catch (failure) {
       setGatewayOpen(false);
       throw failure;
@@ -328,86 +361,216 @@ function UpgradePicker({ billing, recommended, close, refresh }) {
     });
   }
 
-  if (gatewayOpen) return gatewayMessage && <p className="billing-callout" role="status">{gatewayMessage}</p>;
-  return <Modal className="upgrade-dialog" title={checkout ? 'Resume package payment' : 'Choose a package'}
-    description={checkout ? 'Continue with your saved package and total.' : 'Choose your package and quantities, then pay for one billing period on Razorpay.'}
-    close={() => { if (!busy) close(); }}>
+  const notices = <>
     <ErrorBox>{error}</ErrorBox>
     {gatewayMessage && <p className="billing-callout" role="status">{gatewayMessage}</p>}
     <GatewayLink url={navigation.link} />
-    {!billing.upgradeAvailable && <p className="billing-callout">Razorpay checkout is unavailable right now.</p>}
-    {billing.processing && <p className="billing-callout">Your previous payment is processing. You can pay for a package once it clears.</p>}
-    {!billing.manageable && <p className="billing-callout">Only the workspace owner can pay for a package.</p>}
-    {checkout ? <>
-      <p className="upgrade-context">{planById(checkout.terms.plan).name} · {checkout.terms.cycle} · {seatCount(checkout.terms)} {seatCount(checkout.terms) === 1 ? 'user' : 'users'} per workspace · {workspaceCount(checkout.terms)} {workspaceCount(checkout.terms) === 1 ? 'workspace' : 'workspaces'}</p>
-      <CheckoutSummary terms={checkout.terms} />
-      <div className="billing-actions">
-        <button type="button" className="button primary" disabled={busy || !available} onClick={() =>
-          continuePayment(`/billing/upgrade/${checkout.id}/resume`)}>Resume on Razorpay <ArrowRight size={16} /></button>
-        {!checkout.standardCheckout && <button type="button" className="button secondary" disabled={busy || !billing.manageable} onClick={() => run(async () => {
-          await api('/billing/upgrade', { method: 'DELETE' });
-          navigation.clear();
-        })}>Close checkout</button>}
+    {!billing.upgradeAvailable && <p className="billing-callout" role="status">Razorpay checkout is unavailable right now.</p>}
+    {billing.processing && <p className="billing-callout" role="status">You can make another payment once your previous payment clears.</p>}
+  </>;
+  const paymentLabel = busy ? 'Opening Razorpay…' : gatewayOpen ? 'Razorpay checkout open' :
+    checkout ? 'Resume on Razorpay' : 'Continue to Razorpay';
+  const paymentButton = <button type={checkout ? 'button' : 'submit'} className="button primary billing-pay-button"
+    form={checkout ? undefined : 'billing-package-form'}
+    disabled={disabled || !available || (!checkout && (!terms || promoAction.busy))}
+    onClick={checkout ? () => continuePayment(`/billing/upgrade/${checkout.id}/resume`) : undefined}>
+    {paymentLabel} <ArrowRight size={16} aria-hidden="true" />
+  </button>;
+
+  if (checkout) return <div className="billing-checkout-grid">
+    <section className="panel billing-checkout-form">
+      <div className="billing-section-heading">
+        <h2>Resume checkout</h2>
+        <p>Your package and total are saved. Continue on Razorpay to complete your payment.</p>
       </div>
-    </> : <form className="form-stack" onSubmit={(event) => {
+      {notices}
+      {!checkout.standardCheckout && <button type="button" className="button secondary" disabled={disabled} onClick={() => run(async () => {
+        await api('/billing/upgrade', { method: 'DELETE' });
+        navigation.clear();
+        setGatewayMessage('');
+      })}>Close saved checkout</button>}
+    </section>
+    <CheckoutSummary terms={checkout.terms} promo={checkout.promo}>
+      {checkout.promo && <p className="billing-promo-applied"><Check size={15} aria-hidden="true" /> {checkout.promo.code} applied</p>}
+      {paymentButton}<BillingPaymentNote />
+    </CheckoutSummary>
+  </div>;
+
+  return <div className="billing-checkout-grid">
+    <form className="panel billing-checkout-form" id="billing-package-form" aria-busy={busy} onSubmit={(event) => {
       event.preventDefault();
-      if (!terms || !available) return;
-      void continuePayment('/billing/create-order', { selection: quantities, amount: terms.amountCents, currency: 'INR' });
+      if (!terms || !available || disabled || promoAction.busy) return;
+      void continuePayment('/billing/create-order', { selection: quantities, amount: terms.amountCents, currency: 'INR', promoCode: promo?.code });
     }}>
-      <fieldset className="billing-package-options" disabled={busy}>
-        <legend>Package</legend>
-        <div className="upgrade-grid">
-          {plans.map((plan) => <label className="upgrade-plan" data-recommended={selection.plan === plan.id || undefined} key={plan.id}>
-            <span className="billing-package-label">
-              <input type="radio" name="package" value={plan.id} checked={selection.plan === plan.id} onChange={() => choose(plan)} />
-              <strong>{plan.name}</strong>
-              {current.plan === plan.id && <span className="billing-status">Current</span>}
-            </span>
-            <span className="upgrade-price">{money(basePrice({ plan: plan.id, cycle: selection.cycle }), 'INR')}
-              <small> / user / {selection.cycle === 'yearly' ? 'year' : 'month'}</small></span>
-            <span className="upgrade-context">{plan.description}</span>
-          </label>)}
-        </div>
+      <div className="billing-section-heading">
+        <h2>Choose your plan</h2>
+        <p>Select a plan and set how many users and workspaces you need.</p>
+      </div>
+      {notices}
+      <fieldset className="billing-package-options" disabled={selectionDisabled}>
+        <legend className="sr-only">Plan</legend>
+        {plans.map((plan) => <label className="billing-package" key={plan.id}>
+          <input type="radio" name="package" value={plan.id} checked={selection.plan === plan.id} onChange={() => choose(plan)} />
+          <span className="billing-package-name">
+            <strong>{plan.name}</strong>
+            {current.plan === plan.id && <span className="billing-status">Current</span>}
+          </span>
+          <span className="billing-package-price">{money(basePrice({ plan: plan.id, cycle: selection.cycle }), 'INR')}
+            <small> / user / {periodLabel(selection.cycle)}</small></span>
+        </label>)}
       </fieldset>
-      <div className="billing-checkout-grid">
-        <div className="form-stack">
-          <label>Billing period<select value={selection.cycle} disabled={busy} onChange={(event) => setSelection({ ...selection, cycle: event.target.value })}>
-            <option value="monthly">Monthly</option><option value="yearly">Yearly</option>
-          </select></label>
-          <div className="form-row">
-            <label>Users per workspace<select value={selection.seats} disabled={busy} onChange={(event) => setSelection({ ...selection, seats: Number(event.target.value) })}>
-              {Array.from({ length: seatLimit }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}
-            </select></label>
-            <label>Workspaces<input type="number" min={1} step={1} required value={selection.workspaces} disabled={busy}
-              onChange={(event) => setSelection({ ...selection, workspaces: event.target.value })} /></label>
-          </div>
-          {!terms && <p className="billing-callout">Enter a valid number of workspaces.</p>}
+      <div className="form-stack billing-quantities">
+        <label>Billing period<select value={selection.cycle} disabled={selectionDisabled} onChange={(event) => setSelection({ ...selection, cycle: event.target.value })}>
+          <option value="monthly">Monthly</option><option value="yearly">Yearly</option>
+        </select></label>
+        <label>Users per workspace<select value={selection.seats} disabled={selectionDisabled} onChange={(event) => setSelection({ ...selection, seats: Number(event.target.value) })}>
+          {Array.from({ length: seatLimit }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}
+        </select></label>
+        <label>Workspaces<input type="number" min={1} step={1} required value={selection.workspaces} disabled={selectionDisabled}
+          aria-invalid={regularTerms ? undefined : true} onChange={(event) => setSelection({ ...selection, workspaces: event.target.value })} /></label>
+      </div>
+    </form>
+    <CheckoutSummary terms={terms} taxBps={taxBps} promo={discounted}
+      quoteError={promo && regularTerms && !discounted ? 'Choose a larger package or remove the promo code. At least ₹1 must remain payable.' : undefined}>
+      {promo ? <div className="billing-promo billing-promo-active">
+        {discounted ? <p className="billing-promo-applied" role="status"><Check size={15} aria-hidden="true" /> {promo.code} applied · {promo.percent ? `${promo.percent}%` : money(promo.amountPaise, 'INR')} off</p> :
+          <p className="billing-promo-applied"><Tag size={15} aria-hidden="true" /> {promo.code}</p>}
+        <button className="text-link" type="button" disabled={disabled} onClick={() => setPromo(null)}>Remove</button>
+      </div> : <form className="billing-promo" onSubmit={applyPromo} aria-busy={promoAction.busy}>
+        <label htmlFor="billing-promo-code"><Tag size={15} aria-hidden="true" /> Promo code</label>
+        <div className="billing-promo-field">
+          <input id="billing-promo-code" value={promoDraft} maxLength={32} autoComplete="off" autoCapitalize="characters" spellCheck={false}
+            disabled={disabled || promoAction.busy} placeholder="Enter code" aria-invalid={promoAction.error ? true : undefined}
+            aria-describedby={promoAction.error ? 'billing-promo-error' : undefined} onChange={(event) => {
+              setPromoDraft(event.target.value);
+              promoAction.clearError();
+            }} />
+          <button className="button secondary" type="submit" disabled={selectionDisabled || !regularTerms || !promoDraft.trim()}>
+            {promoAction.busy ? 'Applying…' : 'Apply'}
+          </button>
         </div>
-        {terms && <CheckoutSummary terms={terms} taxBps={billing.taxBps} />}
-      </div>
-      <p className="upgrade-context">Your selected package starts when Razorpay confirms payment.
-        {billing.subscription.authorized && ' This payment replaces your existing automatic renewal.'}</p>
-      <div className="billing-actions">
-        <button type="submit" className="button primary" disabled={busy || !available || !terms}>
-          {busy ? 'Opening Razorpay…' : terms ? `Pay ${money(terms.amountCents, 'INR')} on Razorpay` : 'Continue to Razorpay'} <ArrowRight size={16} />
-        </button>
-      </div>
-    </form>}
-  </Modal>;
+        {promoAction.error && <p className="billing-promo-error" id="billing-promo-error" role="alert">{promoAction.error}</p>}
+      </form>}
+      {paymentButton}
+      <BillingPaymentNote />
+      {billing.subscription.authorized && <p className="billing-renewal-note">This payment replaces your existing automatic renewal.</p>}
+    </CheckoutSummary>
+  </div>;
 }
 
-export function SubscriptionPage({ billing, requested, refresh, returned, replace, upgrade, upgradeReturn, unverified }) {
+function BillingPaymentNote() {
+  return <p className="billing-payment-note"><LockKeyhole size={14} aria-hidden="true" /> Secure payment via Razorpay</p>;
+}
+
+function BillingStatus({ status }) {
+  return <span className="billing-status" data-status={status}>{statuses[status] ?? status}</span>;
+}
+
+function BillingOverview({ billing }) {
   const { subscription, processing } = billing;
-  const terms = subscription?.currentTerms;
+  const terms = subscription.currentTerms;
+  const renewalDate = subscription.paidThrough ?? subscription.trialEnd;
+  return <div className="billing-overview">
+    <section className="panel billing-plan-card" aria-label="Current plan">
+      <div className="billing-plan-header">
+        <div className="billing-card-top">
+          <span className="billing-plan-label"><CreditCard size={17} aria-hidden="true" /> Current plan</span>
+          <div className="billing-badges">
+            {billing.mode === 'sandbox' && <span className="billing-status">Test mode</span>}
+            <BillingStatus status={subscription.status} />
+          </div>
+        </div>
+        <h2>{planById(terms.plan).name}</h2>
+        <p className="billing-plan-price">{money(terms.amountCents, 'INR')} <span>/ {periodLabel(terms.cycle)}</span></p>
+      </div>
+      <dl className="billing-plan-facts">
+        <div><dt>Users per workspace</dt><dd>{seatCount(terms)}</dd></div>
+        <div><dt>Workspaces</dt><dd>{workspaceCount(terms)}</dd></div>
+        {renewalDate && <div><dt>{subscription.paidThrough ? 'Paid through' : 'Trial ends'}</dt><dd>{dateTime(renewalDate)}</dd></div>}
+        {subscription.nextBillAt && <div><dt>Next debit</dt><dd>{dateTime(subscription.nextBillAt)}</dd></div>}
+        {subscription.accessPlan !== subscription.plan && <div><dt>Upcoming plan</dt><dd>{planById(subscription.plan).name}</dd></div>}
+      </dl>
+    </section>
+    <section className="panel billing-payment-card">
+      <span className="feature-icon purple"><ShieldCheck size={21} aria-hidden="true" /></span>
+      <div className="billing-section-heading">
+        <h2>{processing ? 'Payment processing' : billing.upgrade ? 'Resume checkout' : 'Manage your plan'}</h2>
+        <p>{!billing.manageable ? 'Your workspace owner manages billing.' : processing ? 'Your plan will update after the payment clears.' :
+          billing.upgrade ? 'Pick up where you left off with your saved checkout.' : 'Change your plan, billing period, or workspace limits.'}</p>
+      </div>
+      {billing.manageable && !processing && <a className="button primary" href={billingSections[2].href}>
+        {billing.upgrade ? 'Resume checkout' : 'Choose a plan'} <ArrowRight size={16} aria-hidden="true" />
+      </a>}
+    </section>
+  </div>;
+}
+
+function BillingPayments({ billing }) {
+  return <section className="panel billing-history">
+    <div className="billing-section-heading">
+      <h2>Payment history</h2>
+      <p>Review charges and their status.</p>
+    </div>
+    {!billing.manageable ? <p className="billing-owner-note">Payment history is available to the workspace owner.</p> :
+      billing.payments.length ? <div className="table-scroll"><table>
+        <thead><tr><th scope="col">Payment date</th><th scope="col">Plan</th><th scope="col">Amount</th><th scope="col">Status</th></tr></thead>
+        <tbody>{billing.payments.map(({ _id, terms, dueAt, scheduledAt, settledAt, status }) => <tr key={_id}>
+          <td><BillingPaymentDate value={settledAt ?? scheduledAt ?? dueAt} /></td>
+          <td><strong>{planById(terms.plan).name}</strong></td>
+          <td className="billing-history-amount">{money(terms.amountCents, 'INR')}</td>
+          <td><BillingStatus status={status} /></td>
+        </tr>)}</tbody>
+      </table></div> : <div className="billing-history-empty">
+        <span className="feature-icon purple"><ReceiptText size={21} aria-hidden="true" /></span>
+        <h3>No payments yet</h3>
+        <p>Your payments will appear here when you make them.</p>
+      </div>}
+  </section>;
+}
+
+function BillingPaymentDate({ value }) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return <time className="billing-history-date" dateTime={value}>
+    <span>{historyDate.format(date)}</span>{' '}<span>{historyTime.format(date)} IST</span>
+  </time>;
+}
+
+function BillingEnrollment({ billing, requested, startTrial, busy }) {
+  return <section className="panel billing-payment-card">
+    <span className="feature-icon purple"><CreditCard size={21} aria-hidden="true" /></span>
+    <div className="billing-section-heading">
+      <h2>{requested ? `Start your ${planById(requested.plan).name} trial` : 'Choose a subscription'}</h2>
+      <p>{!billing.manageable ? 'Your workspace owner can choose a plan.' : requested ?
+        `Start a ${trialDays}-day free trial with ${requested.cycle} billing.` : 'Pick a plan for your workspace to get started.'}</p>
+    </div>
+    {billing.manageable && (requested ?
+      <button className="button primary" type="button" disabled={busy} onClick={startTrial}>
+        {busy ? 'Starting trial…' : 'Start your free trial'} <ArrowRight size={16} aria-hidden="true" />
+      </button> :
+      <a className="button primary" href="/pricing">View plans <ArrowRight size={16} aria-hidden="true" /></a>)}
+  </section>;
+}
+
+export function SubscriptionPage({ billing, loadError, outsidePlan, requested, refresh, replace, token, suggestedPlan }) {
   const [paymentStatus, setPaymentStatus] = useState('');
   const { busy, error, run } = useBillingAction(refresh);
+  const manageable = billing?.manageable;
+  const returned = token === 'checkout-return' || token === 'cashfree-return';
+  const upgradeReturn = /^upgrade-return\.([a-f0-9]{24})$/.exec(token)?.[1];
+  const unverified = token === 'upgrade-unverified';
+  const recommended = plans.find(({ id }) => token === `upgrade-${id}`)?.id ?? suggestedPlan;
+  const section = token === 'payments' || returned ? 'payments' :
+    token === 'checkout' || token === 'upgrade' || recommended || upgradeReturn || unverified ? 'checkout' : 'overview';
+
+  useEffect(() => { window.scrollTo(0, 0); }, [section]);
 
   useEffect(() => {
     if (returned) clearCheckoutSession();
   }, [returned]);
 
   useEffect(() => {
-    if (!upgradeReturn || !billing.manageable) return;
+    if (!upgradeReturn || !manageable) return;
     const controller = new AbortController();
     let timer;
     let checks = 0;
@@ -421,7 +584,7 @@ export function SubscriptionPage({ billing, requested, refresh, returned, replac
         } else if (result.status === 'open' && ++checks < 8) {
           timer = setTimeout(check, 5000);
         } else {
-          setPaymentStatus(result.status === 'open' ? 'Razorpay is waiting for payment. Use Upgrade to resume checkout.' : 'This checkout has ended.');
+          setPaymentStatus(result.status === 'open' ? 'Razorpay is waiting for payment. You can resume checkout below.' : 'This checkout has ended.');
           refresh();
         }
       } catch (failure) {
@@ -436,61 +599,43 @@ export function SubscriptionPage({ billing, requested, refresh, returned, replac
       clearTimeout(timer);
       setPaymentStatus('');
     };
-  }, [upgradeReturn, billing.manageable]);
+  }, [upgradeReturn, manageable]);
 
-  const renewalDate = subscription?.paidThrough ?? subscription?.trialEnd;
+  function startTrial() {
+    return run(async () => {
+      await api('/billing/trial', { method: 'POST', body: requested });
+      replace(await api('/auth/me'));
+      window.location.replace('#overview');
+    });
+  }
+
+  let content;
+  if (loadError) content = <section className="panel billing-payment-card">
+    <ErrorBox>{loadError}</ErrorBox>
+    <button type="button" className="button secondary" onClick={refresh}>Retry</button>
+  </section>;
+  else if (!billing) content = <p className="panel billing-loading" role="status">Loading billing details…</p>;
+  else if (section === 'payments') content = <BillingPayments billing={billing} />;
+  else if (!billing.subscription) content = <BillingEnrollment {...{ billing, requested, startTrial, busy }} />;
+  else if (section === 'checkout') content = manageable ?
+    <BillingCheckout key={recommended ?? 'checkout'} {...{ billing, recommended, refresh }} /> :
+    <section className="panel billing-payment-card">
+      <div className="billing-section-heading"><h2>Checkout</h2><p>Your workspace owner can make payments and change your plan.</p></div>
+    </section>;
+  else content = <BillingOverview billing={billing} />;
+
   return <div className="billing-dashboard">
-    <PageTitle title="Plan and Billing" description="Your workspace subscription and payments." />
+    <PageTitle title="Plan and Billing" description="Manage your workspace subscription and payments." />
     <AccountTabs active="billing" />
+    <nav className="billing-tabs" aria-label="Billing sections">
+      {billingSections.map(({ id, label, href, Icon }) => <a key={id} href={href} aria-current={section === id ? 'page' : undefined}>
+        <Icon size={17} aria-hidden="true" /> {label}
+      </a>)}
+    </nav>
     <ErrorBox>{error}</ErrorBox>
-    {unverified && <p className="billing-callout" role="status">Razorpay could not verify this return link. Use Upgrade to check the outstanding payment.</p>}
+    {outsidePlan && <p className="billing-callout" role="status">This workspace is outside your subscription. Switch to your primary workspace or add capacity in checkout.</p>}
+    {unverified && <p className="billing-callout" role="status">Razorpay could not verify this return link. Check for a saved payment below.</p>}
     {paymentStatus && <p className="billing-callout" role="status">{paymentStatus}</p>}
-    {subscription ? <div className="billing-overview">
-      <section className="panel billing-plan-card" aria-label="Current plan">
-        <div className="billing-card-top">
-          <span className="feature-icon purple"><CreditCard size={21} /></span>
-          <div className="billing-badges">
-            {billing.mode === 'sandbox' && <span className="billing-status">Test mode</span>}
-            <span className="billing-status" data-status={subscription.status}>{statuses[subscription.status] ?? subscription.status}</span>
-          </div>
-        </div>
-        <h2>{planById(terms.plan).name}</h2>
-        <p className="billing-plan-price">{money(terms.amountCents, 'INR')} <span>/ {terms.cycle === 'yearly' ? 'year' : 'month'}</span></p>
-        <dl className="billing-plan-facts">
-          <div><dt>Users per workspace</dt><dd>{seatCount(terms)}</dd></div>
-          <div><dt>Workspaces</dt><dd>{workspaceCount(terms)}</dd></div>
-          {renewalDate && <div><dt>{subscription.paidThrough ? 'Paid through' : 'Trial ends'}</dt><dd>{dateTime(renewalDate)}</dd></div>}
-          {subscription.nextBillAt && <div><dt>Next debit</dt><dd>{dateTime(subscription.nextBillAt)}</dd></div>}
-          {subscription.accessPlan !== subscription.plan && <div><dt>Upcoming plan</dt><dd>{planById(subscription.plan).name}</dd></div>}
-        </dl>
-      </section>
-      <section className="panel billing-payment-card" aria-label="Payment actions">
-        <span className="feature-icon purple"><ShieldCheck size={21} /></span>
-        <h2>{processing ? 'Payment processing' : billing.upgrade ? 'Checkout ready' : 'Choose a package'}</h2>
-        <p>{!billing.manageable ? 'Your workspace owner manages billing.' : processing ? 'BurnRate will update your plan after the payment clears.' :
-          billing.upgrade ? 'You can resume your Razorpay checkout.' : 'Choose Starter, Growth, or Team and pay on Razorpay.'}</p>
-        {billing.manageable && !processing && <a className="button primary" href="#profile=billing/upgrade">Upgrade <ArrowRight size={16} /></a>}
-      </section>
-    </div> : <section className="panel panel-padding billing-panel">
-      <h2>{requested ? `Start your ${planById(requested.plan).name} trial` : 'Choose a subscription'}</h2>
-      {billing.manageable && (requested ? <>
-        <p>Start a {trialDays}-day free trial on this workspace with {requested.cycle} billing.</p>
-        <button className="button primary" type="button" disabled={busy} onClick={() => run(async () => {
-          await api('/billing/trial', { method: 'POST', body: requested });
-          replace(await api('/auth/me'));
-          window.location.replace('#overview');
-        })}>Start your free trial</button>
-      </> : <a className="button primary" href="/pricing">View plans</a>)}
-    </section>}
-    {billing.manageable && <section className="panel billing-history">
-      <div className="billing-history-heading"><ReceiptText size={19} /><h2>Payment history</h2></div>
-      {billing.payments.length ? <div className="table-scroll"><table><thead><tr><th>Payment date</th><th>Plan</th><th>Amount</th><th>Status</th></tr></thead>
-        <tbody>{billing.payments.map(({ _id, terms, dueAt, scheduledAt, settledAt, status }) => <tr key={_id}>
-          <td>{dateTime(settledAt ?? scheduledAt ?? dueAt)}</td><td>{planById(terms.plan).name}</td><td>{money(terms.amountCents, 'INR')}</td>
-          <td><span className="billing-status" data-status={status}>{statuses[status] ?? status}</span></td>
-        </tr>)}</tbody>
-      </table></div> : <p>Completed and attempted payments will appear here.</p>}
-    </section>}
-    {subscription && upgrade && <UpgradePicker billing={billing} recommended={upgrade} refresh={refresh} close={() => { window.location.hash = 'profile=billing'; }} />}
+    {content}
   </div>;
 }

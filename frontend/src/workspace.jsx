@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, ChevronRight, FileText, Hourglass, LayoutGrid, LockKeyhole, LogOut, Menu, Plus, ReceiptText, Settings as SettingsIcon, Sparkles, UserRound, X } from 'lucide-react';
+import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, ChevronRight, CreditCard, FileText, Hourglass, LayoutGrid, LockKeyhole, LogOut, Menu, Plus, ReceiptText, Settings as SettingsIcon, Sparkles, UserRound, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isPlanUpgrade, planAccess, planById } from '../../shared/billing.js';
 import { PlanDetails, SubscriptionBanner, SubscriptionPage } from './billing.jsx';
@@ -87,7 +87,13 @@ function Header({ route, user, company, count, logout, setMobile, showAlerts }) 
         <a href="#profile" className="profile" aria-label={`Open profile for ${user.name}`} aria-current={route === 'profile' ? 'page' : undefined} onClick={close}><Avatar user={user} /><span className="profile-name"><strong>{user.name}</strong><small>{user.role === 'admin' ? 'Admin' : user.role === 'finance' ? 'Finance team' : 'Viewer'}</small></span></a>
         <details className="profile-menu" ref={menu}>
           <summary className="icon-button profile-menu-toggle" aria-label="Account options"><ChevronDown size={15} /></summary>
-          <div className="profile-popover"><a href="#profile" onClick={close}><UserRound size={16} /> Profile</a><a href="#settings" onClick={close}><SettingsIcon size={16} /> Settings</a>{company.demo && <a href="#login" onClick={close}>Sign in to your workspace</a>}<button onClick={logout}><LogOut size={16} /> Sign out</button></div>
+          <div className="profile-popover">
+            <a href="#profile" onClick={close}><UserRound size={16} /> Profile</a>
+            {!company.demo && <a href="#profile=billing" onClick={close}><CreditCard size={16} /> Plan and Billing</a>}
+            <a href="#settings" onClick={close}><SettingsIcon size={16} /> Settings</a>
+            {company.demo && <a href="#login" onClick={close}>Sign in to your workspace</a>}
+            <button onClick={logout}><LogOut size={16} /> Sign out</button>
+          </div>
         </details>
       </div>
     </div>
@@ -123,7 +129,8 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   const accountPage = requestedRoute === 'profile' || requestedRoute === 'billing';
   const waitingForBilling = !accountPage && !requestedPlan && managed && billingRequest.loading && !billing;
   const route = requestedPlan ? existing ? 'overview' : 'billing' :
-    !allowed && !accountPage && !waitingForBilling ? 'profile' : Object.hasOwn(workspacePages, requestedRoute) ? requestedRoute : 'overview';
+    (!allowed && !accountPage && !waitingForBilling) || (company.demo && requestedRoute === 'billing') ? 'profile' :
+      Object.hasOwn(workspacePages, requestedRoute) ? requestedRoute : 'overview';
   const lockedRoute = allowed && growthPages.includes(route) && !features.growth;
   const stats = useData(allowed && !lockedRoute && !['billing', 'profile'].includes(route) ? `/analytics?months=${months}` : null, `${version}:${features.growth}`);
   const recent = useData(allowed && route === 'overview' ? '/transactions?size=5' : null, version);
@@ -203,16 +210,15 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     googleEnabled={!native && options.googleEnabled} result={requestedRoute === 'profile' ? token : undefined} embedded={route === 'settings'} />;
   let content;
   if (waitingForBilling) content = <Empty title="Loading workspace…" />;
-  else if (route === 'billing') content = billingRequest.error ? <div className="panel panel-padding"><ErrorBox>{billingRequest.error}</ErrorBox>
+  else if (route === 'billing' && native) content = billingRequest.error ? <div className="panel panel-padding"><ErrorBox>{billingRequest.error}</ErrorBox>
     <button type="button" className="button secondary" onClick={refreshBilling}>Retry</button></div> :
-    native && billing ? <><PageTitle title="Plan and Billing" /><AccountTabs active="billing" />
+    billing ? <><PageTitle title="Plan and Billing" /><AccountTabs active="billing" />
       {!allowed && <p className="billing-callout" role="status">Workspace access is paused. Contact your workspace owner to check your access.</p>}
       <section className="panel panel-padding billing-panel"><h2>Workspace plan</h2><PlanDetails subscription={subscription} /></section>
-    </> : billing ? <>{subscription?.access && !included && <p className="billing-callout">This workspace is outside your subscription. Switch to your primary workspace or add capacity in billing.</p>}
-      <SubscriptionPage billing={billing} requested={requestedPlan} refresh={refreshBilling} returned={['checkout-return', 'cashfree-return'].includes(token)}
-        upgradeReturn={/^upgrade-return\.[a-f0-9]{24}$/.test(token) ? token.slice(15) : null} unverified={token === 'upgrade-unverified'}
-        replace={replace} upgrade={token === 'upgrade' || ['starter', 'growth', 'team'].find((plan) => token === `upgrade-${plan}`) ||
-          (!token && isPlanUpgrade(subscription?.accessPlan, requestedPlan?.plan) ? requestedPlan.plan : null)} /></> : <Empty title="Loading plan…" />;
+    </> : <Empty title="Loading plan…" />;
+  else if (route === 'billing') content = <SubscriptionPage billing={billing} loadError={billingRequest.error}
+    outsidePlan={Boolean(subscription?.access && !included)} requested={requestedPlan} refresh={refreshBilling} token={token}
+    replace={replace} suggestedPlan={!token && isPlanUpgrade(subscription?.accessPlan, requestedPlan?.plan) ? requestedPlan.plan : null} />;
   else if (lockedRoute) content = <div className="panel panel-padding"><Empty title={workspacePages[route].label}>Included with Growth and Team.</Empty></div>;
   else if (route === 'transactions') content = <Transactions company={company} version={version} canEdit={canEdit} open={setModal} activity={features.team} showUpgrade={showUpgrade} />;
   else if (route === 'reports') content = <Reports company={company} version={version} passwordProtection={features.team} showUpgrade={showUpgrade} />;

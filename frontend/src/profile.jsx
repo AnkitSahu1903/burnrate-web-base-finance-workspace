@@ -114,11 +114,11 @@ export function Profile({ session, billing, workspacePaused, replace, notice, go
         <div><h2>{user.name}</h2><p>{company.name} · {profileRoles[user.role]}</p></div>
         <button type="button" className="button secondary" onClick={openEditor}><Pencil size={16} /> Edit profile</button>
       </section>
-      {!company.demo && <section className="panel settings-card profile-section">
-        <div className="settings-heading"><span className="feature-icon purple"><CreditCard size={20} /></span><h2>Workspace plan</h2></div>
+      {!company.demo && <a className="panel settings-card profile-section profile-plan-link" href="#profile=billing">
+        <div className="settings-heading"><span className="feature-icon purple"><CreditCard size={20} aria-hidden="true" /></span><h2>Workspace plan</h2>
+          <span className="profile-plan-action">Plan and Billing <ArrowRight size={16} aria-hidden="true" /></span></div>
         {billing ? <PlanDetails subscription={billing.subscription} /> : <p className="plan-empty">Loading plan…</p>}
-        {embedded && <a className="text-link" href="#profile=billing">Plan and Billing <ArrowRight size={15} /></a>}
-      </section>}
+      </a>}
       <section className="panel settings-card profile-section">
         <div className="settings-heading"><span className="feature-icon purple"><UserRound size={20} /></span><h2>Personal details</h2></div>
         {editing ? (

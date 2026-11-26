@@ -1,6 +1,6 @@
-import { isPlanUpgrade, nextPeriod, seatCount, workspaceCount } from '../../shared/billing.js';
+import { isPlanUpgrade, minimumCheckoutAmountCents, nextPeriod, seatCount, workspaceCount } from '../../shared/billing.js';
 import { accessTerms, hasSubscriptionAccess, teamFitsPlan } from './billing-access.js';
-import { billingConfig, checkoutSelection, currentTerms } from './billing-config.js';
+import { billingConfig, checkoutSelection, currentTerms, promoCheckoutTerms } from './billing-config.js';
 import { recordProvider } from './billing-gateways.js';
 import { BillingMandate, BillingPayment, BillingSubscription, BillingUpgrade } from './billing-models.js';
 import { assertBillingOwner, billingTransaction, lockBillingWorkspace, recordEvent, scheduleNotice } from './billing-subscriptions.js';
@@ -33,10 +33,12 @@ async function reserveUpgrade(company, input, config, now, kind) {
     if (subscription.mandate && (subscription.mode !== config.mode || recordProvider(subscription) !== config.provider)) {
       throw new HttpError(409, 'This workspace has an AutoPay mandate in another payment environment.');
     }
-    const terms = kind === 'renewal' ? subscription.terms : currentTerms(checkoutSelection(planPayment ? input.selection : {
+    const selection = kind === 'renewal' ? null : checkoutSelection(planPayment ? input.selection : {
       plan: input.plan, cycle: current.cycle, seats: seatCount(current), workspaces: workspaceCount(current),
-    }), config);
-    if (!Number.isSafeInteger(terms.amountCents) || terms.amountCents < 100) throw new HttpError(409, 'This plan has no payable amount.');
+    });
+    const { terms, promo } = standardCheckout && input.promoCode !== undefined ? promoCheckoutTerms(selection, input.promoCode, config) :
+      { terms: selection ? currentTerms(selection, config) : subscription.terms };
+    if (!Number.isSafeInteger(terms.amountCents) || terms.amountCents < minimumCheckoutAmountCents) throw new HttpError(409, 'This plan has no payable amount.');
     if ((standardCheckout ? input.amount : input.amountCents) !== terms.amountCents) {
       throw new HttpError(409, 'The payment amount changed. Refresh your plan details.');
     }
@@ -46,7 +48,8 @@ async function reserveUpgrade(company, input, config, now, kind) {
         if (saved.mode !== config.mode || Boolean(saved.standardCheckout) !== standardCheckout ||
             Boolean(saved.oneTime) !== oneTime || saved.terms.plan !== terms.plan ||
             saved.terms.cycle !== terms.cycle || seatCount(saved.terms) !== seatCount(terms) ||
-            workspaceCount(saved.terms) !== workspaceCount(terms) || saved.terms.amountCents !== terms.amountCents) {
+            workspaceCount(saved.terms) !== workspaceCount(terms) || saved.terms.amountCents !== terms.amountCents ||
+            saved.promo?.code !== promo?.code || saved.promo?.discountCents !== promo?.discountCents) {
           throw new HttpError(409, 'Close the existing checkout before starting a different payment.');
         }
         return saved;
@@ -66,7 +69,7 @@ async function reserveUpgrade(company, input, config, now, kind) {
         subscription.pendingMandate = undefined;
       }
     }
-    const [upgrade] = await BillingUpgrade.create([{ company: company._id, subscription: subscription._id, terms,
+    const [upgrade] = await BillingUpgrade.create([{ company: company._id, subscription: subscription._id, terms, promo,
       mode: config.mode, oneTime, standardCheckout, status: 'open', expiresAt: new Date(+now + 45 * 60_000) }], { session });
     subscription.pendingUpgrade = upgrade._id;
     await subscription.save({ session });
@@ -94,7 +97,7 @@ export async function resumeUpgrade(upgrade, origin) {
 export async function beginStandardCheckout(user, company, input) {
   if (!company) throw new HttpError(409, 'Create a workspace before paying.');
   assertBillingOwner(user, company);
-  if (!Number.isSafeInteger(input.amount) || input.amount < 100 || input.currency !== 'INR') {
+  if (!Number.isSafeInteger(input.amount) || input.amount < minimumCheckoutAmountCents || input.currency !== 'INR') {
     throw new HttpError(400, 'Use INR and a whole amount of at least 100 paise.');
   }
   const config = requireCheckoutConfig();
@@ -187,11 +190,13 @@ async function finishUpgrade(upgrade, status, now, snapshot) {
       if (subscription.mandate) await BillingMandate.updateOne({ _id: subscription.mandate }, { $set: { status: 'superseded', revokeRequested: true } }, { session });
       current.paymentId = snapshot.paymentId;
       current.settledAt = now;
-      subscription.set({ terms: current.terms, accessTerms: current.terms, mode: current.mode, provider: 'razorpay',
+      const planTerms = current.promo?.regularTerms ?? current.terms;
+      subscription.set({ terms: planTerms, accessTerms: planTerms, mode: current.mode, provider: 'razorpay',
         status: 'active', paidThrough: nextPeriod(now, current.terms.cycle),
         nextBillAt: undefined, graceUntil: undefined, cancelledAt: undefined, mandate: undefined, payment: undefined, retryRequested: false });
       await recordEvent({ key: `upgrade:${current._id}:paid`, type: current.oneTime ? 'one-time-payment-paid' : 'upgrade-paid', company: current.company,
-        subscription: subscription._id, at: now, details: { plan: current.terms.plan, amountCents: current.terms.amountCents } }, session);
+        subscription: subscription._id, at: now, details: { plan: current.terms.plan, amountCents: current.terms.amountCents,
+          ...(current.promo && { promoCode: current.promo.code, discountCents: current.promo.discountCents }) } }, session);
       await scheduleNotice(subscription, 'paid', now, session, `:upgrade:${current._id}`);
     }
     await subscription.save({ session });

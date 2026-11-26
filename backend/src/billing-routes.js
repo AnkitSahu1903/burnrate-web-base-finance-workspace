@@ -1,6 +1,6 @@
 import express from 'express';
 import { billingCycles, eligiblePaymentMethods, plans, workspaceCount } from '../../shared/billing.js';
-import { billingConfig, checkoutSelection, currentTerms } from './billing-config.js';
+import { billingConfig, checkoutSelection, currentTerms, promoCheckoutTerms } from './billing-config.js';
 import { BillingDraft, BillingMandate, BillingPayment, BillingSubscription, BillingUpgrade } from './billing-models.js';
 import { assertBillingOwner, beginCheckout, billingTransaction, cancelSubscription, discardMandate, lockBillingWorkspace, pendingMandate, reconcileMandate, resumeCheckout, startTrial, startWorkspaceTrial, subscriptionView } from './billing-subscriptions.js';
 import { processBillingWebhook, processRazorpayWebhook, retryCharge } from './billing-lifecycle.js';
@@ -40,7 +40,8 @@ async function billingState(user, company) {
     subscription: view, draft,
     payments: [...payments, ...upgrades].sort((a, b) => +b.createdAt - +a.createdAt).slice(0, 50),
     upgradeAvailable, canPayOnce: Boolean(canPayOnce), upgrade: upgrade ? { id: String(upgrade._id), terms: upgrade.terms,
-      oneTime: Boolean(upgrade.oneTime), standardCheckout: Boolean(upgrade.standardCheckout) } : null,
+      oneTime: Boolean(upgrade.oneTime), standardCheckout: Boolean(upgrade.standardCheckout),
+      promo: upgrade.promo && { code: upgrade.promo.code, discountCents: upgrade.promo.discountCents } } : null,
     pending: pending ? { status: pending.status, terms: { ...pending.terms, methods: pending.methods }, expiresAt: pending.checkoutExpires,
       authType: pending.authType, bankProcessing: +pending.bankApprovalUntil > Date.now() } : null,
     canRetry: subscription?.status === 'past_due' && !subscription.retryRequested &&
@@ -100,6 +101,7 @@ export function registerBillingCallbacks(api, wrap) {
 
 export function registerBillingRoutes(api, { accountAuth, wrap, limit, origin }) {
   const mutationLimit = limit(60_000, 30, (req) => String(req.user._id));
+  const promoLimit = limit(60_000, 20, (req) => String(req.user._id));
   api.get('/billing/quote', wrap((req, res) => {
     const quantity = (value) => value === undefined ? undefined : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
     const selection = checkoutSelection({ plan: req.query.plan, cycle: req.query.billing,
@@ -118,6 +120,14 @@ export function registerBillingRoutes(api, { accountAuth, wrap, limit, origin })
   }));
   api.post('/billing/plan-payment', accountAuth, mutationLimit, wrap(async (req, res) => {
     res.json(await beginUpgrade(req.user, req.billingCompany, req.body ?? {}, origin(req), 'plan-payment'));
+  }));
+  api.post('/billing/promo', accountAuth, promoLimit, wrap((req, res) => {
+    if (!req.billingCompany) throw new HttpError(404, 'Workspace not found.');
+    assertBillingOwner(req.user, req.billingCompany);
+    const config = billingConfig();
+    const { terms, promo } = promoCheckoutTerms(checkoutSelection(req.body?.selection), req.body?.code, config);
+    const { code, percent, amountPaise, discountCents } = promo;
+    res.set('Cache-Control', 'no-store').json({ terms, taxBps: config.taxBps, promo: { code, percent, amountPaise, discountCents } });
   }));
   api.post('/billing/create-order', accountAuth, mutationLimit, wrap(async (req, res) => {
     res.json(await beginStandardCheckout(req.user, req.billingCompany, req.body ?? {}));
