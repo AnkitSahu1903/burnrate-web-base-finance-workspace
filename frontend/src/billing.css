@@ -56,6 +56,7 @@
 
 .billing-overview, .billing-checkout-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 18px; }
 .billing-checkout-grid { align-items: start; }
+.billing-checkout-review { width: min(100%, 560px); }
 .billing-plan-card, .billing-payment-card, .billing-history, .billing-checkout-form, .billing-order-summary { min-width: 0; }
 .billing-plan-card { overflow: hidden; }
 .billing-plan-header {

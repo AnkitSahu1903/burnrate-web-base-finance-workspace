@@ -13,6 +13,12 @@ import { accountIdentity } from './auth.js';
 import { accessTerms, hasSubscriptionAccess, requireWorkspaceAccess } from './billing-access.js';
 import { Company } from './models.js';
 
+function checkoutSummary(upgrade) {
+  return { id: String(upgrade._id), status: upgrade.status, terms: upgrade.terms,
+    oneTime: Boolean(upgrade.oneTime), standardCheckout: Boolean(upgrade.standardCheckout),
+    promo: upgrade.promo && { code: upgrade.promo.code, discountCents: upgrade.promo.discountCents } };
+}
+
 async function billingState(user, company) {
   const config = billingConfig();
   const manageable = !company || (!company.demo && String(company.owner) === String(user._id));
@@ -39,9 +45,7 @@ async function billingState(user, company) {
     graceHours: config.graceHours, manageable, managed: Boolean(company?.billingManaged),
     subscription: view, draft,
     payments: [...payments, ...upgrades].sort((a, b) => +b.createdAt - +a.createdAt).slice(0, 50),
-    upgradeAvailable, canPayOnce: Boolean(canPayOnce), upgrade: upgrade ? { id: String(upgrade._id), terms: upgrade.terms,
-      oneTime: Boolean(upgrade.oneTime), standardCheckout: Boolean(upgrade.standardCheckout),
-      promo: upgrade.promo && { code: upgrade.promo.code, discountCents: upgrade.promo.discountCents } } : null,
+    upgradeAvailable, canPayOnce: Boolean(canPayOnce), upgrade: upgrade ? checkoutSummary(upgrade) : null,
     pending: pending ? { status: pending.status, terms: { ...pending.terms, methods: pending.methods }, expiresAt: pending.checkoutExpires,
       authType: pending.authType, bankProcessing: +pending.bankApprovalUntil > Date.now() } : null,
     canRetry: subscription?.status === 'past_due' && !subscription.retryRequested &&
@@ -135,6 +139,14 @@ export function registerBillingRoutes(api, { accountAuth, wrap, limit, origin })
   api.post('/billing/verify-payment', accountAuth, mutationLimit, wrap(async (req, res) => {
     const result = await verifyStandardCheckout(req.user, req.billingCompany, req.body ?? {});
     res.status(result.status === 'pending' ? 202 : 200).json(result);
+  }));
+  api.get('/billing/upgrade/:id', accountAuth, wrap(async (req, res) => {
+    const root = req.billingCompany;
+    if (!root || !/^[a-f0-9]{24}$/.test(req.params.id)) throw new HttpError(404, 'Checkout not found.');
+    assertBillingOwner(req.user, root);
+    const checkout = await BillingUpgrade.findOne({ _id: req.params.id, company: root._id, mode: billingConfig().mode }).lean();
+    if (!checkout) throw new HttpError(404, 'Checkout not found.');
+    res.json(checkoutSummary(checkout));
   }));
   for (const [action, handle] of Object.entries({
     reconcile: (checkout) => reconcileUpgrade(checkout),

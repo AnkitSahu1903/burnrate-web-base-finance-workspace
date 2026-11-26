@@ -20,7 +20,12 @@ function gatewayForUpgrade(upgrade, config) {
   return razorpayClient(requireCheckoutConfig(upgrade, config));
 }
 
-async function reserveUpgrade(company, input, config, now, kind) {
+function samePackage(terms, selection) {
+  return terms.plan === selection.plan && terms.cycle === selection.cycle &&
+    seatCount(terms) === (selection.seats ?? 1) && workspaceCount(terms) === workspaceCount(selection);
+}
+
+async function reserveUpgrade(company, input, config, now, kind, allowReplacement = false) {
   return billingTransaction(async (session) => {
     const subscription = await BillingSubscription.findOne({ company: company._id }).session(session);
     if (!subscription) throw new HttpError(409, 'Start a workspace plan before paying.');
@@ -36,24 +41,35 @@ async function reserveUpgrade(company, input, config, now, kind) {
     const selection = kind === 'renewal' ? null : checkoutSelection(planPayment ? input.selection : {
       plan: input.plan, cycle: current.cycle, seats: seatCount(current), workspaces: workspaceCount(current),
     });
-    const { terms, promo } = standardCheckout && input.promoCode !== undefined ? promoCheckoutTerms(selection, input.promoCode, config) :
+    const saved = subscription.pendingUpgrade && await BillingUpgrade.findById(subscription.pendingUpgrade).session(session).lean();
+    const expectedId = kind === 'plan-payment' ? input.checkoutId : undefined;
+    const expected = expectedId === String(saved?._id) && saved?.status === 'open';
+    if (expectedId && !expected) {
+      const previous = await BillingUpgrade.findOne({ _id: expectedId, company: company._id }).session(session);
+      if (!previous || previous.mode !== config.mode) throw new HttpError(404, 'Checkout not found.');
+      if (previous.status === 'paid') return previous;
+      if (saved?.status === 'open') throw new HttpError(409, 'Checkout changed. Review the latest order before paying.');
+    }
+    const canUpdate = expected && !saved.standardCheckout && saved.mode === config.mode && samePackage(saved.terms, selection);
+    // An unmodified retry uses the quote already attached to the provider link.
+    if (canUpdate && input.amountCents === saved.terms.amountCents && input.promoCode === saved.promo?.code) return saved;
+
+    const { terms, promo } = planPayment && input.promoCode !== undefined ? promoCheckoutTerms(selection, input.promoCode, config) :
       { terms: selection ? currentTerms(selection, config) : subscription.terms };
     if (!Number.isSafeInteger(terms.amountCents) || terms.amountCents < minimumCheckoutAmountCents) throw new HttpError(409, 'This plan has no payable amount.');
     if ((standardCheckout ? input.amount : input.amountCents) !== terms.amountCents) {
       throw new HttpError(409, 'The payment amount changed. Refresh your plan details.');
     }
-    if (subscription.pendingUpgrade) {
-      const saved = await BillingUpgrade.findById(subscription.pendingUpgrade).session(session);
-      if (saved?.status === 'open') {
-        if (saved.mode !== config.mode || Boolean(saved.standardCheckout) !== standardCheckout ||
-            Boolean(saved.oneTime) !== oneTime || saved.terms.plan !== terms.plan ||
-            saved.terms.cycle !== terms.cycle || seatCount(saved.terms) !== seatCount(terms) ||
-            workspaceCount(saved.terms) !== workspaceCount(terms) || saved.terms.amountCents !== terms.amountCents ||
-            saved.promo?.code !== promo?.code || saved.promo?.discountCents !== promo?.discountCents) {
-          throw new HttpError(409, 'Close the existing checkout before starting a different payment.');
-        }
-        return saved;
+    if (saved?.status === 'open') {
+      if (saved.mode !== config.mode || Boolean(saved.standardCheckout) !== standardCheckout ||
+          Boolean(saved.oneTime) !== oneTime || saved.terms.plan !== terms.plan ||
+          saved.terms.cycle !== terms.cycle || seatCount(saved.terms) !== seatCount(terms) ||
+          workspaceCount(saved.terms) !== workspaceCount(terms) || saved.terms.amountCents !== terms.amountCents ||
+          saved.promo?.code !== promo?.code || saved.promo?.discountCents !== promo?.discountCents) {
+        if (canUpdate && allowReplacement) return { replace: saved };
+        throw new HttpError(409, 'Checkout changed. Review the latest order before paying.');
       }
+      return saved;
     }
     if (subscription.pendingMandate && !planPayment) throw new HttpError(409, 'Finish or close your pending AutoPay setup before continuing.');
     if (subscription.payment && await BillingPayment.exists({ _id: subscription.payment,
@@ -83,8 +99,18 @@ export async function beginUpgrade(user, company, input, origin, kind = 'upgrade
   const config = billingConfig();
   const gateway = gatewayForUpgrade(null, config);
   const now = new Date();
-  const upgrade = await reserveUpgrade(company, input, config, now, kind);
-  return openUpgrade(upgrade, gateway, origin, now);
+  const checkoutId = kind === 'plan-payment' ? input.checkoutId : undefined;
+  if (checkoutId !== undefined && (typeof checkoutId !== 'string' || !/^[a-f0-9]{24}$/.test(checkoutId))) {
+    throw new HttpError(400, 'Invalid checkout reference.');
+  }
+  const upgrade = await reserveUpgrade(company, input, config, now, kind, Boolean(checkoutId));
+  if (upgrade.status === 'paid') return { id: String(upgrade._id), status: 'paid' };
+  const result = upgrade.replace ? await closeUpgrade(upgrade.replace) : await openUpgrade(upgrade, gateway, origin, now);
+  if (upgrade.replace && result.status === 'open') throw new HttpError(409, 'Razorpay is still checking the previous payment. Try again in a moment.');
+  if (!checkoutId || result.id !== checkoutId || !['cancelled', 'expired'].includes(result.status)) return result;
+
+  const replacement = await reserveUpgrade(company, input, config, new Date(), kind);
+  return replacement.status === 'paid' ? { id: String(replacement._id), status: 'paid' } : openUpgrade(replacement, gateway, origin, new Date());
 }
 
 export async function resumeUpgrade(upgrade, origin) {
@@ -227,7 +253,7 @@ export async function reconcileUpgrade(upgrade, gatewayId, now = new Date()) {
 
 export async function closeUpgrade(upgrade) {
   if (!upgrade || upgrade.status !== 'open') return;
-  if (upgrade.standardCheckout) throw new HttpError(409, 'This Razorpay order can be resumed from Plan and Billing.');
+  if (upgrade.standardCheckout) throw new HttpError(409, 'This Razorpay order has a locked total. Review it in Plan and Billing.');
   const gateway = gatewayForUpgrade(upgrade);
   const link = await gateway.getUpgradeLink(upgrade);
   if (!link) {

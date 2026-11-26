@@ -937,3 +937,83 @@ test('Razorpay promo quotes price and settle percentage and fixed discounts on t
   await settle(await create(29382, 'SAVE250'), { code: 'SAVE250', discountCents: 25000 }, 29382);
   assert.equal(orders.size, 2);
 });
+
+test('hosted payment retries retain the package and replace an unpaid link when the promo changes', async (t) => {
+  if (!canTransact) return t.skip('Billing requires a replica set.');
+  const settings = {
+    BILLING_PROVIDER: 'razorpay', BILLING_TAX_BPS: '1800', RAZORPAY_KEY_ID: 'rzp_test_review', RAZORPAY_KEY_SECRET: 'review-test-secret',
+    BILLING_PROMO_CODES: '{"SAVE250":{"amountPaise":25000}}',
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const links = new Map();
+  let captureOnCancel = false;
+  t.mock.method(globalThis, 'fetch', (input, options) => {
+    const url = new URL(input);
+    if (url.hostname !== 'api.razorpay.com') return networkFetch(input, options);
+    if (url.pathname === '/v1/payment_links' && options.method === 'POST') {
+      const fields = JSON.parse(options.body);
+      const id = 'plink_Review' + (links.size + 1);
+      const link = { ...fields, id, status: 'created', short_url: 'https://rzp.io/rzp/' + id };
+      links.set(id, link);
+      return Response.json(link);
+    }
+    const [, id, cancel] = /^\/v1\/payment_links\/([^/]+)(\/cancel)?$/.exec(url.pathname) ?? [];
+    const link = links.get(id);
+    assert.ok(link, 'Expected a known Razorpay payment link');
+    if (cancel && captureOnCancel) {
+      link.status = 'paid';
+      link.amount_paid = link.amount;
+      link.payments = [{ status: 'captured', payment_id: 'pay_ReviewPaid', amount: link.amount }];
+      return Response.json({ error: { description: 'Link already paid' } }, { status: 400 });
+    }
+    if (cancel) link.status = 'cancelled';
+    return Response.json(link);
+  });
+
+  const { browser, business } = await startAccount('starter');
+  await browser.request('/billing/onboarding', 200, 'POST', { business });
+  const selection = { plan: 'growth', cycle: 'monthly', seats: 2, workspaces: 2 };
+  const regularPrice = 471528;
+  const discountPrice = regularPrice - 29500;
+  const pay = (expected, checkoutId, amountCents = regularPrice, promoCode) => browser.request('/billing/plan-payment', expected, 'POST',
+    { selection, amountCents, promoCode, checkoutId });
+  const first = await pay(200);
+  const summary = await browser.request(`/billing/upgrade/${first.id}`, 200);
+  assert.deepEqual(summary.terms, { ...selection, baseCents: 399600, taxCents: 71928, amountCents: regularPrice });
+  assert.equal(summary.status, 'open');
+  await new Browser().request(`/billing/upgrade/${first.id}`, 401);
+  assert.equal((await pay(200, first.id)).url, first.url);
+  await pay(409, first.id, discountPrice);
+  assert.equal(links.size, 1);
+
+  const discounted = await pay(200, first.id, discountPrice, 'SAVE250');
+  assert.notEqual(discounted.id, first.id);
+  assert.equal(links.get('plink_Review1').status, 'cancelled');
+  assert.equal(links.get('plink_Review2').amount, discountPrice);
+  assert.equal((await browser.request(`/billing/upgrade/${first.id}`, 200)).status, 'cancelled');
+  assert.equal((await pay(200, discounted.id, discountPrice, 'SAVE250')).url, discounted.url);
+
+  links.get('plink_Review2').status = 'expired';
+  const renewed = await pay(200, discounted.id, discountPrice, 'SAVE250');
+  assert.notEqual(renewed.id, discounted.id);
+  const renewedSummary = await browser.request(`/billing/upgrade/${renewed.id}`, 200);
+  assert.deepEqual(renewedSummary.promo, { code: 'SAVE250', discountCents: 25000 });
+  assert.equal(renewedSummary.terms.amountCents, discountPrice);
+
+  captureOnCancel = true;
+  const paid = await pay(200, renewed.id);
+  assert.deepEqual(paid, { id: renewed.id, status: 'paid' });
+  assert.deepEqual(await pay(200, renewed.id), paid);
+  assert.equal(links.size, 3);
+  const billing = await browser.request('/billing', 200);
+  assert.equal(billing.subscription.currentTerms.amountCents, regularPrice);
+  assert.equal(billing.payments[0].terms.amountCents, discountPrice);
+});
