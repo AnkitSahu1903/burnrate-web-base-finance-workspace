@@ -1008,7 +1008,7 @@ test('hosted payment retries replace unpaid links only after validating edited o
   const renewed = await pay(200, discounted.id, discountPrice, 'SAVE250');
   assert.notEqual(renewed.id, discounted.id);
   const renewedSummary = await browser.request(`/billing/upgrade/${renewed.id}`, 200);
-  assert.deepEqual(renewedSummary.promo, { code: 'SAVE250', discountCents: 25000 });
+  assert.deepEqual(renewedSummary.promo, { code: 'SAVE250', discountCents: 25000, amountPaise: 25000 });
   assert.equal(renewedSummary.terms.amountCents, discountPrice);
 
   const starter = { plan: 'starter', cycle: 'monthly', seats: 1, workspaces: 1 };
@@ -1025,6 +1025,7 @@ test('hosted payment retries replace unpaid links only after validating edited o
   assert.equal(links.get('plink_Review3').status, 'cancelled');
   assert.equal(links.get('plink_Review4').amount, editedDiscount);
   const changedSummary = await browser.request(`/billing/upgrade/${changed.id}`, 200);
+  assert.deepEqual(changedSummary.promo, { code: 'SAVE250', discountCents: 25000, amountPaise: 25000 });
   assert.deepEqual(changedSummary.terms, { ...edited, baseCents: 1324100, taxCents: 238338, amountCents: editedDiscount });
 
   captureOnCancel = true;

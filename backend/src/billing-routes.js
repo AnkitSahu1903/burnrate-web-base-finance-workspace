@@ -16,7 +16,8 @@ import { Company } from './models.js';
 function checkoutSummary(upgrade) {
   return { id: String(upgrade._id), status: upgrade.status, terms: upgrade.terms,
     oneTime: Boolean(upgrade.oneTime), standardCheckout: Boolean(upgrade.standardCheckout), priceLocked: standardOrderLocked(upgrade),
-    promo: upgrade.promo && { code: upgrade.promo.code, discountCents: upgrade.promo.discountCents } };
+    promo: upgrade.promo && { code: upgrade.promo.code, discountCents: upgrade.promo.discountCents,
+      ...(!upgrade.standardCheckout && { percent: upgrade.promo.percent, amountPaise: upgrade.promo.amountPaise }) } };
 }
 
 async function billingState(user, company) {
