@@ -8,8 +8,8 @@ export function ContactPage() {
   const plan = plans.find(({ id }) => id === params.get('plan'));
   const billing = params.get('billing');
   const planEnquiry = plan && (billing === 'monthly' || billing === 'yearly');
-  const subject = planEnquiry ? `BurnRate ${plan.name} plan enquiry (${billing} billing)` : 'Contact Us';
-  const contactHref = `mailto:${contactEmail}?subject=${encodeURIComponent(subject)}`;
+  const emailParams = new URLSearchParams({ view: 'cm', fs: '1', to: contactEmail });
+  if (planEnquiry) emailParams.set('su', `BurnRate ${plan.name} plan enquiry (${billing} billing)`);
 
   return <section className="landing-contact landing-dark" aria-labelledby="landing-contact-title">
     <div className="auth-ambient" aria-hidden="true" data-motion><CornerOrbits /></div>
@@ -17,7 +17,7 @@ export function ContactPage() {
       <div className="landing-section-heading" data-reveal>
         <h1 className="landing-page-title" id="landing-contact-title">Contact Team <span className="landing-heading-accent">BurnRate</span></h1>
         <p>{planEnquiry ? `Ask us about the ${plan.name} plan and ${billing} billing.` : 'Send us your questions about BurnRate, share product feedback, or get help with your workspace.'}</p>
-        <a className="landing-button" href={contactHref}>
+        <a className="landing-button" href={`https://mail.google.com/mail/?${emailParams}`} target="_blank" rel="noopener noreferrer">
           Contact Us
         </a>
       </div>
