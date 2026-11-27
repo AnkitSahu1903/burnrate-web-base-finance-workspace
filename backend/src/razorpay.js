@@ -299,6 +299,15 @@ export function razorpayStandardCheckout(config) {
       if (matches.length > 1) invalid('More than one Razorpay order matches this checkout.');
       return matches.length ? assertStandardOrder(checkout, matches[0]) : null;
     },
+    async failedAttemptsOnly(order) {
+      if (order.status !== 'attempted' || order.amount_paid !== 0 ||
+          !Number.isSafeInteger(order.attempts) || order.attempts < 1) return false;
+      const { items } = await request(() => client.orders.fetchPayments(order.id));
+      if (!Array.isArray(items)) invalid('Razorpay returned an invalid list of payment attempts.');
+      return items.length === order.attempts && items.every((payment) =>
+        razorpayId('payment', payment?.id) && payment.order_id === order.id && payment.amount === order.amount &&
+        payment.status === 'failed') && new Set(items.map(({ id }) => id)).size === order.attempts;
+    },
     async capturedPayment(checkout, order, paymentId) {
       if (paymentId) {
         const payment = await request(() => client.payments.fetch(paymentId));

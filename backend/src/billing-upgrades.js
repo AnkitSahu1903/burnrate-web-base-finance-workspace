@@ -279,16 +279,16 @@ export async function reconcileUpgrade(upgrade, gatewayId, now = new Date()) {
 
 async function replaceCheckout(upgrade, config, now) {
   if (!standardOrderLocked(upgrade)) return closeUpgrade(upgrade);
-  if (+upgrade.expiresAt > +now) {
-    throw new HttpError(409, 'The earlier Razorpay order is still open. Try the revised package after the saved quote expires.', 'SAVED_ORDER_ACTIVE');
+  if (!upgrade.gatewayOrderId) {
+    if (+upgrade.expiresAt <= +now) return reconcileUpgrade(upgrade, undefined, now);
+    throw new HttpError(409, 'Razorpay is still opening the earlier checkout. Try Pay again in a moment.', 'SAVED_ORDER_OPENING');
   }
-  if (!upgrade.gatewayOrderId) return reconcileUpgrade(upgrade, undefined, now);
   const gateway = razorpayStandardCheckout(requireCheckoutConfig(upgrade, config));
   const order = await gateway.getOrder(upgrade);
   const paymentId = order && await gateway.capturedPayment(upgrade, order);
   if (paymentId) return finishUpgrade(upgrade, 'paid', now, { paymentId });
-  if (!unusedOrder(order)) {
-    throw new HttpError(409, 'Razorpay shows a payment attempt on the earlier order. Check its payment status before starting a new checkout.', 'SAVED_ORDER_ATTEMPTED');
+  if (!unusedOrder(order) && !(order && await gateway.failedAttemptsOnly(order))) {
+    throw new HttpError(409, 'Razorpay is still processing an earlier payment. Try Pay again after it clears.', 'PAYMENT_IN_PROGRESS');
   }
   return finishUpgrade(upgrade, 'replaced', now);
 }

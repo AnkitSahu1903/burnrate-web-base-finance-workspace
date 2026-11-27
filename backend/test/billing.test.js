@@ -833,14 +833,16 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
   assert.equal((await browser.request('/billing', 200)).subscription.accessPlan, 'growth');
   standardOrder.status = 'attempted';
   standardOrder.attempts = 1;
-  await BillingUpgrade.updateOne({ _id: standard.id }, { $set: { expiresAt: new Date(0) } });
-  const attempt = await browser.request('/billing/plan-payment', 409, 'POST', {
+  standardOrder.amount_paid = 0;
+  const savedOrderInput = {
     selection: standardInput.selection, amountCents: standardInput.amount, checkoutId: standard.id,
-  });
-  assert.equal(attempt.code, 'SAVED_ORDER_ATTEMPTED');
+  };
+  const attempt = await browser.request('/billing/plan-payment', 409, 'POST', savedOrderInput);
+  assert.equal(attempt.code, 'PAYMENT_IN_PROGRESS');
+  assert.equal(creations, 5);
   standardStatus = 'captured';
   standardOrder.status = 'paid';
-  assert.equal((await browser.request('/billing/verify-payment', 200, 'POST', validPayment)).status, 'paid');
+  assert.deepEqual(await browser.request('/billing/plan-payment', 200, 'POST', savedOrderInput), { id: standard.id, status: 'paid' });
   assert.equal((await browser.request('/billing/verify-payment', 200, 'POST', validPayment)).status, 'paid');
   const standardPaid = await browser.request('/billing', 200);
   assert.equal(standardPaid.subscription.accessPlan, 'starter');
@@ -1062,6 +1064,7 @@ test('hosted payment retries replace unpaid links only after validating edited o
   captureOnCancel = false;
   await browser.request('/billing/upgrade', 204, 'DELETE');
   let order;
+  let legacyAttempts = [];
   const legacyPayment = () => ({ id: 'pay_AbandonedStandard', order_id: order.id, amount: order.amount,
     currency: 'INR', status: 'captured', amount_refunded: 0 });
   const addResources = Razorpay.prototype.addResources;
@@ -1072,23 +1075,30 @@ test('hosted payment retries replace unpaid links only after validating edited o
       return order;
     };
     this.orders.fetch = async () => order;
-    this.orders.fetchPayments = async () => ({ items: [legacyPayment()] });
+    this.orders.fetchPayments = async () => ({ items: legacyAttempts });
     this.payments.fetch = async () => legacyPayment();
   });
   const legacy = await browser.request('/billing/create-order', 200, 'POST', { selection, amount: regularPrice, currency: 'INR' });
-  assert.equal((await pay(409, legacy.id, discountPrice, 'SAVE250')).code, 'SAVED_ORDER_ACTIVE');
+  await pay(409, legacy.id, discountPrice - 1, 'SAVE250');
   assert.equal(links.size, 5);
 
   await BillingUpgrade.updateOne({ _id: legacy.id }, { $set: { expiresAt: new Date(0) } });
   assert.equal((await browser.request(`/billing/upgrade/${legacy.id}/resume`, 409, 'POST')).code, 'SAVED_ORDER_EXPIRED');
-  await pay(409, legacy.id, discountPrice - 1, 'SAVE250');
+  await BillingUpgrade.updateOne({ _id: legacy.id }, { $set: { expiresAt: new Date(Date.now() + 60_000) } });
+  Object.assign(order, { status: 'attempted', attempts: 2 });
+  legacyAttempts = [{ ...legacyPayment(), status: 'failed', currency: '' }];
+  assert.equal((await pay(409, legacy.id, discountPrice, 'SAVE250')).code, 'PAYMENT_IN_PROGRESS');
+  legacyAttempts.push({ ...legacyPayment(), id: 'pay_SecondAttempt', status: 'created' });
+  assert.equal((await pay(409, legacy.id, discountPrice, 'SAVE250')).code, 'PAYMENT_IN_PROGRESS');
   assert.equal((await browser.request(`/billing/upgrade/${legacy.id}`, 200)).status, 'open');
+  legacyAttempts[1].status = 'failed';
   const migrated = await pay(200, legacy.id, discountPrice, 'SAVE250');
   assert.equal(links.get('plink_Review6').amount, discountPrice);
   assert.equal((await browser.request(`/billing/upgrade/${legacy.id}`, 200)).status, 'replaced');
   assert.equal((await browser.request(`/billing/upgrade/${legacy.id}/resume`, 200, 'POST')).status, 'replaced');
 
   Object.assign(order, { status: 'paid', attempts: 1, amount_paid: order.amount });
+  legacyAttempts = [legacyPayment()];
   await runBillingCycle(new Date(Date.now() + 61 * 60_000));
   const late = await browser.request('/billing', 200);
   assert.equal(late.upgrade.id, migrated.id);
