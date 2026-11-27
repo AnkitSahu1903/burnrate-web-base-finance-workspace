@@ -9,6 +9,9 @@ import { HttpError } from './validation.js';
 
 export const upgradeCheckoutEnabled = (config) => Boolean(config.paymentLinksEnabled);
 export const standardOrderLocked = (checkout) => Boolean(checkout.standardCheckout && (checkout.creatingAt || checkout.gatewayOrderId));
+const unusedOrder = (order) => order?.status === 'created' && order.attempts === 0 && order.amount_paid === 0;
+const earlierPaymentNeedsReview = () => new HttpError(409,
+  'Razorpay captured a payment on the earlier order. See Payments for its status.', 'PAYMENT_NEEDS_REVIEW');
 
 function requireCheckoutConfig(upgrade, config = billingConfig()) {
   if (!upgradeCheckoutEnabled(config) || (upgrade && upgrade.mode !== config.mode)) {
@@ -49,9 +52,10 @@ async function reserveUpgrade(company, input, config, now, kind, allowReplacemen
       const previous = await BillingUpgrade.findOne({ _id: expectedId, company: company._id }).session(session);
       if (!previous || previous.mode !== config.mode) throw new HttpError(404, 'Checkout not found.');
       if (previous.status === 'paid') return previous;
+      if (previous.status === 'payment_review') throw earlierPaymentNeedsReview();
       if (saved?.status === 'open') throw new HttpError(409, 'Checkout changed. Review the latest order before paying.');
     }
-    const canUpdate = expected && saved.mode === config.mode && !standardOrderLocked(saved);
+    const canUpdate = expected && saved.mode === config.mode;
     // An unmodified retry uses the quote already attached to the provider link.
     if (canUpdate && !saved.standardCheckout && samePackage(saved.terms, selection) && input.amountCents === saved.terms.amountCents &&
         input.promoCode === saved.promo?.code) return saved;
@@ -111,9 +115,10 @@ export async function beginUpgrade(user, company, input, origin, kind = 'upgrade
   }
   const upgrade = await reserveUpgrade(company, input, config, now, kind, Boolean(checkoutId));
   if (upgrade.status === 'paid') return { id: String(upgrade._id), status: 'paid' };
-  const result = upgrade.replace ? await closeUpgrade(upgrade.replace) : await openUpgrade(upgrade, gateway, origin, now);
+  const result = upgrade.replace ? await replaceCheckout(upgrade.replace, config, now) : await openUpgrade(upgrade, gateway, origin, now);
+  if (result.status === 'payment_review') throw earlierPaymentNeedsReview();
   if (upgrade.replace && result.status === 'open') throw new HttpError(409, 'Razorpay is still checking the previous payment. Try again in a moment.');
-  if (!checkoutId || result.id !== checkoutId || !['cancelled', 'expired'].includes(result.status)) return result;
+  if (!checkoutId || result.id !== checkoutId || !['cancelled', 'expired', 'replaced'].includes(result.status)) return result;
 
   const replacement = await reserveUpgrade(company, input, config, new Date(), kind);
   return replacement.status === 'paid' ? { id: String(replacement._id), status: 'paid' } : openUpgrade(replacement, gateway, origin, new Date());
@@ -147,6 +152,9 @@ async function claimCheckoutCreation(upgrade, now) {
 async function openStandardOrder(checkout, config, now) {
   const gateway = razorpayStandardCheckout(config);
   let order = checkout.gatewayOrderId || checkout.creatingAt ? await gateway.getOrder(checkout) : null;
+  if (unusedOrder(order) && +checkout.expiresAt <= +now) {
+    throw new HttpError(409, 'The saved quote has expired. Select Edit to review the package.', 'SAVED_ORDER_EXPIRED');
+  }
   if (!order && +checkout.expiresAt <= +now) return finishUpgrade(checkout, 'expired', now);
   if (!order) {
     await claimCheckoutCreation(checkout, now);
@@ -212,6 +220,14 @@ async function applyUpgradeLink(upgrade, link, now) {
 async function finishUpgrade(upgrade, status, now, snapshot, { unissuedOnly = false } = {}) {
   return billingTransaction(async (session) => {
     const current = await BillingUpgrade.findById(upgrade._id).session(session);
+    if (current.status === 'replaced' && status === 'paid') {
+      current.set({ status: 'payment_review', paymentId: snapshot.paymentId, settledAt: now });
+      await recordEvent({ key: `upgrade:${current._id}:payment-review`, type: 'checkout-payment-needs-review',
+        company: current.company, subscription: current.subscription, at: now,
+        details: { amountCents: current.terms.amountCents, paymentId: snapshot.paymentId } }, session);
+      await current.save({ session });
+      return { id: String(current._id), status: current.status };
+    }
     if (current.status !== 'open') return { id: String(current._id), status: current.status };
     if (unissuedOnly && standardOrderLocked(current)) {
       throw new HttpError(409, 'This Razorpay order has a locked total. Check the payment status.');
@@ -219,6 +235,7 @@ async function finishUpgrade(upgrade, status, now, snapshot, { unissuedOnly = fa
     const subscription = await BillingSubscription.findOne({ _id: current.subscription, pendingUpgrade: current._id }).session(session);
     if (!subscription) throw new HttpError(409, 'This checkout is no longer attached to the workspace plan.');
     current.status = status;
+    if (status === 'replaced') current.checkedAt = now;
     if (!current.standardCheckout) current.gatewayId = snapshot?.id;
     subscription.pendingUpgrade = undefined;
     if (status === 'paid') {
@@ -243,7 +260,7 @@ async function finishUpgrade(upgrade, status, now, snapshot, { unissuedOnly = fa
 export async function reconcileUpgrade(upgrade, gatewayId, now = new Date()) {
   if (!upgrade) throw new HttpError(404, 'Upgrade checkout not found.');
   if (gatewayId && upgrade.gatewayId && gatewayId !== upgrade.gatewayId) throw new HttpError(400, 'This payment link does not match the upgrade.');
-  if (upgrade.status !== 'open') return { id: String(upgrade._id), status: upgrade.status };
+  if (!['open', 'replaced'].includes(upgrade.status)) return { id: String(upgrade._id), status: upgrade.status };
   if (upgrade.standardCheckout) {
     if (gatewayId) throw new HttpError(400, 'This checkout uses a Razorpay order.');
     const gateway = razorpayStandardCheckout(requireCheckoutConfig(upgrade));
@@ -253,11 +270,27 @@ export async function reconcileUpgrade(upgrade, gatewayId, now = new Date()) {
     const paymentId = order && await gateway.capturedPayment(upgrade, order);
     if (paymentId) return finishUpgrade(upgrade, 'paid', now, { paymentId });
     if (!order && +upgrade.expiresAt <= +now) return finishUpgrade(upgrade, 'expired', now);
-    return { id: String(upgrade._id), status: 'open' };
+    return { id: String(upgrade._id), status: upgrade.status };
   }
   const gateway = gatewayForUpgrade(upgrade);
   const known = gatewayId ? { ...upgrade, gatewayId } : upgrade;
   return applyUpgradeLink(known, await gateway.getUpgradeLink(known), now);
+}
+
+async function replaceCheckout(upgrade, config, now) {
+  if (!standardOrderLocked(upgrade)) return closeUpgrade(upgrade);
+  if (+upgrade.expiresAt > +now) {
+    throw new HttpError(409, 'The earlier Razorpay order is still open. Try the revised package after the saved quote expires.', 'SAVED_ORDER_ACTIVE');
+  }
+  if (!upgrade.gatewayOrderId) return reconcileUpgrade(upgrade, undefined, now);
+  const gateway = razorpayStandardCheckout(requireCheckoutConfig(upgrade, config));
+  const order = await gateway.getOrder(upgrade);
+  const paymentId = order && await gateway.capturedPayment(upgrade, order);
+  if (paymentId) return finishUpgrade(upgrade, 'paid', now, { paymentId });
+  if (!unusedOrder(order)) {
+    throw new HttpError(409, 'Razorpay shows a payment attempt on the earlier order. Check its payment status before starting a new checkout.', 'SAVED_ORDER_ATTEMPTED');
+  }
+  return finishUpgrade(upgrade, 'replaced', now);
 }
 
 export async function closeUpgrade(upgrade) {
@@ -300,8 +333,10 @@ export async function verifyStandardCheckout(user, company, input) {
   if (!checkout || !verifiedCheckoutSignature(checkout.gatewayOrderId, paymentId, signature, config.secret)) {
     throw new HttpError(400, 'Razorpay payment signature could not be verified.');
   }
-  if (checkout.status === 'paid' && checkout.paymentId === paymentId) return { id: String(checkout._id), status: 'paid' };
-  if (checkout.status !== 'open') throw new HttpError(409, 'This Razorpay checkout has already ended.');
+  if (['paid', 'payment_review'].includes(checkout.status) && checkout.paymentId === paymentId) {
+    return { id: String(checkout._id), status: checkout.status };
+  }
+  if (!['open', 'replaced'].includes(checkout.status)) throw new HttpError(409, 'This Razorpay checkout has already ended.');
   const gateway = razorpayStandardCheckout(config);
   const order = await gateway.getOrder(checkout);
   const captured = await gateway.capturedPayment(checkout, order, paymentId);

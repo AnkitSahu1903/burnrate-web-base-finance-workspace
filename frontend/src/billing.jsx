@@ -21,7 +21,7 @@ const historyDate = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', time
 const historyTime = new Intl.DateTimeFormat('en-IN', { timeStyle: 'short', timeZone: 'Asia/Kolkata' });
 const statuses = {
   trialing: 'Free trial', active: 'Active', past_due: 'Payment due', cancelled: 'Cancelled',
-  queued: 'Queued', submitting: 'Submitting', pending: 'Processing', paid: 'Paid', failed: 'Failed',
+  queued: 'Queued', submitting: 'Submitting', pending: 'Processing', paid: 'Paid', failed: 'Failed', payment_review: 'Needs review',
 };
 
 function useBillingAction(refresh) {
@@ -287,12 +287,14 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
   const promoAction = useBillingAction();
   const statusAction = useBillingAction(refresh);
   const lockedPrice = checkout?.standardCheckout && checkout.status === 'open' && checkout.priceLocked !== false;
-  const [stage, setStage] = useState(initiallyEditing && !lockedPrice ? 'configure' : null);
+  const [stage, setStage] = useState(initiallyEditing ? 'configure' : null);
   const navigation = useGatewayNavigation(() => {
     setStage(null);
     refresh();
   });
   const step = stage ?? (checkout ? 'saved' : 'configure');
+  const resumeStandard = step === 'saved' && lockedPrice && Date.parse(checkout.expiresAt) > Date.now();
+  const paymentNeedsReview = checkout?.status === 'payment_review';
   const heading = useRef(null);
   const moveFocus = useRef(false);
   const [gatewayOpen, setGatewayOpen] = useState(false);
@@ -313,7 +315,7 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
   const discounted = promo && regularTerms ? discountedTerms(regularTerms, taxBps, promo) : null;
   const terms = promo ? discounted?.terms : regularTerms;
   const seatLimit = planById(selection.plan).seats;
-  const available = billing.upgradeAvailable && !billing.processing && checkout?.status !== 'paid';
+  const available = billing.upgradeAvailable && !billing.processing && checkout?.status !== 'paid' && !paymentNeedsReview;
   const disabled = busy || gatewayOpen;
   const selectionDisabled = disabled || promoAction.busy || statusAction.busy;
 
@@ -346,6 +348,7 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
       setGatewayMessage('');
       const result = await api(`/billing/upgrade/${checkout.id}/reconcile`, { method: 'POST' });
       if (result.status === 'paid') window.location.replace('#overview');
+      else if (result.status === 'payment_review') window.location.replace(billingSections[1].href);
       else if (result.status === 'open') setGatewayMessage('This order is still open at its saved total.');
       else window.location.replace(`${billingHref}/checkout.${checkout.id}`);
     });
@@ -385,7 +388,8 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
             method: 'POST', body: { razorpay_order_id, razorpay_payment_id, razorpay_signature },
           });
           refresh();
-          window.location.replace(result.status === 'paid' ? '#overview' : `#profile=billing/upgrade-return.${result.id}`);
+          if (result.status === 'payment_review') window.location.replace(billingSections[1].href);
+          else window.location.replace(result.status === 'paid' ? '#overview' : `#profile=billing/upgrade-return.${result.id}`);
         } catch (failure) {
           setGatewayMessage(failure.message);
           setGatewayOpen(false);
@@ -412,8 +416,8 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
     return run(async () => {
       navigation.clear();
       setGatewayMessage('');
-      const Razorpay = lockedPrice ? await loadRazorpay() : null;
-      const response = lockedPrice ? await api(`/billing/upgrade/${checkout.id}/resume`, { method: 'POST' }) :
+      const Razorpay = resumeStandard ? await loadRazorpay() : null;
+      const response = resumeStandard ? await api(`/billing/upgrade/${checkout.id}/resume`, { method: 'POST' }) :
         await api('/billing/plan-payment', { method: 'POST', body: {
           selection: step === 'saved' ? savedSelection : quantities,
           amountCents: summaryTerms.amountCents,
@@ -491,13 +495,15 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
         <p>Complete your payment on Razorpay. We’ll verify it when you return.</p>
       </div>
       {notices}
+      {paymentNeedsReview && <p className="billing-callout" role="status">Razorpay captured a payment on this earlier order.
+        {' '}<a className="text-link" href={billingSections[1].href}>View payment history</a></p>}
+      {lockedPrice && <div className="billing-actions">
+        <button className="button secondary" type="button" disabled={selectionDisabled} onClick={checkPaymentStatus}>
+          {statusAction.busy ? 'Checking…' : 'Check payment status'}
+        </button>
+      </div>}
       {step === 'saved' ? <>
         {checkout.promo && <p className="billing-promo-applied"><Check size={15} aria-hidden="true" /> {checkout.promo.code} applied</p>}
-        {lockedPrice && <div className="billing-actions">
-          <button className="button secondary" type="button" disabled={selectionDisabled} onClick={checkPaymentStatus}>
-            {statusAction.busy ? 'Checking…' : 'Check payment status'}
-          </button>
-        </div>}
       </> : promo ? <>
         <div className="billing-promo billing-promo-active">
           {discounted ? <p className="billing-promo-applied" role="status"><Check size={15} aria-hidden="true" /> {promo.code} applied</p> :
@@ -522,11 +528,11 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
         </form>}
     </section>}
     <CheckoutSummary terms={summaryTerms} taxBps={step === 'saved' ? undefined : taxBps} promo={summaryPromo}
-      edit={step !== 'configure' && !lockedPrice ? editPackage : undefined} editDisabled={selectionDisabled}>
+      edit={step !== 'configure' && !paymentNeedsReview ? editPackage : undefined} editDisabled={selectionDisabled}>
       {step === 'configure' ? <button type="submit" form="billing-package-form" className="button primary billing-pay-button" disabled={!regularTerms || selectionDisabled}>
         Review order <ArrowRight size={16} aria-hidden="true" />
       </button> : <>
-        {paymentButton}
+        {!paymentNeedsReview && paymentButton}
         <BillingPaymentNote />
         {billing.subscription.authorized && <p className="billing-renewal-note">This payment replaces your existing automatic renewal.</p>}
       </>}
@@ -578,7 +584,7 @@ function BillingOverview({ billing }) {
         <a className="button primary" href={billingSections[2].href}>
           {billing.upgrade ? 'Review order' : 'Choose a plan'} <ArrowRight size={16} aria-hidden="true" />
         </a>
-        {billing.upgrade && !billing.upgrade.priceLocked && <a className="button secondary" href={`${billingHref}/checkout-edit`}><Pencil size={15} aria-hidden="true" /> Edit order</a>}
+        {billing.upgrade && <a className="button secondary" href={`${billingHref}/checkout-edit`}><Pencil size={15} aria-hidden="true" /> Edit order</a>}
       </div>}
     </section>
   </div>;
@@ -670,6 +676,9 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
         if (result.status === 'paid') {
           refresh();
           window.location.replace('#overview');
+        } else if (result.status === 'payment_review') {
+          refresh();
+          window.location.replace(billingSections[1].href);
         } else if (result.status === 'open' && ++checks < 8) {
           timer = setTimeout(check, 5000);
         } else {

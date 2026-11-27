@@ -14,10 +14,10 @@ import { accessTerms, hasSubscriptionAccess, requireWorkspaceAccess } from './bi
 import { Company } from './models.js';
 
 function checkoutSummary(upgrade) {
-  return { id: String(upgrade._id), status: upgrade.status, terms: upgrade.terms,
+  return { id: String(upgrade._id), status: upgrade.status, terms: upgrade.terms, expiresAt: upgrade.expiresAt,
     oneTime: Boolean(upgrade.oneTime), standardCheckout: Boolean(upgrade.standardCheckout), priceLocked: standardOrderLocked(upgrade),
     promo: upgrade.promo && { code: upgrade.promo.code, discountCents: upgrade.promo.discountCents,
-      ...(!upgrade.standardCheckout && { percent: upgrade.promo.percent, amountPaise: upgrade.promo.amountPaise }) } };
+      percent: upgrade.promo.percent, amountPaise: upgrade.promo.amountPaise } };
 }
 
 async function billingState(user, company) {
@@ -31,7 +31,7 @@ async function billingState(user, company) {
     manageable && subscription?.pendingUpgrade ? BillingUpgrade.findById(subscription.pendingUpgrade).lean() : null,
     manageable && subscription ? BillingPayment.find({ subscription: subscription._id })
       .sort({ createdAt: -1 }).limit(50).select('terms dueAt scheduledAt status settledAt createdAt').lean() : [],
-    manageable && subscription ? BillingUpgrade.find({ subscription: subscription._id, status: 'paid' })
+    manageable && subscription ? BillingUpgrade.find({ subscription: subscription._id, status: { $in: ['paid', 'payment_review'] } })
       .sort({ settledAt: -1 }).limit(50).select('terms status settledAt createdAt').lean() : [],
   ]);
   const view = subscriptionView(subscription, currentMandate);

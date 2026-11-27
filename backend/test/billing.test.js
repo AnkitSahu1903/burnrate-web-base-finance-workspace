@@ -831,6 +831,13 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
   const validPayment = { ...signedPayment, razorpay_signature: orderSignature };
   assert.equal((await browser.request('/billing/verify-payment', 202, 'POST', validPayment)).status, 'pending');
   assert.equal((await browser.request('/billing', 200)).subscription.accessPlan, 'growth');
+  standardOrder.status = 'attempted';
+  standardOrder.attempts = 1;
+  await BillingUpgrade.updateOne({ _id: standard.id }, { $set: { expiresAt: new Date(0) } });
+  const attempt = await browser.request('/billing/plan-payment', 409, 'POST', {
+    selection: standardInput.selection, amountCents: standardInput.amount, checkoutId: standard.id,
+  });
+  assert.equal(attempt.code, 'SAVED_ORDER_ATTEMPTED');
   standardStatus = 'captured';
   standardOrder.status = 'paid';
   assert.equal((await browser.request('/billing/verify-payment', 200, 'POST', validPayment)).status, 'paid');
@@ -935,8 +942,8 @@ test('Razorpay promo quotes price and settle percentage and fixed discounts on t
     assert.deepEqual(event.details, { plan: 'starter', amountCents: amount, promoCode: promo.code, discountCents: promo.discountCents });
   }
 
-  await settle(percentOrder, { code: 'WELCOME10', discountCents: 4990 }, 52994);
-  await settle(await create(29382, 'SAVE250'), { code: 'SAVE250', discountCents: 25000 }, 29382);
+  await settle(percentOrder, { code: 'WELCOME10', discountCents: 4990, percent: 10 }, 52994);
+  await settle(await create(29382, 'SAVE250'), { code: 'SAVE250', discountCents: 25000, amountPaise: 25000 }, 29382);
   assert.equal(orders.size, 2);
 });
 
@@ -1051,4 +1058,42 @@ test('hosted payment retries replace unpaid links only after validating edited o
   assert.notEqual(replacement.id, previousId);
   assert.equal((await browser.request(`/billing/upgrade/${previousId}`, 200)).status, 'cancelled');
   assert.equal(links.get('plink_Review5').amount, regularPrice);
+
+  captureOnCancel = false;
+  await browser.request('/billing/upgrade', 204, 'DELETE');
+  let order;
+  const legacyPayment = () => ({ id: 'pay_AbandonedStandard', order_id: order.id, amount: order.amount,
+    currency: 'INR', status: 'captured', amount_refunded: 0 });
+  const addResources = Razorpay.prototype.addResources;
+  t.mock.method(Razorpay.prototype, 'addResources', function () {
+    addResources.call(this);
+    this.orders.create = async (fields) => {
+      order = { ...fields, id: 'order_AbandonedStandard', status: 'created', attempts: 0, amount_paid: 0 };
+      return order;
+    };
+    this.orders.fetch = async () => order;
+    this.orders.fetchPayments = async () => ({ items: [legacyPayment()] });
+    this.payments.fetch = async () => legacyPayment();
+  });
+  const legacy = await browser.request('/billing/create-order', 200, 'POST', { selection, amount: regularPrice, currency: 'INR' });
+  assert.equal((await pay(409, legacy.id, discountPrice, 'SAVE250')).code, 'SAVED_ORDER_ACTIVE');
+  assert.equal(links.size, 5);
+
+  await BillingUpgrade.updateOne({ _id: legacy.id }, { $set: { expiresAt: new Date(0) } });
+  assert.equal((await browser.request(`/billing/upgrade/${legacy.id}/resume`, 409, 'POST')).code, 'SAVED_ORDER_EXPIRED');
+  await pay(409, legacy.id, discountPrice - 1, 'SAVE250');
+  assert.equal((await browser.request(`/billing/upgrade/${legacy.id}`, 200)).status, 'open');
+  const migrated = await pay(200, legacy.id, discountPrice, 'SAVE250');
+  assert.equal(links.get('plink_Review6').amount, discountPrice);
+  assert.equal((await browser.request(`/billing/upgrade/${legacy.id}`, 200)).status, 'replaced');
+  assert.equal((await browser.request(`/billing/upgrade/${legacy.id}/resume`, 200, 'POST')).status, 'replaced');
+
+  Object.assign(order, { status: 'paid', attempts: 1, amount_paid: order.amount });
+  await runBillingCycle(new Date(Date.now() + 61 * 60_000));
+  const late = await browser.request('/billing', 200);
+  assert.equal(late.upgrade.id, migrated.id);
+  assert.deepEqual(late.subscription.currentTerms, billing.subscription.currentTerms);
+  assert.equal(late.payments.find(({ _id }) => _id === legacy.id).status, 'payment_review');
+  assert.equal((await pay(409, legacy.id, discountPrice, 'SAVE250')).code, 'PAYMENT_NEEDS_REVIEW');
+  assert.equal(links.size, 6);
 });

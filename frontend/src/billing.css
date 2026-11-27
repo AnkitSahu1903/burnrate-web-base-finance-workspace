@@ -75,7 +75,8 @@
 .billing-status[data-status='active'], .billing-status[data-status='paid'] { background: #e6f6ee; color: #155a39; }
 .billing-status[data-status='trialing'] { background: #eae3ff; color: #4730aa; }
 .billing-status[data-status='past_due'], .billing-status[data-status='failed'] { background: #fce9e8; color: #902b3b; }
-.billing-status[data-status='queued'], .billing-status[data-status='pending'], .billing-status[data-status='submitting'] { background: #fff0d9; color: #714611; }
+.billing-status[data-status='queued'], .billing-status[data-status='pending'], .billing-status[data-status='submitting'],
+.billing-status[data-status='payment_review'] { background: #fff0d9; color: #714611; }
 .billing-plan-header h2 { font-size: clamp(1.8rem, 4.4cqi, 2.7rem); letter-spacing: -.05em; line-height: 1.12; }
 .billing-plan-price { margin-top: .45rem; font-size: clamp(1.2rem, 2.8cqi, 1.55rem); font-weight: 750; overflow-wrap: anywhere; }
 .billing-plan-price span { color: #e6dcff; font-size: .84rem; font-weight: 550; }

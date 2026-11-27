@@ -359,11 +359,13 @@ export async function runBillingCycle(now = new Date()) {
   if (mongoose.connection.readyState !== 1) return;
   const config = billingConfig();
   if (upgradeCheckoutEnabled(config)) {
-    const upgrades = await BillingUpgrade.find({ status: 'open', mode: config.mode,
-      $or: [{ checkedAt: null }, { checkedAt: { $lte: new Date(+now - 60_000) } }],
+    const upgrades = await BillingUpgrade.find({ mode: config.mode, $or: [
+      { status: 'open', $or: [{ checkedAt: null }, { checkedAt: { $lte: new Date(+now - 60_000) } }] },
+      { status: 'replaced', checkedAt: { $lte: new Date(+now - 3_600_000) } },
+    ],
     }).sort({ checkedAt: 1 }).limit(25).lean();
     await each(upgrades, async (upgrade) => {
-      const claimed = await BillingUpgrade.updateOne({ _id: upgrade._id, status: 'open', checkedAt: upgrade.checkedAt ?? null }, { $set: { checkedAt: now } });
+      const claimed = await BillingUpgrade.updateOne({ _id: upgrade._id, status: upgrade.status, checkedAt: upgrade.checkedAt ?? null }, { $set: { checkedAt: now } });
       if (claimed.modifiedCount) await reconcileUpgrade(upgrade, undefined, now);
     });
   }
