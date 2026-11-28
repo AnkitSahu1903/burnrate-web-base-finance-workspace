@@ -3,6 +3,7 @@ import { createApp } from './app.js';
 import { connectDatabase, databaseModels, databaseUri, supportsTransactions } from './database.js';
 import { billingConfig } from './billing-config.js';
 import { startBillingWorker } from './billing-lifecycle.js';
+import { startForecastSnapshots } from './planning.js';
 import { startRunwayEmails } from './notifications.js';
 
 try {
@@ -25,6 +26,7 @@ const port = Number(process.env.PORT || 4000);
 const server = createApp().listen(port, process.env.HOST || '127.0.0.1', () => {
   console.log(`BurnRate API listening on port ${port}`);
   startRunwayEmails();
+  startForecastSnapshots();
   startBillingWorker();
 });
 for (const signal of ['SIGINT', 'SIGTERM']) {

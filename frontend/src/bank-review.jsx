@@ -1,0 +1,306 @@
+import { Building2, CircleCheck, FileUp, Plus } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { expenseCategories, incomeCategories } from '../../shared/constants.js';
+import { api, dateLabel, money, runwayLabel, today, useData } from './api.js';
+import { ErrorBox, Modal } from './ui.jsx';
+
+function spanLabel(minimum, maximum, format) {
+  return minimum === maximum ? format(minimum) : `${format(minimum)} to ${format(maximum)}`;
+}
+
+function impactLabel(range) {
+  const months = range.low === null ? [] : [spanLabel(range.low, range.high, (value) => `${value.toFixed(1)} months`)];
+  return [...months, ...range.statuses.map((status) => runwayLabel({ status, months: null }))].join(' or ');
+}
+
+function ImportImpact({ impact, currency, reviewing }) {
+  if (!impact) return null;
+  const { range, limited } = impact;
+  return <section className="bank-impact" aria-live="polite">
+    <div>
+      <h3>Forecast after this review</h3>
+      {range ? <p>{reviewing ? range.stable ? 'Runway stays the same across the possible matches.' :
+        'The unresolved matches can change runway.' : 'Estimated impact of the transactions being added.'}</p> :
+        <p>{limited ? 'Review some matches to narrow the range. BurnRate calculates the combined range for up to eight unresolved rows at a time.' :
+          'A combined estimate is unavailable.'}</p>}
+    </div>
+    {range && <dl className="plan-metrics">
+      <div><dt>Estimated cash</dt><dd>{spanLabel(range.cashLow, range.cashHigh, (value) => money(value, currency))}</dd></div>
+      <div><dt>Estimated runway</dt><dd>{impactLabel(range)}</dd></div>
+    </dl>}
+  </section>;
+}
+
+export function BankAccounts({ data, company, canEdit, open }) {
+  if (!data?.accounts.length) return null;
+  return <section className="panel panel-padding plan-panel bank-accounts">
+    <div className="panel-heading">
+      <div><h2>Bank accounts</h2><p>Confirmed closing balances, statement coverage, and rows still to review.</p></div>
+    </div>
+    <div className="bank-account-grid">{data.accounts.map((account) => <article key={account.id} className="bank-account">
+      <div className="bank-account-heading"><span className="feature-icon green"><Building2 size={17} /></span><div>
+        <h3>{account.name}</h3>
+        <p>{account.asOf ? `${money(account.closing, company.currency)} closing balance on ${dateLabel(account.asOf)}` : 'Closing balance awaiting confirmation'}</p>
+      </div></div>
+      {account.coverage.length > 0 && <p>Statements cover {dateLabel(account.coverage[0].start)} through {dateLabel(account.coverage.at(-1).end)}.</p>}
+      {account.gaps.length > 0 && <details><summary>{account.gaps.length} {account.gaps.length === 1 ? 'gap' : 'gaps'} in statement coverage</summary>
+        <ul>{account.gaps.map(({ start, end }) => <li key={start}>{dateLabel(start)} to {dateLabel(end)}</li>)}</ul>
+      </details>}
+      <div className="bank-account-actions">
+        {canEdit && <button className="button secondary" type="button" onClick={() => open({ kind: 'bank-import', account: account.id })}><FileUp size={15} /> Add statement</button>}
+        {account.pending.length > 0 && (canEdit ?
+          <button className="button primary" type="button" onClick={() => open({ kind: 'bank-import', account: account.id, pending: account.pending })}>Review {account.pending.length} pending {account.pending.length === 1 ? 'row' : 'rows'}</button> :
+          <strong>{account.pending.length} pending {account.pending.length === 1 ? 'row' : 'rows'}</strong>)}
+      </div>
+    </article>)}</div>
+  </section>;
+}
+
+export function BankImportModal({ company, initialAccount, pending = null, close, complete, Breakdown }) {
+  const [bankVersion, setBankVersion] = useState(0);
+  const bank = useData('/bank', bankVersion);
+  const [account, setAccount] = useState(initialAccount ?? '');
+  const [newAccount, setNewAccount] = useState(false);
+  const [name, setName] = useState('');
+  const [file, setFile] = useState(null);
+  const [password, setPassword] = useState('');
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const [validation, setValidation] = useState(null);
+  const [visibleIssues, setVisibleIssues] = useState(25);
+  const [period, setPeriod] = useState({ start: '', end: '' });
+  const [closing, setClosing] = useState('');
+  const [acceptClosing, setAcceptClosing] = useState(false);
+  const [choices, setChoices] = useState({});
+  const [preview, setPreview] = useState(null);
+  const [error, setError] = useState('');
+  const [working, setWorking] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const accounts = bank.data?.accounts ?? [];
+  const issues = validation?.issues ?? [];
+  const records = pending ?? validation?.records ?? [];
+  const selected = accounts.find(({ id }) => id === account);
+  const order = validation?.assumedDateOrder;
+  const approved = records.length > 0;
+  const currentDay = today(company);
+  const categories = new Map();
+  for (const record of records) {
+    const key = `${record.type}:${record.category}`;
+    const group = categories.get(key) ?? { type: record.type, name: record.category, cents: 0, count: 0 };
+    group.cents += record.cents ?? Math.round(Number(record.amount) * 100);
+    group.count++;
+    categories.set(key, group);
+  }
+
+  useEffect(() => {
+    if (!account && accounts.length === 1) setAccount(accounts[0].id);
+  }, [account, accounts]);
+
+  const request = account && approved && (pending || (period.start && period.end)) ? JSON.stringify({
+    account, choices,
+    ...(pending ? { reviewIds: pending.map(({ id }) => id) } : {
+      records, evidence: validation.evidence, period,
+      ...(acceptClosing && closing !== '' && { closing: { date: period.end, amount: closing } }),
+    }),
+  }) : '';
+  useEffect(() => {
+    if (!request) return;
+    const controller = new AbortController();
+    setChecking(true);
+    const timeout = setTimeout(async () => {
+      try {
+        const data = await api('/bank/preview', { method: 'POST', body: JSON.parse(request), signal: controller.signal });
+        if (!controller.signal.aborted) setPreview({ ...data, request });
+      } catch (failure) {
+        if (!controller.signal.aborted) setPreview({ error: failure.message, request });
+      } finally {
+        if (!controller.signal.aborted) setChecking(false);
+      }
+    }, 220);
+    return () => { clearTimeout(timeout); controller.abort(); };
+  }, [request, refresh]);
+
+  async function addAccount() {
+    if (!name.trim()) return;
+    setWorking('account');
+    setError('');
+    try {
+      const saved = await api('/bank/accounts', { method: 'POST', body: { name } });
+      setAccount(saved.id);
+      setNewAccount(false);
+      setName('');
+      setBankVersion((value) => value + 1);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setWorking('');
+    }
+  }
+
+  async function checkFile(selectedFile, pdfPassword) {
+    setWorking('checking');
+    setError('');
+    try {
+      const { bankTransactions, readBankFile } = await import('./bank-import.js');
+      const result = bankTransactions(await readBankFile(selectedFile, pdfPassword), company);
+      setValidation(result);
+      setNeedsPassword(false);
+      setPassword('');
+      const dates = result.records.map(({ date }) => date).sort();
+      const statementEnd = result.closing?.date >= dates.at(-1) && result.closing.date <= currentDay ? result.closing.date : dates.at(-1);
+      setPeriod({ start: dates[0] ?? '', end: statementEnd ?? '' });
+      setClosing(result.closing ? (result.closing.cents / 100).toFixed(2) : '');
+    } catch (failure) {
+      setNeedsPassword(failure.name === 'BankPdfPasswordError');
+      setError(failure.message);
+    } finally {
+      setWorking('');
+    }
+  }
+
+  function selectFile(chosen) {
+    setFile(chosen);
+    setPassword('');
+    setNeedsPassword(false);
+    setValidation(null);
+    setVisibleIssues(25);
+    setError('');
+    setPreview(null);
+    setChoices({});
+    setAcceptClosing(false);
+    if (chosen) void checkFile(chosen);
+  }
+
+  function loadSample() {
+    const csv = [
+      'Date,Description,Amount',
+      `${currentDay},Card processing adjustment,-15000.00`,
+      `${currentDay},Software tools,-1200.00`,
+    ].join('\n');
+    selectFile(new File([csv], 'acme-overlapping-statement.csv', { type: 'text/csv' }));
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    if (working) return;
+    if (needsPassword) { await checkFile(file, password); return; }
+    if (!request || !preview?.checksum || preview.request !== request || checking) return;
+    setWorking('saving');
+    setError('');
+    try {
+      const result = await api('/bank/import', { method: 'POST', body: { ...JSON.parse(request), checksum: preview.checksum } });
+      const messages = [`Imported ${result.imported} ${result.imported === 1 ? 'transaction' : 'transactions'}.`];
+      if (result.skipped) messages.push(`Skipped ${result.skipped} already recorded.`);
+      if (result.pending) messages.push(`${result.pending} left for review.`);
+      complete(messages.join(' '));
+    } catch (failure) {
+      setError(failure.message);
+      if (failure.code === 'RECHECK_STATEMENT') setRefresh((value) => value + 1);
+    } finally {
+      setWorking('');
+    }
+  }
+
+  const rows = preview?.statuses ?? [];
+  const reviewRows = rows.filter(({ kind }, index) => kind === 'review' && (choices[index] ?? 'pending') === 'pending').length;
+  const impact = preview?.request === request ? preview.impact : null;
+  const effects = new Map(impact?.effects.map((item) => [item.index, item]) ?? []);
+  const previewError = preview?.request === request ? preview.error : '';
+  return <Modal title={pending ? 'Review pending transactions' : approved ? 'Review bank statement' : 'Import a bank statement'}
+    description={pending ? selected?.name : file?.name ?? 'Choose an account and upload a CSV, Excel, or text-based PDF statement.'}
+    className="bank-import-preview" close={() => { if (working !== 'saving') close(); }}>
+    <form className="form-stack bank-review-form" onSubmit={submit}>
+      {!pending && <>
+        <div className="bank-account-select">
+          <label>Bank account<select value={account} disabled={Boolean(working)} onChange={(event) => { setAccount(event.target.value); setChoices({}); }}>
+            <option value="">{bank.loading ? 'Loading accounts…' : 'Select an account'}</option>
+            {accounts.map(({ id, name: label }) => <option key={id} value={id}>{label}</option>)}
+          </select></label>
+          <button className="button secondary" type="button" onClick={() => setNewAccount(!newAccount)}><Plus size={16} /> Add account</button>
+        </div>
+        {newAccount && <div className="bank-account-select">
+          <label>Account name<input value={name} maxLength={70} placeholder="e.g. Business checking" onChange={(event) => setName(event.target.value)} /></label>
+          <button className="button primary" type="button" disabled={!!working || !name.trim()} onClick={addAccount}>{working === 'account' ? 'Creating…' : 'Create account'}</button>
+        </div>}
+        <label>Statement file<input aria-label="Bank file" type="file" accept=".csv,.xlsx,.pdf" disabled={Boolean(working)}
+          onChange={(event) => selectFile(event.target.files?.[0] ?? null)} />
+          <small>5 MB and 1,000 transactions per file. The source file and PDF password stay in your browser.</small>
+        </label>
+        {company.demo && <button type="button" className="button secondary bank-sample-button" disabled={Boolean(working)} onClick={loadSample}><FileUp size={16} /> Load sample statement</button>}
+        {needsPassword && <label>PDF password<input type="password" autoComplete="off" required value={password}
+          onChange={(event) => setPassword(event.target.value)} /></label>}
+        {working === 'checking' && <p role="status">Reading the statement…</p>}
+        {!!issues.length && <div className="bank-file-issues">
+          <ErrorBox>Correct these issues before importing.</ErrorBox>
+          <ol className="bank-issue-list">{issues.slice(0, visibleIssues).map(({ location, field, message }, index) => <li key={index}>
+            <strong>{[location, field].filter(Boolean).join(' · ')}</strong> {message}
+          </li>)}</ol>
+          {issues.length > visibleIssues && <button type="button" className="text-link" onClick={() => setVisibleIssues(visibleIssues + 25)}>Show more issues</button>}
+        </div>}
+        {approved && <>
+          <div className="form-row">
+            <label>Statement start<input aria-label="Statement start" type="date" value={period.start} max={period.end || currentDay} required
+              onChange={(event) => setPeriod({ ...period, start: event.target.value })} /></label>
+            <label>Statement end<input aria-label="Statement end" type="date" value={period.end} min={period.start} max={currentDay} required
+              onChange={(event) => setPeriod({ ...period, end: event.target.value })} /></label>
+          </div>
+          <div className="bank-closing">
+            <label className="checkbox-label"><input type="checkbox" checked={acceptClosing}
+              onChange={(event) => setAcceptClosing(event.target.checked)} /> Confirm the closing balance for this account</label>
+            {acceptClosing && <label>Closing balance ({company.currency})<input type="number" step="0.01" value={closing} required
+              onChange={(event) => setClosing(event.target.value)} /></label>}
+            {bank.data?.workspaceBalance && <p>A workspace-wide cash balance currently takes precedence for runway. The account’s closing balance is saved for reconciliation.</p>}
+            {selected?.asOf && <p>Latest confirmed close for {selected.name} is {dateLabel(selected.asOf)}.</p>}
+          </div>
+          {order && <p>Ambiguous dates use {order === 'mdy' ? 'month/day/year' : 'day/month/year'}.</p>}
+        </>}
+      </>}
+      {approved && <>
+        <div className="bank-approval" role="status"><CircleCheck size={18} /><div>
+          <strong>{records.length} {records.length === 1 ? 'transaction' : 'transactions'} to review</strong>
+          {checking && request && <p>Checking the account ledger…</p>}
+          {!account && <p>Choose an account to check for overlapping transactions.</p>}
+          {Boolean(rows.length) && !checking && <p>{rows.filter(({ kind }) => kind === 'duplicate').length} already recorded · {reviewRows} pending</p>}
+        </div></div>
+        <ImportImpact impact={impact} currency={company.currency} reviewing={reviewRows > 0} />
+        {!pending && <Breakdown rows={[...categories.values()]} currency={company.currency}
+          title="Statement totals" description="All rows in the file before overlap decisions" />}
+        <div className="table-scroll bank-preview-table" tabIndex={0} role="region" aria-label="Statement review rows">
+          <table><thead><tr><th>Transaction</th><th>Category</th><th className="numeric">Amount</th><th>Review</th></tr></thead>
+            <tbody>{records.map(({ date, description, type, amount, cents, category }, index) => {
+              const status = rows[index];
+              const effect = effects.get(index);
+              return <tr key={pending ? records[index].id : index}>
+                <td><div className="table-description"><span>{description}<small>{dateLabel(date)}</small></span></div></td>
+                <td>{pending ? category : <select aria-label={`Category for ${description}, row ${index + 1}`} value={category} disabled={!!working}
+                  onChange={(event) => setValidation({ ...validation, records: records.map((record, row) => row === index ? { ...record, category: event.target.value } : record) })}>
+                  {(type === 'income' ? incomeCategories : expenseCategories).map((item) => <option key={item}>{item}</option>)}
+                </select>}</td>
+                <td className={`numeric amount ${type === 'income' ? 'positive' : ''}`}>{type === 'income' ? '+' : '−'}{money(cents ?? Math.round(Number(amount) * 100), company.currency, 2)}</td>
+                <td>{status?.kind === 'review' ? <div className="bank-review-choice">
+                  <select aria-label={`Review ${description}, row ${index + 1}`} value={choices[index] ?? 'pending'} disabled={!!working}
+                    onChange={(event) => setChoices({ ...choices, [index]: event.target.value })}>
+                    <option value="pending">Leave pending</option><option value="duplicate">Already recorded</option><option value="new">Separate payment</option>
+                  </select>
+                  <small>Possible match · {status.candidates[0].description}{status.candidates.length > 1 && ` and ${status.candidates.length - 1} more`}</small>
+                  {effect?.canDuplicate && <small className={effect.changesRunway ? 'plan-warning' : ''}>
+                    {effect.changesRunway ? `${runwayLabel(effect.repeated)} if repeated · ${runwayLabel(effect.separate)} if separate` : 'This row alone does not change runway.'}
+                  </small>}
+                  {effect && !effect.canDuplicate && <small className="plan-warning">The other review choices use the available matching transactions.</small>}
+                </div> : status ? <span className={`plan-tag plan-tag-${status.kind}`}>{status.kind === 'duplicate' ? 'Already recorded' : 'New transaction'}</span> : '—'}</td>
+              </tr>;
+            })}</tbody>
+          </table>
+        </div>
+      </>}
+      <ErrorBox>{error || previewError || bank.error}</ErrorBox>
+      <div className="modal-actions">
+        <button type="button" className="button secondary" disabled={working === 'saving'} onClick={close}>Close</button>
+        {needsPassword ? <button className="button primary" disabled={!!working || !password}>Unlock PDF</button> :
+          approved && <button className="button primary" disabled={!!working || checking || !request || preview?.request !== request || !preview?.checksum}>
+            {working === 'saving' ? 'Saving…' : pending ? 'Save review' : 'Save statement review'}
+          </button>}
+      </div>
+    </form>
+  </Modal>;
+}

@@ -15,13 +15,13 @@ const spendStops = spendMix.map(([, share, color]) => {
 }).join(', ');
 
 const workspaceFeatures = [
-  { Icon: Wallet, title: 'Reconcile your', accent: 'cash balance', description: 'Enter the closing balance and date from a bank statement. BurnRate applies later ledger entries to estimate the cash you have available today.' },
-  { Icon: Bell, title: 'Plan runway and', accent: 'get alerts', description: 'Compare higher and lower expense scenarios or adjust expected spending and income. Set a runway threshold and choose whether to receive low-runway emails.' },
+  { Icon: Wallet, title: 'Reconcile your', accent: 'cash balance', description: 'Review overlapping statements, confirm a closing balance for each account, and see which disputed payments could change your estimated runway.' },
+  { Icon: Bell, title: 'Plan runway and', accent: 'get alerts', description: 'Schedule receipts and bills, see your projected cash over 13 weeks, and compare saved scenarios. Review weekly runway changes or set a low-runway alert.' },
   { Icon: FileSpreadsheet, title: 'Export and share', accent: 'financial reports', description: 'Download PDF or Excel reports for one, two, or three months, or all records. Reports include operating totals, spending by category, and the matching transactions.' },
   { Icon: Users, title: 'Manage team access', accent: 'and activity', description: 'Invite admins, finance members, and viewers with role-based permissions. See who added, edited, imported, or deleted a transaction in the activity log.' },
 ];
 const featureHighlights = [
-  { Icon: Bell, title: 'Get a heads-up', accent: 'when runway gets short', description: 'Set a runway threshold and compare spending scenarios before making changes.' },
+  { Icon: Bell, title: 'Get a heads-up', accent: 'when runway gets short', description: 'See when projected cash first falls below your target. Test a hiring plan or a late invoice in a saved scenario.' },
   { Icon: FileSpreadsheet, title: 'Give your team', accent: 'the same numbers', description: 'Invite teammates with role-based access and export finance reports to PDF or Excel.' },
 ];
 
@@ -52,7 +52,7 @@ export function FeaturesPage({ overview = false }) {
           <article className="landing-feature landing-feature-ledger" data-reveal>
             <span className="landing-feature-icon"><ReceiptText size={21} /></span>
             <CardTitle>Keep one <span className="landing-heading-accent">company ledger</span></CardTitle>
-            <p>{overview ? 'Record income and expenses, import a CSV, and reconcile cash against a closing balance. Track funding separately from operating burn.' : 'Record income, expenses, and funding as they happen. Use the CSV template to import up to 1,000 entries per file and filter the ledger by date or category.'}</p>
+            <p>{overview ? 'Import bank statements, review possible duplicates, and confirm the closing balance. Track funding separately from operating burn.' : 'Record income, expenses, and funding as they happen. Use the CSV template to import up to 1,000 entries per file and filter the ledger by date or category.'}</p>
             <ul className="landing-ledger" aria-label="Sample transactions" data-reveal>
               <li><span><ReceiptText size={16} /></span><div>Cloud hosting<small>Infrastructure</small></div><strong>−$1,240</strong></li>
               <li><span><Wallet size={16} /></span><div>Client payment<small>Operating income</small></div><strong>+$4,800</strong></li>

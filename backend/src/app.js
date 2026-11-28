@@ -8,7 +8,7 @@ import { businessDay, countsInBurn, workspaceTimeZones } from '../../shared/fina
 import { reportScopes } from '../../shared/report-scopes.js';
 import { classifyTransaction, fallbackCategory } from '../../shared/transaction-category.js';
 import { cents, choice, dateValue, earliestTransactionYear, emailAddress, entryFields, HttpError, passwordValue, phoneNumber, profilePhoto, string } from './validation.js';
-import { Company, Entry, PendingSignup, Session, User } from './models.js';
+import { BankReview, Company, Entry, PendingSignup, Session, User } from './models.js';
 import { accountIdentity, authenticate, authenticateAccount, beginSession, deliverLink, digest, endSession, hashPassword, identity, mailState, matchPassword, needsPasswordUpgrade, permit, token, tokenExpiry } from './auth.js';
 import { supportsTransactions, withRegistrationTransaction } from './database.js';
 import { BillingDraft, BillingSubscription } from './billing-models.js';
@@ -22,6 +22,8 @@ import { queueRunwayEmail } from './notifications.js';
 import { workspaceAccess, requireWorkspaceAccess, requirePlanFeature } from './billing-access.js';
 import { registerBillingRoutes, registerBillingCallbacks } from './billing-routes.js';
 import { registerIntegrationRoutes } from './integrations.js';
+import { registerBankRoutes } from './bank-reconciliation.js';
+import { registerPlanningRoutes } from './planning.js';
 
 const wrap = (handler) => (req, res, next) => Promise.resolve().then(() => handler(req, res, next)).catch(next);
 const deny = (status, message, code) => { throw new HttpError(status, message, code); };
@@ -81,6 +83,7 @@ function row(entry) {
   return {
     id: String(entry._id), description: entry.description, category: entry.category,
     date: entry.date.toISOString().slice(0, 10), type: entry.type, cents: entry.cents, notes: entry.notes,
+    ...(entry.bankAccount && { bankAccount: String(entry.bankAccount) }),
     excludeFromBurn: !countsInBurn(entry), createdBy: entry.createdBy, updatedBy: entry.updatedBy,
   };
 }
@@ -242,6 +245,8 @@ export function createApp() {
   api.post('/auth/google/setup', loginLimit, wrap(finishGoogleSetup));
   registerBillingRoutes(api, { accountAuth, wrap, limit, origin });
   registerIntegrationRoutes(api, { auth: workspaceAuth, admin, limit, origin, wrap });
+  registerBankRoutes(api, { auth: workspaceAuth, editor, wrap, changed: ledgerChanged, notify: queueRunwayEmail });
+  registerPlanningRoutes(api, { auth: workspaceAuth, growth: withFeature('growth'), editor, wrap, changed: ledgerChanged });
 
   api.patch('/auth/profile', auth, wrap(async (req, res) => {
     const { name, phone, photo } = req.body;
@@ -455,11 +460,14 @@ export function createApp() {
 
   api.get('/analytics', workspaceAuth, wrap(async (req, res) => {
     const months = monthCount(req.query.months);
-    const { recentEntries, ...stats } = await summarize(req.company, req.access.growth ? months : 3, new Date(), true);
+    const [{ recentEntries, ...stats }, bankPending] = await Promise.all([
+      summarize(req.company, req.access.growth ? months : 3, new Date(), true),
+      BankReview.countDocuments({ company: req.company._id }),
+    ]);
     const recent = recentEntries.map(row);
-    if (req.access.growth) return res.json({ ...stats, recent });
+    if (req.access.growth) return res.json({ ...stats, recent, bankPending });
     const { trend, scenarios, alerts, previous, periodExpenses, forecast: { target, ...forecast }, ...baseline } = stats;
-    res.json({ ...baseline, forecast, recent });
+    res.json({ ...baseline, forecast, recent, bankPending });
   }));
   api.get('/alerts', workspaceAuth, withFeature('growth'), wrap(async (req, res) => res.json({ alerts: (await summarize(req.company, 3)).alerts })));
 
@@ -486,8 +494,10 @@ export function createApp() {
   });
 
   api.get('/transactions', workspaceAuth, wrap(async (req, res) => {
-    const { q, type, category, from, to } = req.query;
+    const { q, type, category, from, to, account, entry } = req.query;
     const conditions = { company: req.company._id, ...activeEntries };
+    if (entry) conditions._id = new mongoose.Types.ObjectId(id(entry));
+    if (account) conditions.bankAccount = new mongoose.Types.ObjectId(id(account));
     if (type) conditions.type = choice(type, ['expense', 'income'], 'transaction type');
     if (category) conditions.category = string(category, 'Category', 40);
     if (q) conditions.description = { $regex: string(q, 'Search', 120).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
@@ -528,8 +538,10 @@ export function createApp() {
   }));
 
   api.post('/transactions', workspaceAuth, editor, wrap(async (req, res) => {
+    const bankAccount = req.body.bankAccount == null || req.body.bankAccount === '' ? undefined : id(req.body.bankAccount);
+    if (bankAccount && !req.company.bankAccounts?.some(({ _id }) => bankAccount.equals(_id))) deny(400, 'Bank account not found.');
     const saved = await Entry.create({
-      ...entryFields(req.body, req.company), company: req.company._id, expiresAt: req.company.expiresAt,
+      ...entryFields(req.body, req.company), ...(bankAccount && { bankAccount }), company: req.company._id, expiresAt: req.company.expiresAt,
       createdBy: actorOf(req.user), activity: [eventFor(req.user, 'created')], revision: 0,
     });
     ledgerChanged(req.company._id);
@@ -542,10 +554,16 @@ export function createApp() {
     const previous = await Entry.findOne(scope).lean();
     if (!previous) deny(404, 'Transaction not found.');
     const fields = entryFields({ ...req.body, excludeFromBurn: req.body.excludeFromBurn ?? previous.excludeFromBurn }, req.company);
+    if (req.body.bankAccount !== undefined) {
+      const bankAccount = req.body.bankAccount === '' ? null : id(req.body.bankAccount);
+      if (bankAccount && !req.company.bankAccounts?.some(({ _id }) => bankAccount.equals(_id))) deny(400, 'Bank account not found.');
+      fields.bankAccount = bankAccount;
+    }
     const changes = changedFields(previous, fields);
     if (!Object.keys(changes).length) return res.json(row(previous));
     const saved = await Entry.findOneAndUpdate({ ...scope, revision: revisionOf(previous) }, {
       $set: { ...fields, updatedBy: actorOf(req.user) }, $inc: { revision: 1 }, $push: { activity: eventFor(req.user, 'edited', changes) },
+      ...(['date', 'cents', 'type', 'bankAccount'].some((field) => Object.hasOwn(changes, field)) && { $unset: { bankEvidence: '' } }),
     }, { new: true });
     if (!saved) deny(409, 'This transaction changed. Reload it before editing again.');
     ledgerChanged(req.company._id);
@@ -607,7 +625,7 @@ export function createApp() {
   }));
 
   api.patch('/company', workspaceAuth, admin, wrap(async (req, res) => {
-    const { name, cash, cashAsOf, threshold, currency, timeZone, runwayEmail } = req.body;
+    const { name, cash, cashAsOf, threshold, currency, timeZone, runwayEmail, preferBankAccounts } = req.body;
     const patch = {};
     if (name !== undefined) patch.name = string(name, 'Company name', 80);
     if (timeZone !== undefined) patch.timeZone = choice(timeZone, workspaceTimeZones, 'time zone');
@@ -617,7 +635,17 @@ export function createApp() {
       if (runwayEmail && isProd() && !mailState().mail) deny(503, 'Runway email delivery is unavailable.');
       patch.runwayEmail = runwayEmail;
     }
-    if (cash !== undefined) patch.cashCents = cents(cash, { allowZero: true, allowNegative: true });
+    if (preferBankAccounts !== undefined) {
+      if (typeof preferBankAccounts !== 'boolean') deny(400, 'Choose a cash balance source.');
+      if (preferBankAccounts && !req.company.bankAccounts?.some((account) => account.cashAsOf)) {
+        deny(400, 'Confirm a closing balance for at least one bank account.');
+      }
+      patch.preferBankAccounts = preferBankAccounts;
+    }
+    if (cash !== undefined) {
+      patch.preferBankAccounts = preferBankAccounts ?? false;
+      patch.cashCents = cents(cash, { allowZero: true, allowNegative: true });
+    }
     if (cash !== undefined || cashAsOf !== undefined) {
       const today = businessDay({ ...req.company, ...patch });
       patch.cashAsOf = cashAsOf === undefined ? today : dateValue(cashAsOf);

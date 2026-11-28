@@ -1,0 +1,63 @@
+.plan-tabs { display: flex; gap: 5px; overflow-x: auto; padding: 4px; margin-bottom: 18px; border: 1px solid var(--line); border-radius: 11px; background: #fff; width: fit-content; max-width: 100%; }
+.plan-tabs a { padding: 9px 12px; border-radius: 7px; white-space: nowrap; color: var(--muted); font-size: 13px; font-weight: 650; }
+.plan-tabs a:hover, .plan-tabs a[aria-current="page"] { background: #eee9ff; color: #4c35ad; }
+.planning-content { display: grid; gap: 18px; }
+.plan-panel { min-width: 0; }
+.plan-panel .panel-heading { margin-bottom: 16px; }
+.plan-panel .panel-heading .button { flex-shrink: 0; }
+.plan-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 14px; margin: 0; }
+.plan-metrics dt { font-size: 12px; font-weight: 650; color: var(--muted); margin-bottom: 5px; }
+.plan-metrics dd { font-family: var(--heading); font-size: 21px; font-weight: 800; margin: 0; overflow-wrap: anywhere; }
+.weekly-metrics { padding: 17px; border: 1px solid #e9e3fa; border-radius: 9px; background: #f8f5ff; }
+.plan-callout { margin: 14px 0; padding: 12px 14px; background: #f4f2fb; border-radius: 8px; color: #504664; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.plan-callout-warning { color: #85392e; background: #fdf0eb; }
+.plan-warning { color: #9b3e30; }
+.plan-positive { color: #146855; }
+.plan-note { margin-top: 14px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.weekly-chart { width: 100%; margin: 9px 0 15px; }
+.weekly-table tbody th { white-space: nowrap; }
+.weekly-table tbody td { font-variant-numeric: tabular-nums; }
+.weekly-table .weekly-detail { padding: 0 14px; background: #f8f6fd; }
+.weekly-detail ul { list-style: none; padding: 3px 0; margin: 0; }
+.weekly-detail li { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; padding: 9px 0; }
+.weekly-detail li + li { border-top: 1px solid var(--line); }
+.weekly-detail li > div { flex: 1 1 160px; display: grid; gap: 3px; }
+.weekly-detail li > div > span { font-size: 11px; color: var(--muted); }
+.plan-row-actions { white-space: nowrap; text-align: right; }
+.plan-row-actions button + button { margin-left: 3px; }
+.plan-panel tr[data-selected="true"] td { background: #f8f5ff; }
+.plan-change { display: grid; gap: 12px; border: 1px solid var(--line); border-radius: 9px; margin: 0; padding: 12px; min-width: 0; }
+.plan-change legend { color: var(--muted); font-size: 12px; font-weight: 700; padding: 0 6px; }
+.plan-history-table { margin-top: 18px; }
+.cleared-payments { margin-top: 4px; font-size: 12px; color: var(--muted); }
+.cleared-payments summary { cursor: pointer; }
+.cleared-payments ul { margin: 5px 0; padding-left: 13px; }
+.bank-accounts { margin-bottom: 16px; }
+.bank-account-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 12px; }
+.bank-account { padding: 12px; border: 1px solid var(--line); border-radius: 9px; display: grid; align-content: start; gap: 10px; }
+.bank-account-heading { display: flex; align-items: center; gap: 9px; }
+.bank-account-heading h3 { font-size: 14px; margin-bottom: 3px; overflow-wrap: anywhere; }
+.bank-account p, .bank-account details { font-size: 12px; line-height: 1.4; color: var(--muted); }
+.bank-account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.bank-account-actions .button, .weekly-detail .button { min-height: 34px; padding: 4px 9px; }
+.bank-account-select { align-items: end; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.bank-account-select .button { min-height: 42px; }
+.bank-closing { display: grid; gap: 8px; padding: 11px; border: 1px solid var(--line); border-radius: 9px; }
+.bank-sample-button { width: fit-content; }
+.bank-impact { display: grid; gap: 10px; border: 1px solid #e7dff7; background: #f7f4fd; border-radius: 9px; padding: 12px; }
+.bank-impact h3 { font-size: 15px; margin-bottom: 4px; }
+.bank-impact .plan-metrics dd { font-size: 17px; }
+.bank-review-choice { display: grid; gap: 4px; min-width: 148px; }
+.bank-review-choice small { max-width: 220px; line-height: 1.35; }
+.plan-tag { display: inline-block; background: #eeeaf6; color: #4e4265; border-radius: 5px; padding: 5px 7px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.plan-tag-new { background: #e9f8f1; color: #206653; }
+.cash-review { margin: 8px 0 20px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 16px; }
+.cash-review h2 { font-size: 15px; margin-bottom: 3px; }
+.cash-review p { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.cash-review-links { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 640px) {
+  .plan-tabs a { font-size: 12px; padding: 8px; }
+  .plan-panel .panel-heading { flex-wrap: wrap; }
+  .weekly-metrics { padding: 12px; gap: 10px; }
+  .plan-metrics dd { font-size: 17px; }
+}

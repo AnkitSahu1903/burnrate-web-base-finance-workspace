@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
 import mongoose from 'mongoose';
 import { billingModels } from './billing-models.js';
-import { Company, EmailDelivery, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from './models.js';
+import { BankReview, ForecastSnapshot, PlannedPayment, SavedScenario, Company, EmailDelivery, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from './models.js';
 
-export const databaseModels = [Company, User, PendingSignup, Session, Entry, EmailDelivery, GoogleFlow, Integration, ...billingModels];
+export const databaseModels = [Company, User, PendingSignup, Session, Entry, EmailDelivery, GoogleFlow, Integration, BankReview, PlannedPayment, SavedScenario, ForecastSnapshot, ...billingModels];
 const transactionsByDatabase = new WeakMap();
 
 export function databaseUri() {

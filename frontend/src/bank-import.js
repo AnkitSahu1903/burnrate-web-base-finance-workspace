@@ -151,6 +151,7 @@ function transactionRows(table) {
   let dateHint;
   let currencyMarksInHeader;
   const rows = [];
+  let closingRow;
   const orders = new Set();
 
   for (const { cells, location } of table.rows) {
@@ -171,7 +172,12 @@ function transactionRows(table) {
     }
     const value = cells[columns.date];
     const description = cellText(cells[columns.description]);
-    if (isSummary(cellText(value)) || (isSummary(description) && (!value || !/^total$/i.test(description)))) continue;
+    if (isSummary(cellText(value)) || (isSummary(description) && (!value || !/^total$/i.test(description)))) {
+      if (/^(?:closing|ending|carried forward) balance\b/i.test(description || cellText(value))) {
+        closingRow = { value, balance: cells[columns.balance] };
+      }
+      continue;
+    }
     const hasAmount = amountFields(columns).some((field) => {
       const text = cellText(cells[columns[field]]);
       return text && !/^[-−–—]+$/.test(text);
@@ -184,7 +190,7 @@ function transactionRows(table) {
     if (!dateHint && Boolean(dmy) !== Boolean(mdy)) orders.add(dmy ? 'dmy' : 'mdy');
     rows.push({ cells, columns, location, value, description, hasAmount, dmy, mdy, dateHint, currencyMarksInHeader });
   }
-  return { rows, orders, incompleteHeader: columns ? null : incompleteHeader, name: table.name };
+  return { rows, orders, closingRow, incompleteHeader: columns ? null : incompleteHeader, name: table.name };
 }
 
 function transactionDate(row, orders, fallback, problem) {
@@ -197,8 +203,20 @@ function transactionDate(row, orders, fallback, problem) {
   return row[orders.values().next().value ?? fallback];
 }
 
+function statementBalance(value, currency) {
+  if (!cellText(value) || /^[-–—]+$/.test(cellText(value))) return null;
+  try {
+    const { cents, direction } = readAmount(value, currency);
+    return direction === 'expense' ? -Math.abs(cents) : cents;
+  } catch {
+    return null;
+  }
+}
+
 export function bankTransactions(tables, company) {
   const records = [];
+  const evidence = [];
+  const closings = [];
   const issues = [];
   const latestDate = businessDay(company).toISOString().slice(0, 10);
   const fallback = company.currency === 'USD' ? 'mdy' : 'dmy';
@@ -207,6 +225,7 @@ export function bankTransactions(tables, company) {
   let usedFallback = false;
   let skipped = 0;
   for (const sheet of sheets) {
+    const firstRecord = records.length;
     const orders = sheet.orders.size ? sheet.orders : fileOrders;
     for (const row of sheet.rows) {
       const start = issues.length;
@@ -231,7 +250,27 @@ export function bankTransactions(tables, company) {
       const category = classifyTransaction({ type: amount.type, description, notes: sourceNotes,
         sourceCategory: cells[columns.category], account: cells[columns.account], counterparty: cells[columns.counterparty] });
       records.push({ date, description: description.slice(0, 120).trim(), type: amount.type, amount: (amount.cents / 100).toFixed(2), notes, category });
+      evidence.push({ reference, balance: statementBalance(cells[columns.balance], company.currency) });
     }
+    if (records.length === firstRecord) continue;
+    const rows = records.slice(firstRecord);
+    const balances = evidence.slice(firstRecord);
+    const movementAt = (index) => Math.round(Number(rows[index].amount) * 100) * (rows[index].type === 'income' ? 1 : -1);
+    const ascending = rows.every((row, index) => !index || (row.date >= rows[index - 1].date &&
+      (balances[index - 1].balance === null || balances[index].balance === null ||
+        balances[index].balance === balances[index - 1].balance + movementAt(index))));
+    const descending = rows.every((row, index) => !index || (row.date <= rows[index - 1].date &&
+      (balances[index - 1].balance === null || balances[index].balance === null ||
+        balances[index - 1].balance === balances[index].balance + movementAt(index - 1))));
+    if (!ascending && !descending) {
+      balances.forEach((item) => { item.balance = null; });
+      continue;
+    }
+    const last = ascending ? rows.length - 1 : 0;
+    const explicitBalance = statementBalance(sheet.closingRow?.balance, company.currency);
+    const explicitDate = sheet.closingRow && (calendarDate(readDate(sheet.closingRow.value, orders.values().next().value ?? fallback)));
+    const closing = explicitBalance ?? (rows.length === 1 || ascending !== descending ? balances[last].balance : null);
+    if (closing !== null) closings.push({ date: explicitDate || rows[last].date, cents: closing });
   }
   const hasTransactions = sheets.some(({ rows }) => rows.length);
   for (const { incompleteHeader, name } of sheets) {
@@ -239,7 +278,8 @@ export function bankTransactions(tables, company) {
   }
   if (records.length > transactionLimit) issues.push({ message: 'Import up to 1,000 transactions at a time. Export a shorter date range and try again.' });
   if (!records.length && !issues.length) issues.push({ message: skipped ? 'All transaction amounts are zero.' : missingDetails });
-  return { records: issues.length ? [] : records, issues, skipped, assumedDateOrder: usedFallback ? fallback : null };
+  return { records: issues.length ? [] : records, evidence, closing: closings.length === 1 ? closings[0] : null,
+    issues, skipped, assumedDateOrder: usedFallback ? fallback : null };
 }
 
 async function csvTables(file) {

@@ -2,7 +2,7 @@ import { ArrowDownToLine, ArrowRight, CalendarDays, CircleDollarSign, Flame, Hou
 import { useSyncExternalStore } from 'react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { cashFlowLabel, dateLabel, money, projectedMonthlyCashLabel, runwayLabel, shortMoney, signedMoney } from './api.js';
-import { Recommendations } from './recommendations.jsx';
+import { OverviewSuggestions } from './recommendations.jsx';
 import { Delta, Empty, Forward, PageTitle } from './ui.jsx';
 import { Ledger, TransactionBreakdown } from './transactions.jsx';
 
@@ -142,19 +142,36 @@ export function Dashboard({ stats, company, months, setMonths, canEdit, open, ed
   const { currency } = company;
   const { cash } = stats;
   const currentFlow = -stats.current.net;
+  const latestBalance = cash.reconciledAsOf;
+  const age = latestBalance ? Math.max(0, Math.round((+new Date(stats.asOf) - +new Date(latestBalance)) / 86_400_000)) : null;
+  const missingAccounts = cash.accounts?.filter(({ asOf }) => !asOf).length ?? 0;
+  const cashIncomplete = cash.source === 'accounts' && (missingAccounts > 0 || cash.unassigned > 0);
   return <>
     <PageTitle title="Financial overview" description="Track spending, monitor cash, and plan your runway.">
       <a className="button secondary" href="#reports"><ArrowDownToLine size={16} /> Reports</a>
       {canEdit && <button className="button primary" onClick={() => open({ kind: 'entry' })}><Plus size={18} /> Add transaction</button>}
     </PageTitle>
     <ForecastBanner stats={stats} company={company} growth={features.growth} />
+    <section className="panel cash-review">
+      <div><h2>{!latestBalance ? 'Confirm your cash balance' : age > 14 ? 'Refresh your closing balance' : 'Cash used for the runway estimate'}</h2>
+        <p>{!latestBalance ? 'Add a closing balance with your first statement. Until then, cash is estimated from recorded activity.' :
+          `${money(cash.reconciled, currency)} confirmed at close · ${signedMoney(cash.netChange, currency)} in recorded movement since then.`}</p>
+        {cashIncomplete && <p>Cash on hand uses confirmed accounts. Unconfirmed accounts and unassigned transactions are excluded from that balance.</p>}
+        {stats.bankPending > 0 && <p><a className="text-link" href="#transactions">{stats.bankPending} {stats.bankPending === 1 ? 'bank transaction needs' : 'bank transactions need'} review</a>.
+          {' '}Pending rows stay out of the ledger until reviewed.</p>}
+      </div>
+      <div className="cash-review-links">
+        {canEdit && <button className="button secondary" onClick={() => open({ kind: 'bank-import' })}>Import bank statement</button>}
+        {features.growth && <a href="#runway=weekly" className="button secondary">Open 13-week forecast</a>}
+      </div>
+    </section>
     <section className="snapshot">
       <div className="snapshot-heading"><h2>Monthly snapshot</h2><span><CalendarDays size={14} />{dateLabel(stats.current.month, { month: 'long', year: 'numeric' })}</span></div>
       <div className="metrics-grid">
-        <Metric icon={Wallet} color="purple" title="Bank cash reserve" value={<span data-flow={Math.sign(cash.ledger.balance)}>{signedMoney(cash.ledger.balance, currency)}</span>}>
+        <Metric icon={Wallet} color="purple" title="Estimated cash on hand" value={<span data-flow={Math.sign(cash.balance)}>{money(cash.balance, currency)}</span>}>
           <div className="metric-cash-detail">
-            <span>{cash.ledger.balance < 0 ? 'Cash shortfall' : cash.ledger.balance > 0 ? 'Cash surplus' : 'Net cash is zero'}</span>
-            <a className="metric-link" href="#transactions">Across all recorded transactions</a>
+            <span>{latestBalance ? `Closing balance dated ${dateLabel(latestBalance)}` : 'Closing balance unconfirmed'}</span>
+            <a className="metric-link" href="#settings=cash">View cash balance source</a>
           </div>
         </Metric>
         <Metric icon={Flame} color="orange" title="Operating expenses" value={money(stats.current.expense, currency)}>{features.growth && <Delta current={stats.current.expense} previous={stats.previous.expense} />}</Metric>
@@ -164,7 +181,7 @@ export function Dashboard({ stats, company, months, setMonths, canEdit, open, ed
         <Metric icon={CircleDollarSign} color="green" title="Operating income" value={money(stats.current.income, currency)}>{features.growth && <Delta current={stats.current.income} previous={stats.previous.income} goodWhenUp />}</Metric>
       </div>
     </section>
-    <Recommendations stats={stats} currency={currency} refreshing={refreshing} />
+    <OverviewSuggestions stats={stats} currency={currency} refreshing={refreshing} canPlan={features.growth} />
     <div className="dashboard-charts">
       {features.growth && <Trends stats={stats} currency={currency} months={months} setMonths={setMonths} />}
       <Categories stats={stats} currency={currency} growth={features.growth} />

@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 export const native = Capacitor.isNativePlatform();
-export const nativeApiOrigin = __BURNRATE_NATIVE_API_ORIGIN__;
+export const nativeApiOrigin = typeof __BURNRATE_NATIVE_API_ORIGIN__ === 'string' ? __BURNRATE_NATIVE_API_ORIGIN__ : '';
 export const nativeStoreBuild = native && nativeApiOrigin.startsWith('https:');
 const secureSession = registerPlugin('BurnRateSession');
 const nativeFiles = registerPlugin('BurnRateFiles');

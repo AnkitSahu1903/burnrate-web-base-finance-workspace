@@ -16,7 +16,7 @@ function ProductPreview() {
         <span className="landing-sample">Sample data</span>
       </div>
       <div className="landing-preview-metrics">
-        <div><span><Wallet size={15} /> Cash reserve</span><strong>{shortMoney(sample.cash, 'USD')}</strong></div>
+        <div><span><Wallet size={15} /> Cash on hand</span><strong>{shortMoney(sample.cash, 'USD')}</strong></div>
         <div><span><Flame size={15} /> Net burn</span><strong>{shortMoney(sampleForecast.net, 'USD')}<small>/mo</small></strong></div>
         <div><span><Hourglass size={15} /> Runway</span><strong>{sampleForecast.months}<small> months</small></strong></div>
       </div>

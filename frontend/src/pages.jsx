@@ -1,22 +1,22 @@
 import { monthsOfYear } from '../../shared/onboarding.js';
 import { AlertTriangle, ArrowRight, Bell, CheckCircle2, Hourglass, SlidersHorizontal, Trash2, UserPlus, UserRound, Users, Wallet } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { roles } from '../../shared/constants.js';
 import { project } from '../../shared/finance.js';
 import { api, cashFlowLabel, dateLabel, money, projectedMonthlyCashLabel, runwayLabel, signedMoney, today, useData } from './api.js';
 import { Categories, Trends } from './dashboard.jsx';
+import { Planning, RunwayNavigation, runwayScreens } from './planning.jsx';
 import { Recommendations } from './recommendations.jsx';
 import { TransactionBreakdown } from './transactions.jsx';
 import { Empty, ErrorBox, Forward, Modal, PageTitle } from './ui.jsx';
 
-export function Analytics({ stats, company, months, setMonths, refreshing }) {
+export function Analytics({ stats, company, months, setMonths, refreshing, section }) {
   const [quarterly, setQuarterly] = useState(false);
   const [bar, setBar] = useState(false);
   return <>
     <PageTitle title="Analytics" description="Explore cash trends and see where your money goes.">
       <div className="segmented" aria-label="Trend grouping"><button className={!quarterly ? 'selected' : ''} aria-pressed={!quarterly} onClick={() => setQuarterly(false)}>Monthly</button><button className={quarterly ? 'selected' : ''} aria-pressed={quarterly} onClick={() => setQuarterly(true)}>Quarterly</button></div>
     </PageTitle>
-    <Recommendations stats={stats} currency={company.currency} detailed refreshing={refreshing} />
     <div className="analytics-grid">
       <Trends stats={stats} currency={company.currency} months={months} setMonths={setMonths} quarterly={quarterly} />
       <div className="analytics-category"><div className="section-controls"><div className="segmented" aria-label="Category chart style"><button className={!bar ? 'selected' : ''} aria-pressed={!bar} onClick={() => setBar(false)}>Donut</button><button className={bar ? 'selected' : ''} aria-pressed={bar} onClick={() => setBar(true)}>Bar</button></div></div><Categories stats={stats} currency={company.currency} bar={bar} /></div>
@@ -27,6 +27,7 @@ export function Analytics({ stats, company, months, setMonths, refreshing }) {
         <tbody>{[...stats.trend].reverse().map((row) => <tr key={row.month}><td>{dateLabel(row.month, { month: 'long', year: 'numeric' })}{row.month === stats.current.month && <small className="table-note">Month to date</small>}</td><td className="numeric amount">{money(row.expense, company.currency, 2)}</td><td className="numeric amount">{money(row.income, company.currency, 2)}</td><td className="numeric amount" data-flow={Math.sign(-row.net)}>{money(-row.net, company.currency, 2)}</td></tr>)}</tbody>
       </table></div>
     </section>
+    <Recommendations stats={stats} currency={company.currency} refreshing={refreshing} showOnOpen={section === 'insights'} />
   </>;
 }
 
@@ -41,20 +42,25 @@ function depletionLabel({ depletion, net }) {
   return net <= 0 ? 'None projected' : 'More than 100 years';
 }
 
-export function Runway({ stats, company }) {
+export function Runway({ stats, company, section, version, canEdit, changed, notice }) {
+  const selected = runwayScreens.some(({ id }) => id === section) ? section : 'estimate';
+  const suggestedCost = section?.startsWith('cost/') && /^-?[0-9]+(?:\.[0-9]{1,2})?$/.test(section.slice(5)) ? section.slice(5) : '';
+  const heading = <PageTitle title="Runway forecast" description="See how long cash will last, plan upcoming payments, and test decisions.">
+    <a className="button secondary" href="#settings=cash"><SlidersHorizontal size={16} /> Cash settings</a>
+  </PageTitle>;
+  if (selected !== 'estimate') return <>{heading}<RunwayNavigation selected={selected} />
+    <Planning section={selected} {...{ company, version, canEdit, changed, notice }} /></>;
   const { cash, forecast, current, categories } = stats;
   const { currency } = company;
   const { months: target, gap } = forecast.target;
-  const bankReserve = cash.ledger.balance;
   const projected = forecast.net === null ? null : -forecast.net;
   const thresholdScale = Math.max(target, forecast.months ?? 0) * 1.15;
   const thresholdText = gap === null
     ? projected === null ? 'No runway estimate to compare with this threshold.' : 'The runway alert threshold applies when projected expenses exceed income.'
     : gap === 0 ? 'Projected runway is at the alert threshold.' : `${Math.abs(gap).toFixed(1)} months ${gap < 0 ? 'below' : 'above'} the alert threshold.`;
   return <>
-    <PageTitle title="Runway forecast" description="Estimate how long your cash will last and what changes when expenses rise or fall.">
-      <a className="button secondary" href="#settings"><SlidersHorizontal size={16} /> Workspace settings</a>
-    </PageTitle>
+    {heading}
+    <RunwayNavigation selected={selected} />
     <section className="panel forecast-summary">
       <span className="feature-icon orange"><Hourglass size={22} /></span>
       <div>
@@ -63,11 +69,9 @@ export function Runway({ stats, company }) {
         {forecast.months !== null && <p>{forecast.depletion ? `Estimated cash depletion on ${depletionLabel(forecast)}.` : 'Projected depletion is more than 100 years away.'}</p>}
       </div>
       <div className="forecast-cash">
-        <dl>
-          <div><dt>Bank cash reserve</dt><dd data-flow={Math.sign(bankReserve)}>{signedMoney(bankReserve, currency)}</dd></div>
-          {cash.balance !== bankReserve && <div><dt>Cash used for runway</dt><dd data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, currency)}</dd></div>}
-        </dl>
-        <small>As of {dateLabel(stats.asOf)}</small>
+        <dl><div><dt>Estimated cash on hand</dt><dd data-flow={Math.sign(cash.balance)}>{money(cash.balance, currency)}</dd></div></dl>
+        <small>{cash.reconciledAsOf ? `Closing balance dated ${dateLabel(cash.reconciledAsOf)}` : 'Closing balance unconfirmed'}</small>
+        {stats.bankPending > 0 && <a className="text-link" href="#transactions">Review pending bank transactions</a>}
       </div>
     </section>
     <div className="forecast-details">
@@ -100,7 +104,7 @@ export function Runway({ stats, company }) {
       <ProjectedMonthlyCash net={scenario.net} currency={currency} />
       <dl><div><dt>Estimated depletion</dt><dd>{depletionLabel(scenario)}</dd></div></dl>
     </section>)}</div>
-    {forecast.net !== null && <CustomScenario stats={stats} currency={currency} />}
+    {forecast.net !== null && <CustomScenario key={suggestedCost} stats={stats} currency={currency} initialCost={suggestedCost} />}
     {current.net > 0 && <section className="panel explanatory burn-breakdown">
       <h2>What drove this month’s cash burn</h2>
       <p>{money(current.expense, currency)} in expenses and {money(current.income, currency)} in income resulted in <b data-flow="-1">{signedMoney(-current.net, currency)}</b> in net cash flow this month.</p>
@@ -109,9 +113,15 @@ export function Runway({ stats, company }) {
   </>;
 }
 
-function CustomScenario({ stats, currency }) {
-  const [cost, setCost] = useState('');
+function CustomScenario({ stats, currency, initialCost }) {
+  const [cost, setCost] = useState(initialCost);
   const [price, setPrice] = useState('');
+  const scenarioSection = useRef(null);
+  useEffect(() => {
+    if (!initialCost) return;
+    const frame = requestAnimationFrame(() => scenarioSection.current?.scrollIntoView({ block: 'center' }));
+    return () => cancelAnimationFrame(frame);
+  }, [initialCost]);
   const expenseChange = Number(cost);
   const revenueChange = Number(price);
   const valid = Number.isFinite(expenseChange) && Math.abs(expenseChange) <= 999999999999.99 && Number.isFinite(revenueChange) && revenueChange >= -100 && revenueChange <= 1000;
@@ -119,7 +129,7 @@ function CustomScenario({ stats, currency }) {
     expense: Math.max(0, stats.forecast.expense + Math.round(expenseChange * 100)),
     income: Math.round(stats.forecast.income * ((100 + revenueChange) / 100)),
   }, new Date(stats.asOf)) : null;
-  return <section className="panel explanatory burn-breakdown">
+  return <section ref={scenarioSection} className="panel explanatory burn-breakdown">
     <h2>Custom scenario</h2>
     <p>Model a monthly cost such as a new hire, a change in revenue, or both.</p>
     <div className="form-stack scenario-inputs"><div className="form-row">
@@ -284,13 +294,24 @@ export function Settings({ section, session, cash, cashError, replace, refreshed
         {active === 'cash' && <section className="panel settings-card">
           <div className="settings-heading"><span className="feature-icon orange"><Wallet size={20} /></span><h2>Cash balance</h2></div>
           {cash ? <>
+            {!!cash.accounts?.length && <p className="plan-note">Bank account balances can be confirmed while importing a statement. <a href="#transactions" className="text-link">View bank accounts</a></p>}
+            {isAdmin && company.cashAsOf && cash.accounts?.some(({ asOf }) => asOf) && <form className="form-stack" onSubmit={async (event) => {
+              event.preventDefault();
+              try {
+                replace(await api('/company', { method: 'PATCH', body: { preferBankAccounts: cash.source === 'workspace' } }));
+                refreshed();
+                notice('Cash balance source updated.');
+              } catch (failure) {
+                notice(failure.message);
+              }
+            }}><div><button className="button secondary">{cash.source === 'workspace' ? 'Use confirmed account balances' : 'Use workspace closing balance'}</button></div></form>}
             <div className="cash-balance-detail">
-              <span>Last reconciled balance</span>
+              <span>{cash.source === 'accounts' ? 'Confirmed account balances' : 'Last reconciled balance'}</span>
               <strong data-flow={cash.reconciledAsOf ? Math.sign(cash.reconciled) : undefined}>{cash.reconciledAsOf ? signedMoney(cash.reconciled, company.currency) : 'Not recorded'}</strong>
               {cash.reconciledAsOf && <span>Recorded on {dateLabel(cash.reconciledAsOf)}</span>}
             </div>
             <dl className="settings-facts settings-cash-facts">
-              <div><dt>Balance from transactions</dt><dd data-flow={Math.sign(cash.ledger.balance)}>{signedMoney(cash.ledger.balance, company.currency)}</dd></div>
+              <div><dt>Net recorded cash movement</dt><dd data-flow={Math.sign(cash.ledger.balance)}>{signedMoney(cash.ledger.balance, company.currency)}</dd></div>
               <div><dt>Cash in</dt><dd>{money(cash.ledger.income, company.currency)}</dd></div>
               <div><dt>Cash out</dt><dd>{money(cash.ledger.expense, company.currency)}</dd></div>
               {cash.reconciledAsOf && <div><dt>Statement-adjusted estimate</dt><dd data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, company.currency)}</dd></div>}

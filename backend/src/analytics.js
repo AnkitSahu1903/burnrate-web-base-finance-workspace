@@ -1,6 +1,7 @@
 import { Entry } from './models.js';
+import { transactionInsightFacets, transactionInsights } from './transaction-insights.js';
 import { categories } from '../../shared/constants.js';
-import { businessDay, monthStart, nonOperatingCategories, project } from '../../shared/finance.js';
+import { businessDay, countsInBurn, monthStart, nonOperatingCategories, project } from '../../shared/finance.js';
 
 export { monthStart, project } from '../../shared/finance.js';
 export const activeEntries = { deletedAt: null };
@@ -19,23 +20,66 @@ function baseline(months) {
   ]));
 }
 
+export const workspaceCashAnchor = (company) => company.preferBankAccounts &&
+  company.bankAccounts?.some(({ cashAsOf }) => cashAsOf) ? null : company.cashAsOf;
+
 function cashPosition(company, totals) {
-  const reconciledAsOf = company.cashAsOf?.toISOString().slice(0, 10) ?? null;
+  const accounts = (company.bankAccounts ?? []).map(({ _id, name, cashAsOf, cashCents }) => ({
+    id: String(_id), name, asOf: cashAsOf?.toISOString().slice(0, 10) ?? null, closing: cashCents ?? null,
+  }));
+  const confirmed = accounts.filter(({ asOf }) => asOf);
+  const sources = confirmed.map(({ asOf }) => asOf).sort();
+  const workspaceAnchor = workspaceCashAnchor(company);
+  const reconciledAsOf = workspaceAnchor?.toISOString().slice(0, 10) ?? sources[0] ?? null;
   const ledger = blank();
   const sinceClosing = blank();
-  const transactionCategories = totals.map(({ _id, cents, count, later }) => {
+  let unassigned = 0;
+  const transactionCategories = totals.map(({ _id, cents, count, later, withoutAccount }) => {
     ledger[_id.type] += cents;
     sinceClosing[_id.type] += later;
+    unassigned += withoutAccount;
     return { ..._id, cents, count };
   });
   const { income, expense } = sinceClosing;
   const netChange = income - expense;
-  const reconciled = company.cashCents ?? 0;
+  const reconciled = workspaceAnchor || !confirmed.length ? company.cashCents ?? 0 : confirmed.reduce((sum, { closing }) => sum + closing, 0);
+  const source = workspaceAnchor ? 'workspace' : confirmed.length ? 'accounts' : 'ledger';
   return {
-    cash: { balance: reconciled + netChange, reconciled, reconciledAsOf, income, expense, netChange,
+    cash: { balance: reconciled + netChange, reconciled, reconciledAsOf, income, expense, netChange, source, accounts, unassigned, minimum: company.cashMinimum ?? 0,
       ledger: { ...ledger, balance: ledger.income - ledger.expense } },
     transactionCategories,
   };
+}
+
+function historyEstimate(now, completed, current, earlier) {
+  const first = completed.findIndex((period) => period.count > 0);
+  const history = earlier ? completed : first >= 0 ? completed.slice(first) : [];
+  const provisional = first < 0 && current.count > 0;
+  const pace = (monthStart(now, 1) - monthStart(now)) / DAY / now.getUTCDate();
+  const estimate = provisional ? { income: Math.round(current.income * pace), expense: Math.round(current.expense * pace) } : baseline(history);
+  return { history, provisional, estimate };
+}
+
+export function forecastWithEntries(stats, company, account, entries) {
+  const now = new Date(stats.asOf);
+  const { completed, earlier } = stats.forecastInputs;
+  const months = [...completed, stats.current].map((month) => ({ ...month }));
+  const byMonth = new Map(months.map((month) => [month.month, month]));
+  const anchor = workspaceCashAnchor(company) ?? account.cashAsOf;
+  const accountCovered = stats.cash.source !== 'accounts' || Boolean(account.cashAsOf);
+  let cash = stats.cash.balance;
+  let priorHistory = earlier;
+  for (const entry of entries) {
+    if (accountCovered && (!anchor || entry.date > anchor)) cash += entry.type === 'income' ? entry.cents : -entry.cents;
+    if (!countsInBurn(entry)) continue;
+    const month = byMonth.get(key(entry.date));
+    if (month) {
+      month[entry.type] += entry.cents;
+      month.count++;
+    } else if (entry.date < monthStart(now, -3)) priorHistory = true;
+  }
+  const { estimate } = historyEstimate(now, months.slice(0, 3), months[3], priorHistory);
+  return { cash, ...project(cash, estimate, now) };
 }
 
 function alertsFor(target, forecast, current, history) {
@@ -58,7 +102,7 @@ function alertsFor(target, forecast, current, history) {
   return alerts;
 }
 
-export async function summarize(company, months = 6, now = new Date(), includeLedger = false) {
+export async function summarize(company, months = 6, now = new Date(), includeLedger = false, includeForecastInputs = false) {
   now = businessDay(company, now);
   const currentStart = monthStart(now);
   const rangeStart = monthStart(now, -(months - 1));
@@ -66,7 +110,12 @@ export async function summarize(company, months = 6, now = new Date(), includeLe
   const nextDay = nextUtcDay(now);
   const previousStart = monthStart(now, -1);
   const priorCutoff = new Date(Math.min(+currentStart, +previousStart + now.getUTCDate() * DAY));
-  const afterClosing = company.cashAsOf ? { $gte: ['$date', nextUtcDay(company.cashAsOf)] } : true;
+  const accountCutoffs = (company.bankAccounts ?? []).filter((account) => account.cashAsOf).map((account) => ({
+    case: { $eq: ['$bankAccount', account._id] }, then: { $gte: ['$date', nextUtcDay(account.cashAsOf)] },
+  }));
+  const workspaceAnchor = workspaceCashAnchor(company);
+  const afterClosing = workspaceAnchor ? { $gte: ['$date', nextUtcDay(workspaceAnchor)] } :
+    accountCutoffs.length ? { $switch: { branches: accountCutoffs, default: false } } : true;
 
   const [stats] = await Entry.aggregate([
     { $match: { company: company._id, ...activeEntries, ...(!includeLedger && { date: { $lt: nextDay } }) } },
@@ -75,7 +124,8 @@ export async function summarize(company, months = 6, now = new Date(), includeLe
       cash: [
         { $match: { date: { $lt: nextDay } } },
         { $group: { _id: { type: '$type', name: '$category' }, cents: { $sum: '$cents' }, count: { $sum: 1 },
-          later: { $sum: { $cond: [afterClosing, '$cents', 0] } } } },
+          later: { $sum: { $cond: [afterClosing, '$cents', 0] } },
+          withoutAccount: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$bankAccount', null] }, null] }, 1, 0] } } } },
       ],
       monthly: [
         { $match: { ...operatingEntries, date: { $gte: earliest, $lt: nextDay } } },
@@ -94,8 +144,8 @@ export async function summarize(company, months = 6, now = new Date(), includeLe
         { $group: { _id: '$type', cents: { $sum: '$cents' } } },
       ],
       earlier: [{ $match: { ...operatingEntries, date: { $lt: monthStart(now, -3) } } }, { $limit: 1 }, { $project: { _id: 1 } }],
-      ...(includeLedger && { recentEntries: [{ $limit: 5 }, { $project: {
-        description: 1, category: 1, date: 1, type: 1, cents: 1, notes: 1, excludeFromBurn: 1, createdBy: 1, updatedBy: 1,
+      ...(includeLedger && { ...transactionInsightFacets(now, nextDay, months), recentEntries: [{ $limit: 5 }, { $project: {
+        description: 1, category: 1, date: 1, type: 1, cents: 1, notes: 1, excludeFromBurn: 1, bankAccount: 1, createdBy: 1, updatedBy: 1,
       } }] }),
     } },
   ]);
@@ -118,17 +168,16 @@ export async function summarize(company, months = 6, now = new Date(), includeLe
   previous.net = previous.expense - previous.income;
 
   const completed = [-3, -2, -1].map(monthAt);
-  const first = completed.findIndex((period) => period.count > 0);
-  const history = stats.earlier.length ? completed : first >= 0 ? completed.slice(first) : [];
-  const provisional = first < 0 && current.count > 0;
-  const pace = (monthStart(now, 1) - currentStart) / DAY / now.getUTCDate();
-  const estimate = provisional ? { income: Math.round(current.income * pace), expense: Math.round(current.expense * pace) } : baseline(history);
+  const earlier = Boolean(stats.earlier.length);
+  const { history, provisional, estimate } = historyEstimate(now, completed, current, earlier);
   const forecast = project(cash.balance, estimate, now);
   const target = { months: company.threshold, gap: forecast.months === null ? null : forecast.months - company.threshold };
   return {
     asOf: now.toISOString().slice(0, 10),
+    ...(includeForecastInputs && { forecastInputs: { completed, earlier } }),
     cash,
     transactionCategories,
+    ...(includeLedger && { insights: transactionInsights(stats.insightMonths, [...stats.insightRepeatedExpenses, ...stats.insightRepeatedIncome], now, months) }),
     recentEntries: stats.recentEntries,
     current,
     previous,

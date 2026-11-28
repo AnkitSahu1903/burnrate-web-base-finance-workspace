@@ -7,11 +7,21 @@ const dateField = { type: Date, required: true };
 const accountEmail = { type: String, required: true, trim: true, lowercase: true };
 const privateString = { type: String, select: false };
 
+const bankAccount = new Schema({
+  name: String,
+  cashCents: Number,
+  cashAsOf: Date,
+  coverage: [{ _id: false, start: Date, end: Date }],
+});
+
 const company = new Schema({
   name: { type: String, required: true },
   currency: { type: String, default: 'USD' },
   cashCents: { type: Number, default: 0 },
   cashAsOf: { type: Date, default: null },
+  preferBankAccounts: { type: Boolean, default: false },
+  bankAccounts: { type: [bankAccount], default: undefined },
+  bankImportLease: { token: String, until: Date },
   threshold: { type: Number, default: 6 },
   timeZone: String,
   owner: Schema.Types.ObjectId,
@@ -27,6 +37,7 @@ const company = new Schema({
   taxId: { type: String, select: false },
   teamLock: String,
   teamLockUntil: Date,
+  cashMinimum: { type: Number, default: 0 },
   runwayEmail: { type: Boolean, default: false },
   runwayEmailState: { episode: String, leaseUntil: Date, sentAt: Date },
   demo: { type: Boolean, default: false },
@@ -121,9 +132,12 @@ const entry = new Schema({
   revision: Number,
   deletedAt: Date,
   importKey: String,
+  bankAccount: Schema.Types.ObjectId,
+  bankEvidence: { reference: String, balance: Number },
   expiresAt,
 }, { timestamps: true });
 entry.index({ company: 1, date: -1, createdAt: -1, _id: -1 });
+entry.index({ company: 1, bankAccount: 1, date: 1 });
 entry.index({ company: 1, importKey: 1 }, { unique: true, partialFilterExpression: { importKey: { $type: 'string' } } });
 
 const integration = new Schema({
@@ -145,3 +159,72 @@ export const PendingSignup = model('PendingSignup', pendingSignup);
 export const GoogleFlow = model('GoogleFlow', googleFlow);
 export const Integration = model('Integration', integration);
 export const EmailDelivery = model('EmailDelivery', emailDelivery);
+
+const bankReview = new Schema({
+  company: reference,
+  account: reference,
+  key: String,
+  entry: { type: Schema.Types.Mixed, required: true },
+  expiresAt,
+}, { timestamps: true });
+bankReview.index({ company: 1, key: 1 }, { unique: true });
+
+const plannedPayment = new Schema({
+  company: reference,
+  description: String,
+  type: { type: String, enum: ['income', 'expense'] },
+  cents: Number,
+  date: Date,
+  repeat: { type: String, enum: ['once', 'weekly', 'monthly'] },
+  cleared: [{ _id: false, date: Date, transaction: Schema.Types.ObjectId }],
+  expiresAt,
+}, { timestamps: true });
+plannedPayment.index({ company: 1, date: 1 });
+plannedPayment.index({ company: 1, 'cleared.transaction': 1 }, {
+  unique: true, partialFilterExpression: { 'cleared.transaction': { $type: 'objectId' } },
+});
+
+const scenarioChange = new Schema({
+  action: { type: String, enum: ['add', 'move', 'omit'] },
+  payment: Schema.Types.ObjectId,
+  occurrence: Date,
+  description: String,
+  type: String,
+  cents: Number,
+  date: Date,
+  repeat: String,
+}, { _id: false });
+
+const savedScenario = new Schema({
+  company: reference,
+  name: String,
+  changes: [scenarioChange],
+  expiresAt,
+}, { timestamps: true });
+savedScenario.index({ company: 1, createdAt: 1 });
+
+const forecastSnapshot = new Schema({
+  company: reference,
+  week: Date,
+  asOf: Date,
+  cash: Number,
+  income: Number,
+  expense: Number,
+  months: Number,
+  status: String,
+  anchorDate: String,
+  source: String,
+  provisional: Boolean,
+  historyMonths: Number,
+  lowest: Number,
+  forecastMinimum: Number,
+  firstBelow: Date,
+  modelVersion: Number,
+  expiresAt,
+}, { timestamps: true });
+forecastSnapshot.index({ company: 1, week: -1 }, { unique: true });
+
+export const BankReview = model('BankReview', bankReview);
+export const PlannedPayment = model('PlannedPayment', plannedPayment);
+export const SavedScenario = model('SavedScenario', savedScenario);
+export const ForecastSnapshot = model('ForecastSnapshot', forecastSnapshot);

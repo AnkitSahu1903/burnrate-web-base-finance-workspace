@@ -7,9 +7,11 @@ import { Dashboard } from './dashboard.jsx';
 import { Alerts, Analytics, Runway, Settings } from './pages.jsx';
 import { Reports } from './reports.jsx';
 import { Profile } from './profile.jsx';
-import { BankImportModal, EntryModal, ImportModal, Transactions } from './transactions.jsx';
+import { EntryModal, ImportModal, TransactionBreakdown, Transactions } from './transactions.jsx';
+import { BankImportModal } from './bank-review.jsx';
 import { AccountTabs, Avatar, Brand, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
 import { native } from './native.js';
+import './planning.css';
 
 const workspacePages = {
   overview: { label: 'Overview', Icon: LayoutGrid },
@@ -25,17 +27,17 @@ const workspacePages = {
 
 const growthPages = ['analytics', 'runway', 'alerts', 'reports'];
 
-function Navigation({ items, route, onNavigate, count, allowed, features }) {
+function Navigation({ items, route, onNavigate, allowed, features }) {
   return items.map((key) => {
     const { Icon, label } = workspacePages[key];
     const locked = !allowed || growthPages.includes(key) && !features.growth;
-    return <a href={`#${key}`} key={key} className={`nav-link ${route === key ? 'active' : ''}`} aria-current={route === key ? 'page' : undefined} onClick={onNavigate}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{locked && <LockKeyhole size={13} className="nav-lock" aria-label="Locked" />}{key === 'alerts' && count > 0 && <b className="nav-count">{count}</b>}</a>;
+    return <a href={`#${key}`} key={key} className={`nav-link ${route === key ? 'active' : ''}`} aria-current={route === key ? 'page' : undefined} onClick={onNavigate}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{locked && <LockKeyhole size={13} className="nav-lock" aria-label="Locked" />}</a>;
   });
 }
 
 const workspaceHref = (id) => `/?workspace=${encodeURIComponent(id)}#overview`;
 
-function Sidebar({ company, route, count, mobile, setMobile, allowed, features, workspaces, addWorkspace }) {
+function Sidebar({ company, route, mobile, setMobile, allowed, features, workspaces, addWorkspace }) {
   const close = () => setMobile(false);
   return <>
     {mobile && <button className="mobile-overlay" onClick={() => setMobile(false)} aria-label="Close navigation" />}
@@ -56,9 +58,9 @@ function Sidebar({ company, route, count, mobile, setMobile, allowed, features, 
         </a>}
       <nav aria-label="Workspace navigation">
         <p>Workspace</p>
-        <Navigation items={['overview', 'transactions', 'analytics', 'runway']} {...{ route, count, allowed, features }} onNavigate={close} />
+        <Navigation items={['overview', 'transactions', 'analytics', 'runway']} {...{ route, allowed, features }} onNavigate={close} />
         <p>Management</p>
-        <Navigation items={['alerts', 'reports', 'settings']} {...{ route, count, allowed, features }} onNavigate={close} />
+        <Navigation items={['reports', 'settings']} {...{ route, allowed, features }} onNavigate={close} />
       </nav>
       {company.demo && <div className="feedback">
         <div className="demo-tip"><span className="demo-tip-icon"><Sparkles size={16} /></span><strong>Make it yours</strong><p>Create a workspace to track your company’s finances.</p><a href="#register" onClick={() => setMobile(false)}>Create workspace <ArrowUpRight size={14} /></a></div>
@@ -82,7 +84,7 @@ function Header({ route, user, company, count, logout, setMobile, showAlerts }) 
       {route === 'billing' ? <a href="#profile">Profile</a> : <a href="#overview">Workspace</a>}
       <ChevronRight size={14} /><strong>{workspacePages[route].label}</strong></div>
     <div className="top-actions">
-      {showAlerts && <a href="#alerts" className="icon-button notification" aria-label={count ? `${count} active alerts` : 'Alerts'}><Bell size={20} />{count > 0 && <i />}</a>}
+      {showAlerts && <a href="#alerts" className="icon-button notification" aria-current={route === 'alerts' ? 'page' : undefined} aria-label={count ? `${count} active alerts` : 'Alerts'}><Bell size={20} />{count > 0 && <i />}</a>}
       <div className="profile-control">
         <a href="#profile" className="profile" aria-label={`Open profile for ${user.name}`} aria-current={route === 'profile' ? 'page' : undefined} onClick={close}><Avatar user={user} /><span className="profile-name"><strong>{user.name}</strong><small>{user.role === 'admin' ? 'Admin' : user.role === 'finance' ? 'Finance team' : 'Viewer'}</small></span></a>
         <details className="profile-menu" ref={menu}>
@@ -207,7 +209,7 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     outsidePlan={Boolean(subscription?.access && !included)} requested={requestedPlan} refresh={refreshBilling} token={token}
     replace={replace} suggestedPlan={!token && isPlanUpgrade(subscription?.accessPlan, requestedPlan?.plan) ? requestedPlan.plan : null} />;
   else if (lockedRoute) content = <div className="panel panel-padding"><Empty title={workspacePages[route].label}>Included with Growth and Team.</Empty></div>;
-  else if (route === 'transactions') content = <Transactions company={company} version={version} canEdit={canEdit} open={setModal} activity={features.team} showUpgrade={showUpgrade} />;
+  else if (route === 'transactions') content = <Transactions key={token ?? 'ledger'} token={token} company={company} version={version} canEdit={canEdit} open={setModal} activity={features.team} showUpgrade={showUpgrade} />;
   else if (route === 'reports') content = <Reports company={company} version={version} passwordProtection={features.team} showUpgrade={showUpgrade} />;
   else if (route === 'settings') content = <Settings section={token} session={session} cash={stats.data?.cash} cashError={stats.error}
     replace={replace} refreshed={changed} notice={setToast} features={features} showUpgrade={showUpgrade} profile={profile} />;
@@ -216,14 +218,14 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   else if (!stats.data || (features.growth && !stats.data.trend)) content = <div className="panel"><Empty title="Loading workspace…" /></div>;
   else {
     const props = { stats: stats.data, company, months, setMonths, features, refreshing: stats.loading };
-    if (route === 'analytics') content = <Analytics {...props} />;
-    else if (route === 'runway') content = <Runway {...props} />;
+    if (route === 'analytics') content = <Analytics {...props} section={token} />;
+    else if (route === 'runway') content = <Runway {...props} section={token} version={version} canEdit={canEdit} changed={changed} notice={setToast} />;
     else if (route === 'alerts') content = <Alerts {...props} />;
     else content = <Dashboard {...props} canEdit={canEdit} open={setModal} edit={(record) => setModal({ kind: 'entry', record })} />;
   }
   const count = stats.data?.alerts?.length ?? 0;
   return <div className="app-shell">
-    <Sidebar {...{ company, route, count, mobile, setMobile, allowed, features }} workspaces={subscription?.access ? workspaces.data : null}
+    <Sidebar {...{ company, route, mobile, setMobile, allowed, features }} workspaces={subscription?.access ? workspaces.data : null}
       addWorkspace={() => { setMobile(false); setWorkspaceError(''); setModal({ kind: 'workspace' }); }} />
     <div className="workspace-main">
       <Header {...{ route, user, company, count, logout, setMobile }} showAlerts={allowed} />
@@ -231,7 +233,7 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     </div>
     {canEdit && modal?.kind === 'entry' && <EntryModal record={modal.record} company={company} close={() => setModal(null)} complete={complete} />}
     {canEdit && modal?.kind === 'import' && <ImportModal close={() => setModal(null)} complete={complete} />}
-    {canEdit && modal?.kind === 'bank-import' && <BankImportModal company={company} close={() => setModal(null)} complete={complete} />}
+    {canEdit && modal?.kind === 'bank-import' && <BankImportModal Breakdown={TransactionBreakdown} company={company} initialAccount={modal.account} pending={modal.pending} close={() => setModal(null)} complete={complete} />}
     {allowed && modal?.kind === 'workspace' && <Modal title="Add workspace" description="Create a separate workspace under your organization’s subscription." close={() => { if (!addingWorkspace) setModal(null); }}>
       <form className="form-stack" onSubmit={createWorkspace}>
         <label>Workspace name<input name="name" autoComplete="organization" maxLength={80} required /></label>

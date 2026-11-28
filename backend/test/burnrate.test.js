@@ -6,6 +6,7 @@ import ExcelJS from 'exceljs';
 import mongoose from 'mongoose';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { createApp } from '../src/app.js';
+import { buildSuggestions, prioritizeSuggestions } from '../../frontend/src/insight-suggestions.js';
 import { monthStart, project, summarize } from '../src/analytics.js';
 import { databaseModels } from '../src/database.js';
 import { Company, EmailDelivery, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from '../src/models.js';
@@ -1090,4 +1091,152 @@ test('BurnRate MCP tokens authenticate read-only tools for the issuing workspace
   assert.equal((await post(otherOpenai.url, otherOpenai.token, call)).status, 200);
   assert.equal((await post(anthropic.url, anthropic.token, call)).status, 200);
   assert.notEqual((await admin.request(path, 201, 'POST')).token, openai.token);
+});
+
+test('guided sample import previews a forecast range and resolves a pending overlap without counting it twice', async () => {
+  const client = new Client();
+  await client.request('/auth/demo', 201, 'POST', {});
+  const bank = await client.request('/bank', 200);
+  const account = bank.accounts[0];
+  const starting = await client.request('/analytics', 200);
+  assert.equal(starting.cash.source, 'accounts');
+  assert.equal(starting.cash.balance, 28_450_000);
+  const date = starting.asOf;
+  const request = {
+    account: account.id, period: { start: date, end: date },
+    records: [
+      { date, description: 'Card processing adjustment', type: 'expense', amount: '15000.00', category: 'Bank fees' },
+      { date, description: 'Software tools', type: 'expense', amount: '1200.00', category: 'Software' },
+    ],
+    evidence: [{ reference: '', balance: null }, { reference: '', balance: null }],
+  };
+  const preview = await client.request('/bank/preview', 200, 'POST', request);
+  assert.deepEqual(preview.statuses.map(({ kind }) => kind), ['review', 'new']);
+  assert.equal(preview.impact.range.cashHigh, starting.cash.balance - 120_000);
+  assert.equal(preview.impact.range.cashLow, starting.cash.balance - 1_620_000);
+  assert.equal(preview.impact.range.stable, false);
+  assert.equal(preview.impact.effects[0].changesRunway, true);
+  const mismatch = await client.request('/bank/import', 409, 'POST', { ...request, choices: { 0: 'new' }, checksum: preview.checksum });
+  assert.equal(mismatch.code, 'RECHECK_STATEMENT');
+  assert.deepEqual(await client.request('/bank/import', 200, 'POST', { ...request, checksum: preview.checksum }),
+    { imported: 1, skipped: 0, pending: 1 });
+  const after = await client.request('/bank', 200);
+  const pending = after.accounts[0].pending;
+  assert.equal(pending.length, 1);
+  assert.equal((await client.request('/analytics', 200)).bankPending, 1);
+  const review = { account: account.id, reviewIds: [pending[0].id], choices: { 0: 'duplicate' } };
+  const marked = await client.request('/bank/preview', 200, 'POST', review);
+  assert.deepEqual(await client.request('/bank/import', 200, 'POST', { ...review, checksum: marked.checksum }),
+    { imported: 0, skipped: 1, pending: 0 });
+  assert.equal((await client.request('/bank', 200)).accounts[0].pending.length, 0);
+  const resolved = await client.request('/analytics', 200);
+  assert.equal(resolved.bankPending, 0);
+  assert.equal(resolved.cash.balance, starting.cash.balance - 120_000);
+});
+
+test('a confirmed statement balance starts account cash without suppressing repeated same-day payments', async () => {
+  const client = await register('StatementCash');
+  const account = await client.request('/bank/accounts', 201, 'POST', { name: 'Checking' });
+  const records = [1, 2].map(() => ({ date, description: 'Daily charge', type: 'expense', amount: '5.00', category: 'Bank fees' }));
+  const input = { account: account.id, period: { start: date, end: date }, closing: { date, amount: '90.00' }, records,
+    evidence: [{ balance: 9500 }, { balance: 9000 }] };
+  const preview = await client.request('/bank/preview', 200, 'POST', input);
+  assert.equal(preview.impact.range.cashLow, 9000);
+  assert.deepEqual(await client.request('/bank/import', 200, 'POST', { ...input, checksum: preview.checksum }),
+    { imported: 2, skipped: 0, pending: 0 });
+  const stats = await client.request('/analytics', 200);
+  assert.equal(stats.cash.balance, 9000);
+  assert.equal(stats.current.expense, 1000);
+  const overlap = { account: account.id, period: input.period, records: [records[1]], evidence: [input.evidence[1]] };
+  const repeated = await client.request('/bank/preview', 200, 'POST', overlap);
+  assert.equal(repeated.statuses[0].kind, 'duplicate');
+  await client.request('/bank/import', 200, 'POST', { ...overlap, checksum: repeated.checksum });
+  assert.equal((await client.request('/analytics', 200)).current.expense, 1000);
+});
+
+test('the sample provides weekly history, named scenarios and a payment that can be linked to its actual', async () => {
+  const client = new Client();
+  await client.request('/auth/demo', 201, 'POST', {});
+  const plan = await client.request('/planning', 200);
+  assert.equal(plan.forecast.weeks.length, 13);
+  assert.equal(plan.history.length, 2);
+  assert.equal(plan.variants.length, 2);
+  assert.ok(plan.forecast.firstBelow);
+  assert.ok(plan.variants.find(({ name }) => name === 'Hire a developer').runway.months < plan.baseline.months);
+  const payment = plan.payments.find(({ description }) => description === 'Figma subscription');
+  const { matches } = await client.request(`/planning/payments/${payment.id}/matches?occurrence=${payment.date}`, 200);
+  assert.ok(matches.length > 0);
+  await client.request(`/planning/payments/${payment.id}/clear`, 200, 'POST', { occurrence: payment.date, transaction: matches[0].id });
+  const next = await client.request('/planning', 200);
+  assert.ok(!next.forecast.weeks.flatMap(({ items }) => items).some(({ id }) => id === payment.id));
+  assert.equal(next.cash.balance, plan.cash.balance);
+  assert.equal(next.forecast.closing, plan.forecast.closing + 24_000);
+  await client.request(`/planning/payments/${payment.id}/clear/${payment.date}`, 200, 'DELETE');
+  assert.equal((await client.request('/planning', 200)).forecast.closing, plan.forecast.closing);
+});
+
+test('transaction insights use the full ledger, match comparable days, and change when operating facts change', async () => {
+  const businessDate = new Date('2026-03-31T12:00:00Z');
+  const company = await Company.create({
+    name: 'Insight fixtures', currency: 'INR', cashCents: 2_000_000, cashAsOf: new Date('2026-03-30'),
+  });
+  const record = (date, type, category, cents, description, fields = {}) => ({
+    company: company._id, date: new Date(date), type, category, cents, description, ...fields,
+  });
+  const [old] = await Entry.insertMany([
+    record('2024-01-15', 'income', 'Services', 250_000, 'Early consulting receipt'),
+    ...['2025-12', '2026-01', '2026-02', '2026-03'].flatMap((month, index) => [
+      record(`${month}-10`, 'income', 'Sales', 300_000 + index * 20_000, 'Project milestone'),
+      record(`${month}-12`, 'expense', 'Software', 90_000, 'Cloud license'),
+      record(`${month}-16`, 'expense', 'Payroll', 80_000, 'Payroll'),
+    ]),
+    record('2026-03-30', 'expense', 'Marketing', 40_000, 'Month-end campaign'),
+    record('2026-03-22', 'income', fundingCategory, 1_000_000, 'Fundraising proceeds'),
+    record('2026-03-22', 'expense', transferCategory, 400_000, 'Transfer out'),
+    record('2026-03-22', 'expense', 'Other', 50_000, 'Excluded adjustment', { excludeFromBurn: true }),
+    record('2026-03-22', 'expense', 'Other', 9_000_000, 'Deleted', { deletedAt: businessDate }),
+    record('2026-04-01', 'expense', 'Other', 9_000_000, 'Future'),
+  ]);
+  const metrics = await summarize(company, 3, businessDate, true);
+  const facts = metrics.insights;
+  assert.equal(facts.scope.first, '2024-01-15');
+  assert.equal(facts.scope.count, 17);
+  assert.equal(facts.scope.operating.count, 14);
+  assert.equal(facts.scope.operating.income, 1_570_000);
+  assert.equal(facts.selected.totals.income, 1_020_000);
+  assert.equal(facts.comparable.day, 28);
+  assert.equal(facts.month.expense, 210_000);
+  assert.equal(facts.comparable.current.expense, 170_000);
+  assert.equal(facts.comparable.previous.expense, 170_000);
+  assert.equal(facts.selected.exclusions.funding.income, 1_000_000);
+  assert.equal(facts.exclusions.transfer.expense, 400_000);
+  assert.equal(facts.exclusions.excluded.expense, 50_000);
+  assert.equal(facts.selected.largestReceipt.description, 'Project milestone');
+  assert.equal(facts.selected.largestReceipt.cents, 360_000);
+  assert.ok(facts.repeated.some(({ description, total }) => description === 'Cloud license' && total === 270_000));
+  const options = { currency: 'INR' };
+  const before = buildSuggestions(metrics, options);
+  assert.equal(before[0].tone, 'positive');
+  assert.match(before[0].title, /model a small expansion/);
+  assert.equal(buildSuggestions({ ...metrics, bankPending: 1 }, options)[0].tone, 'watch');
+  assert.equal(buildSuggestions({ ...metrics, cash: { ...metrics.cash, reconciledAsOf: null } }, options)[0].tone, 'watch');
+  const detailed = buildSuggestions(metrics, { ...options, detailed: true });
+  assert.equal(prioritizeSuggestions(detailed).length, 5);
+  assert.equal(prioritizeSuggestions(detailed)[0].key, 'cash');
+  assert.ok(detailed.some(({ key }) => key === 'history'));
+  assert.ok(detailed.some(({ key, title }) => key === 'repeat-expense' && title.includes('Cloud license')));
+  assert.match(decodeURIComponent(before.find(({ key }) => key === 'receipt').href), /entry=[a-f0-9]{24}/);
+
+  await Entry.create(record('2026-03-15', 'expense', 'Infrastructure', 400_000, 'Unexpected server charges'));
+  const after = buildSuggestions(await summarize(company, 3, businessDate, true), options);
+  assert.equal(after[0].tone, 'risk');
+  assert.ok(after.some(({ key, detail }) => key === 'comparison' && detail.includes('Infrastructure')));
+  assert.ok(!after.some(({ title }) => title.includes('model a small expansion')));
+
+  const client = await clientFor(company, 'insight-evidence', 'finance');
+  const entry = await client.request(`/transactions?entry=${old.id}`, 200);
+  assert.equal(entry.total, 1);
+  assert.equal(entry.records[0].description, 'Early consulting receipt');
+  const unrelated = await clientFor(await Company.create({ name: 'Unrelated ledger' }), 'insights-isolated', 'finance');
+  assert.equal((await unrelated.request(`/transactions?entry=${old.id}`, 200)).total, 0);
 });

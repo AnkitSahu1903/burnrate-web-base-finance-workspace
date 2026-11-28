@@ -1,9 +1,9 @@
-import { ArrowDownToLine, ChevronLeft, ChevronRight, CircleCheck, Edit3, FileUp, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { ArrowDownToLine, ChevronLeft, ChevronRight, Edit3, FileUp, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { expenseCategories, incomeCategories } from '../../shared/constants.js';
 import { nonOperatingCategories } from '../../shared/finance.js';
-import { fallbackCategory } from '../../shared/transaction-category.js';
 import { api, cashFlowLabel, dateLabel, money, signedMoney, today, useData } from './api.js';
+import { BankAccounts } from './bank-review.jsx';
 import { CategoryIcon, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
 
 export function Ledger({ records, currency, canEdit, open }) {
@@ -43,17 +43,48 @@ export function TransactionBreakdown({ rows, currency, title, description }) {
   </section>;
 }
 
-export function Transactions({ company, version, canEdit, open, activity = true, showUpgrade }) {
-  const [q, setQ] = useState('');
-  const [type, setType] = useState('');
-  const [category, setCategory] = useState('');
+function transactionFilters(token, company) {
+  let params;
+  try {
+    params = new URLSearchParams(decodeURIComponent(token ?? ''));
+  } catch {
+    params = new URLSearchParams();
+  }
+  const type = ['income', 'expense'].includes(params.get('type')) ? params.get('type') : '';
+  const category = params.get('category');
+  const categories = type === 'income' ? incomeCategories : type === 'expense' ? expenseCategories : [...expenseCategories, ...incomeCategories];
+  const date = (key) => {
+    const value = params.get(key) ?? '';
+    const parsed = new Date(value);
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(+parsed) &&
+      parsed.toISOString().slice(0, 10) === value && value >= '1900-01-01' && value <= today(company) ? value : '';
+  };
+  const from = date('from');
+  const to = date('to');
+  const entry = params.get('entry') ?? '';
+  return {
+    q: (params.get('q') ?? '').slice(0, 120), type, category: categories.includes(category) ? category : '',
+    entry: /^[0-9a-f]{24}$/i.test(entry) ? entry : '', range: from && to && from > to ? { from: '', to: '' } : { from, to },
+  };
+}
+
+export function Transactions({ company, token, version, canEdit, open, activity = true, showUpgrade }) {
+  const [initial] = useState(() => transactionFilters(token, company));
+  const [q, setQ] = useState(initial.q);
+  const [type, setType] = useState(initial.type);
+  const [account, setAccount] = useState('');
+  const [category, setCategory] = useState(initial.category);
+  const [entry, setEntry] = useState(initial.entry);
   const [page, setPage] = useState(1);
-  const [range, setRange] = useState({ from: '', to: '' });
+  const [range, setRange] = useState(initial.range);
   const [showActivity, setShowActivity] = useState(false);
+  const bank = useData('/bank', version);
   const history = useData(activity && showActivity ? '/transactions/activity' : null, version);
   const query = new URLSearchParams({ page, size: 15 });
   if (q.trim()) query.set('q', q.trim());
   if (type) query.set('type', type);
+  if (account) query.set('account', account);
+  if (entry) query.set('entry', entry);
   if (category) query.set('category', category);
   Object.entries(range).forEach(([key, value]) => { if (value) query.set(key, value); });
   const { data, loading, error } = useData(`/transactions?${query}`, version);
@@ -62,7 +93,7 @@ export function Transactions({ company, version, canEdit, open, activity = true,
   useEffect(() => {
     if (!loading && data?.page === page && page > pages) setPage(pages);
   }, [data, loading, page, pages]);
-  const filter = (setter) => (e) => { setter(e.target.value); setPage(1); };
+  const filter = (setter) => (e) => { setter(e.target.value); setEntry(''); setPage(1); };
   const choices = [...new Set([...(type !== 'income' ? expenseCategories : []), ...(type !== 'expense' ? incomeCategories : [])])];
   const fields = { description: 'Description', category: 'Category', type: 'Type', date: 'Date', cents: 'Amount', notes: 'Notes', excludeFromBurn: 'Exclude from burn' };
   const auditValue = (key, value) => value == null || value === '' ? '—' : key === 'cents' ? money(value, company.currency) :
@@ -77,13 +108,19 @@ export function Transactions({ company, version, canEdit, open, activity = true,
         <button className="button primary" onClick={() => open({ kind: 'entry' })}><Plus size={18} /> Add transaction</button>
       </>}
     </PageTitle>
+    <BankAccounts data={bank.data} {...{ company, canEdit, open }} />
     <section className="panel ledger-panel">
+      {token && <div className="panel-padding insight-ledger-note"><span>{entry ? 'Showing the transaction linked from an insight.' : 'Filters from the insight are applied.'}</span>
+        <a className="text-link" href="#transactions">Clear insight filters</a></div>}
       <div className="filters">
         <label className="search-field"><Search size={17} /><input value={q} maxLength={120} onChange={filter(setQ)} aria-label="Search transactions" placeholder="Search transactions" /></label>
         <select aria-label="Transaction type" value={type} onChange={(e) => { filter(setType)(e); setCategory(''); }}><option value="">All types</option><option value="expense">Expenses</option><option value="income">Income</option></select>
         <select aria-label="Category" value={category} onChange={filter(setCategory)}><option value="">All categories</option>{choices.map((name) => <option key={name}>{name}</option>)}</select>
-        <label className="date-filter">From<input aria-label="From date" type="date" value={range.from} onChange={(e) => { setRange({ ...range, from: e.target.value }); setPage(1); }} /></label>
-        <label className="date-filter">To<input aria-label="To date" type="date" value={range.to} onChange={(e) => { setRange({ ...range, to: e.target.value }); setPage(1); }} /></label>
+        {bank.data?.accounts.length > 0 && <select aria-label="Bank account" value={account} onChange={filter(setAccount)}>
+          <option value="">All accounts</option>{bank.data.accounts.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select>}
+        <label className="date-filter">From<input aria-label="From date" type="date" value={range.from} onChange={(e) => { setRange({ ...range, from: e.target.value }); setEntry(''); setPage(1); }} /></label>
+        <label className="date-filter">To<input aria-label="To date" type="date" value={range.to} onChange={(e) => { setRange({ ...range, to: e.target.value }); setEntry(''); setPage(1); }} /></label>
       </div>
       {totals && <div className="transaction-totals" aria-label="Totals across matching transactions" aria-busy={loading}>
         <div><span>Operating income</span><strong>{money(totals.income, company.currency)}</strong></div>
@@ -94,7 +131,7 @@ export function Transactions({ company, version, canEdit, open, activity = true,
       {error ? <div className="panel-padding"><ErrorBox>{error}</ErrorBox></div> : loading && !data ? <Empty title="Loading transactions…" /> : (
         <Ledger records={data?.records} currency={company.currency} canEdit={canEdit} open={(record) => open({ kind: 'entry', record })} />
       )}
-      <div className="pagination"><span>{data?.total ?? 0} transactions</span><div><button className="icon-button" onClick={() => setPage(page - 1)} disabled={page <= 1 || loading} aria-label="Previous page"><ChevronLeft size={18} /></button><span>Page {page} of {Math.max(pages, page)}</span><button className="icon-button" onClick={() => setPage(page + 1)} disabled={page >= pages || loading} aria-label="Next page"><ChevronRight size={18} /></button></div></div>
+      <div className="pagination"><span>{data?.total ?? 0} {data?.total === 1 ? 'transaction' : 'transactions'}</span><div><button className="icon-button" onClick={() => setPage(page - 1)} disabled={page <= 1 || loading} aria-label="Previous page"><ChevronLeft size={18} /></button><span>Page {page} of {Math.max(pages, page)}</span><button className="icon-button" onClick={() => setPage(page + 1)} disabled={page >= pages || loading} aria-label="Next page"><ChevronRight size={18} /></button></div></div>
     </section>
     {activity && showActivity && <Modal title="Transaction activity" description="The 50 most recent recorded changes, including deleted transactions." close={() => setShowActivity(false)}>
       <ErrorBox>{history.error}</ErrorBox>
@@ -119,10 +156,13 @@ export function EntryModal({ record, company, close, complete }) {
   const [confirm, setConfirm] = useState(false);
   const options = type === 'expense' ? expenseCategories : incomeCategories;
   const automaticExclusion = nonOperatingCategories.includes(category);
-  const closingDate = company.cashAsOf?.slice(0, 10);
+  const { data: bank } = useData('/bank');
+  const [account, setAccount] = useState(record?.bankAccount ?? '');
+  const closingDate = bank?.workspaceBalance === false ? bank.accounts.find(({ id }) => id === account)?.asOf :
+    company.cashAsOf?.slice(0, 10);
   const cashImpact = closingDate && date <= closingDate ?
-    `This transaction updates the bank cash reserve. The statement-adjusted estimate uses the closing balance from ${dateLabel(closingDate)} for this date.` :
-    type === 'income' ? 'Income increases the bank cash reserve.' : 'Expenses reduce the bank cash reserve.';
+    `Cash on hand uses the closing balance from ${dateLabel(closingDate)}. This transaction still appears in your recorded cash movement.` :
+    type === 'income' ? 'Income increases recorded cash.' : 'Expenses reduce recorded cash.';
 
   async function mutate(method, body) {
     setBusy(true);
@@ -149,6 +189,9 @@ export function EntryModal({ record, company, close, complete }) {
           <label>Amount ({company.currency})<input type="number" name="amount" min="0.01" max="999999999999.99" step="0.01" required placeholder="0.00" defaultValue={record ? (record.cents / 100).toFixed(2) : ''} /></label>
           <label>Date<input type="date" name="date" min="1900-01-01" max={today(company)} value={date} onChange={(event) => setDate(event.target.value)} required /></label>
         </div>
+        {bank?.accounts.length > 0 && <label>Bank account<select name="bankAccount" value={account} onChange={(event) => setAccount(event.target.value)}>
+          <option value="">Unassigned</option>{bank.accounts.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select></label>}
         {date && <p>{cashImpact}</p>}
         <label className="checkbox-label"><input type="checkbox" checked={excludeFromBurn || automaticExclusion} disabled={automaticExclusion} onChange={(event) => setExcludeFromBurn(event.target.checked)} /> Exclude from operating burn and runway</label>
         {automaticExclusion && <p>This category counts toward cash movement and is excluded from operating burn and runway.</p>}
@@ -191,132 +234,6 @@ export function ImportModal({ close, complete }) {
       <label className="checkbox-label"><input type="checkbox" checked={newBatch} onChange={(event) => setNewBatch(event.target.checked)} /> Import as a new batch if this file represents separate payments</label>
       <ErrorBox>{error}</ErrorBox>
       <div className="modal-actions"><button type="button" className="button secondary" onClick={close}>Cancel</button><button className="button primary" disabled={busy}>{busy ? 'Importing…' : 'Import CSV'}</button></div>
-    </form>
-  </Modal>;
-}
-
-export function BankImportModal({ company, close, complete }) {
-  const [file, setFile] = useState(null);
-  const [password, setPassword] = useState('');
-  const [needsPassword, setNeedsPassword] = useState(false);
-  const [validation, setValidation] = useState(null);
-  const [visibleIssues, setVisibleIssues] = useState(25);
-  const [error, setError] = useState('');
-  const [working, setWorking] = useState('');
-  const issues = validation?.issues ?? [];
-  const records = validation?.records ?? [];
-  const approved = records.length > 0;
-  const categories = new Map();
-  let reviewCount = 0;
-  for (const { type, category, amount } of records) {
-    const key = `${type}:${category}`;
-    const group = categories.get(key) ?? { type, name: category, cents: 0, count: 0 };
-    group.cents += Math.round(Number(amount) * 100);
-    group.count++;
-    categories.set(key, group);
-    if (category === fallbackCategory(type)) reviewCount++;
-  }
-
-  function changeCategory(index, category) {
-    setValidation((current) => ({ ...current, records: current.records.map((record, row) => row === index ? { ...record, category } : record) }));
-  }
-
-  async function checkFile(selectedFile, pdfPassword) {
-    setWorking('checking');
-    setError('');
-    try {
-      const { bankTransactions, readBankFile } = await import('./bank-import.js');
-      const source = await readBankFile(selectedFile, pdfPassword);
-      setValidation(bankTransactions(source, company));
-      setNeedsPassword(false);
-      setPassword('');
-    } catch (failure) {
-      setNeedsPassword(failure.name === 'BankPdfPasswordError');
-      setError(failure.message);
-    } finally {
-      setWorking('');
-    }
-  }
-
-  function selectFile(event) {
-    const selected = event.target.files?.[0];
-    setFile(selected);
-    setPassword('');
-    setNeedsPassword(false);
-    setValidation(null);
-    setVisibleIssues(25);
-    setError('');
-    if (selected) checkFile(selected);
-  }
-
-  async function submit(event) {
-    event.preventDefault();
-    if (working) return;
-    if (needsPassword) { await checkFile(file, password); return; }
-    if (!approved) return;
-    setWorking('saving');
-    setError('');
-    try {
-      const { imported, skipped } = await api('/transactions/import/bank', { method: 'POST', body: { records } });
-      complete(`Imported ${imported} transaction${imported === 1 ? '' : 's'}.${skipped ? ` Skipped ${skipped} already imported.` : ''}`);
-    } catch (failure) {
-      setError(failure.status === 413 ? 'These transactions are too large for one import. Export a shorter date range and try again.' : failure.message);
-    } finally {
-      setWorking('');
-    }
-  }
-
-  return <Modal title={approved ? 'Review bank transactions' : 'Import bank file'}
-    description={approved ? file.name : `Upload a bank statement, transaction sheet, or balance sheet with transaction details in ${company.currency}.`}
-    className={approved ? 'bank-import-preview' : undefined} close={() => { if (working !== 'saving') close(); }}>
-    <form className="form-stack" onSubmit={submit}>
-      <label>Bank file<input type="file" accept=".csv,.xlsx,.pdf,text/csv,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        disabled={Boolean(working)} onChange={selectFile} /><small>PDF, Excel (.xlsx), or CSV · Up to 5 MB and 1,000 transactions</small></label>
-      {needsPassword && <label>PDF password<input type="password" autoComplete="off" required value={password} disabled={Boolean(working)}
-        onChange={(event) => setPassword(event.target.value)} /><small>The password is used in your browser to open the file.</small></label>}
-      <div className="bank-validation-status" role="status">
-        {working === 'checking' && <p className="form-note">Analyzing transactions…</p>}
-        {approved && <div className="bank-approval"><CircleCheck size={18} aria-hidden="true" /><div>
-          <strong>{records.length} {records.length === 1 ? 'transaction' : 'transactions'} ready for review</strong>
-          {validation.skipped > 0 && <p>Skipped {validation.skipped} zero-amount {validation.skipped === 1 ? 'row' : 'rows'}.</p>}
-        </div></div>}
-      </div>
-      {issues.length > 0 && <div className="bank-file-issues">
-        <ErrorBox>File needs corrections. {issues.length} {issues.length === 1 ? 'issue' : 'issues'} found.</ErrorBox>
-        <ol className="bank-issue-list" tabIndex={0} aria-label="File validation issues">
-          {issues.slice(0, visibleIssues).map(({ location, field, message }, index) => <li key={index}>
-            {location && <strong>{location}{field && ` · ${field}`}</strong>}
-            <span>{message}</span>
-          </li>)}
-        </ol>
-        {issues.length > visibleIssues && <button type="button" className="text-link" onClick={() => setVisibleIssues(visibleIssues + 25)}>
-          Show {Math.min(25, issues.length - visibleIssues)} more issues
-        </button>}
-      </div>}
-      {approved && <>
-        <TransactionBreakdown rows={[...categories.values()]} currency={company.currency} title="File summary" description="Totals across the transactions below" />
-        {reviewCount > 0 && <p>Review {reviewCount} {reviewCount === 1 ? 'transaction' : 'transactions'} in Other or Other income.</p>}
-        <div className="table-scroll bank-preview-table" tabIndex={0} role="region" aria-label="Extracted transactions">
-          <table><thead><tr><th>Transaction</th><th>Category</th><th className="numeric">Amount</th></tr></thead>
-            <tbody>{records.map(({ date, description, notes, type, amount, category }, index) => <tr key={index}>
-              <td><div className="table-description"><span>{description}<small>{dateLabel(date)}{notes && ` · ${notes}`}</small></span></div></td>
-              <td><select aria-label={`Category for ${description}, row ${index + 1}`} value={category} disabled={Boolean(working)}
-                onChange={(event) => changeCategory(index, event.target.value)}>
-                {(type === 'income' ? incomeCategories : expenseCategories).map((name) => <option key={name}>{name}</option>)}
-              </select></td>
-              <td className={`numeric amount ${type === 'income' ? 'positive' : ''}`}>{type === 'income' ? '+' : '−'}{money(Math.round(Number(amount) * 100), company.currency, 2)}</td>
-            </tr>)}</tbody>
-          </table>
-        </div>
-        {validation.assumedDateOrder && <p>Dates that could be read in two ways use your workspace convention ({validation.assumedDateOrder === 'mdy' ? 'month/day/year' : 'day/month/year'}).</p>}
-      </>}
-      {!file && <p>Opening balances, closing balances, and totals are skipped. For scanned PDFs, use the bank’s Excel or CSV export.</p>}
-      <ErrorBox>{error}</ErrorBox>
-      <div className="modal-actions">
-        <button type="button" className="button secondary" disabled={working === 'saving'} onClick={close}>Cancel</button>
-        {needsPassword && <button className="button primary" disabled={Boolean(working) || !password}>{working === 'checking' ? 'Checking PDF…' : 'Unlock PDF'}</button>}
-        {approved && <button className="button primary" disabled={Boolean(working)}>{working === 'saving' ? 'Importing…' : 'Import transactions'}</button>}
-      </div>
     </form>
   </Modal>;
 }
