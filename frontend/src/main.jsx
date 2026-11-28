@@ -15,6 +15,7 @@ import './styles.css';
 import './motion.css';
 import './native.css';
 
+const privacyPage = { path: '/privacy', label: 'Privacy policy', Content: PrivacyPage };
 const Workspace = lazy(() => import('./workspace.jsx'));
 const authRoutes = ['login', 'register', 'invite', 'verify', 'verify-trial', 'forgot', 'reset', 'google-setup'];
 const readLocation = () => {
@@ -197,7 +198,7 @@ function ConnectionStatus() {
 }
 
 if (native) document.documentElement.classList.add('native-app');
-createRoot(document.getElementById('root')).render(<>{native && <ConnectionStatus />}{!native && /^\/privacy\/?$/.test(window.location.pathname) ? <PrivacyPage /> : <App />}</>);
+createRoot(document.getElementById('root')).render(<>{native && <ConnectionStatus />}{!native && /^\/privacy\/?$/.test(window.location.pathname) ? <MarketingLayout page={privacyPage} signupHref="/pricing" /> : <App />}</>);
 if (!native && import.meta.env.PROD && 'serviceWorker' in navigator) {
   void navigator.serviceWorker.register('/burnrate-sw.js').catch(() => {});
 }

@@ -1,6 +1,6 @@
 import { trialHref } from '../../../shared/billing.js';
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowRight, ChartNoAxesCombined, Check, Users, Wallet } from 'lucide-react';
+import { ChartNoAxesCombined, Check, Users, Wallet } from 'lucide-react';
 import { MarketingFaq } from './FaqPage.jsx';
 import { OrbitRings } from './MarketingGraphics.jsx';
 import { planComparison, planPrice, plans, seatLimit } from './pricing.js';
@@ -44,7 +44,7 @@ function PlanCard({ plan, billing }) {
       <p><strong>{planPrice(plan[billing])}</strong> <span>/ user / month</span></p>
       <p>{planPrice(billedPrice)} per user, billed {billing} after the trial</p>
     </div>
-    <a className="landing-button pricing-card-action" href={trialHref({ plan: plan.id, cycle: billing })} aria-label={`Start with the Free Trial for ${plan.name}`}>Start with the Free Trial<ArrowRight size={16} aria-hidden="true" /></a>
+    <a className="landing-button pricing-card-action" href={trialHref({ plan: plan.id, cycle: billing })} aria-label={`Start with the Free Trial for ${plan.name}`}>Start with the Free Trial</a>
     <div className="pricing-card-features">
       <p className="pricing-trial-label"><Check size={15} aria-hidden="true" /> 7-day free trial · ₹0 today</p>
       <h3>{plan.includes}</h3>
@@ -109,7 +109,7 @@ export function PricingPage() {
       <div className="pricing-grid">{plans.map((plan) => <PlanCard key={plan.id} plan={plan} billing={billing} />)}</div>
       <div className="pricing-plan-notes" data-reveal>
         <p>Prices are in INR per user in each workspace. Applicable GST is extra.</p>
-        <a className="pricing-text-link" href="#compare-plans">Compare all features <ArrowDown size={17} aria-hidden="true" /></a>
+        <a className="pricing-text-link" href="#compare-plans">Compare all features</a>
       </div>
     </section>
     <PlanComparison />
@@ -123,7 +123,7 @@ export function PricingOverview({ trialEnabled }) {
       <div className="pricing-overview-copy" data-reveal>
         <h2 id="pricing-overview-title">Plans for <span className="landing-heading-accent">your workspace</span></h2>
         <p>{trialEnabled ? 'Start with a seven-day free trial on any plan.' : 'Compare plans for founders and finance teams.'}</p>
-        <a className="landing-button" href="/pricing">View pricing <ArrowRight size={17} aria-hidden="true" /></a>
+        <a className="landing-button" href="/pricing">View pricing</a>
       </div>
       <div className="pricing-overview-plans" data-reveal>
         <dl>{plans.map(({ id, name, yearly, recommended }) => <div key={id} data-recommended={recommended || undefined}>

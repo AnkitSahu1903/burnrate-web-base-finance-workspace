@@ -15,9 +15,9 @@ const spendStops = spendMix.map(([, share, color]) => {
 }).join(', ');
 
 const workspaceFeatures = [
-  { Icon: Wallet, title: 'Reconcile your', accent: 'cash balance', description: 'Review overlapping statements, confirm a closing balance for each account, and see which disputed payments could change your estimated runway.' },
+  { id: 'cash-balances', Icon: Wallet, title: 'Reconcile your', accent: 'cash balance', description: 'Review overlapping statements, confirm a closing balance for each account, and see which disputed payments could change your estimated runway.' },
   { Icon: Bell, title: 'Plan runway and', accent: 'get alerts', description: 'Schedule receipts and bills, see your projected cash over 13 weeks, and compare saved scenarios. Review weekly runway changes or set a low-runway alert.' },
-  { Icon: FileSpreadsheet, title: 'Export and share', accent: 'financial reports', description: 'Download PDF or Excel reports for one, two, or three months, or all records. Reports include operating totals, spending by category, and the matching transactions.' },
+  { id: 'finance-reports', Icon: FileSpreadsheet, title: 'Export and share', accent: 'financial reports', description: 'Download PDF or Excel reports for one, two, or three months, or all records. Reports include operating totals, spending by category, and the matching transactions.' },
   { Icon: Users, title: 'Manage team access', accent: 'and activity', description: 'Invite admins, finance members, and viewers with role-based permissions. See who added, edited, imported, or deleted a transaction in the activity log.' },
 ];
 const featureHighlights = [
@@ -33,14 +33,14 @@ export function FeaturesPage({ overview = false }) {
       <div className="landing-feature-orbits" aria-hidden="true" data-motion><OrbitRings /></div>
       <div className="landing-wrap">
         <div className="landing-section-heading" data-reveal>
-          {overview ? <p className="landing-kicker">Inside BurnRate</p> : null}
+          <p className="landing-kicker">{overview ? 'Inside BurnRate' : 'Product features'}</p>
           <Title className={overview ? undefined : 'landing-page-title'} id="landing-features-title">
             {overview ? 'From daily expenses to' : 'Features for your'} <span className="landing-heading-accent">{overview ? 'your next decision' : 'finance workflow'}</span>
           </Title>
           <p>Bring your ledger, cash balance, and runway forecast into one workspace.</p>
         </div>
         <div className="landing-feature-grid">
-          <article className="landing-feature" data-reveal>
+          <article className="landing-feature" id={overview ? undefined : 'expense-tracking'} data-reveal>
             <span className="landing-feature-icon"><ChartNoAxesCombined size={21} /></span>
             <CardTitle>See where <span className="landing-heading-accent">your money goes</span></CardTitle>
             <p>{overview ? 'Compare income with expenses over time. Break down operating spend by category to see what drives your burn.' : 'Compare monthly income and expenses, track net operating cash flow, and see which spending categories contribute most to your burn.'}</p>
@@ -58,7 +58,7 @@ export function FeaturesPage({ overview = false }) {
               <li><span><Wallet size={16} /></span><div>Client payment<small>Operating income</small></div><strong>+$4,800</strong></li>
             </ul>
           </article>
-          {(overview ? featureHighlights : workspaceFeatures).map(({ Icon, title, accent, description }) => <article className="landing-feature landing-feature-compact" key={title} data-reveal>
+          {(overview ? featureHighlights : workspaceFeatures).map(({ id, Icon, title, accent, description }) => <article className="landing-feature landing-feature-compact" id={id} key={title} data-reveal>
             <span className="landing-feature-icon"><Icon size={21} /></span>
             <div><CardTitle>{title} <span className="landing-heading-accent">{accent}</span></CardTitle><p>{description}</p></div>
           </article>)}
