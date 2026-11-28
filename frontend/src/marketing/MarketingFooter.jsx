@@ -3,6 +3,8 @@ import { shortMoney } from '../api.js';
 import { Brand } from '../ui.jsx';
 import { sample, sampleForecast } from './sample.js';
 
+const checkpointMonths = [0, .25, .5, .75, 1].map((fraction) => sampleForecast.months * fraction);
+
 function scrollToLandingTop(event) {
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -42,17 +44,22 @@ export function MarketingFooter({ hasSession, page, pages, signupHref }) {
           <div><dt>Monthly net burn</dt><dd>{shortMoney(sampleForecast.net, 'USD')}</dd></div>
           <div><dt>Cash runway</dt><dd>{sampleForecast.months} <small>months</small></dd></div>
         </dl>
-        <div className="landing-footer-trend" aria-hidden="true">
-          <div className="landing-footer-plot">
-            <span className="landing-footer-trace" />
-            <span className="landing-footer-marker" />
-          </div>
-          <div className="landing-footer-axis"><span>Today</span><span>Month {sampleForecast.months}</span></div>
-        </div>
+        <ol className="landing-footer-plot" role="list" aria-label="Projected cash balance">
+          {checkpointMonths.map((month, index) => {
+            const balance = Math.max(0, sample.cash - sampleForecast.net * month);
+            return <li key={month} style={{ '--checkpoint': index }}>
+              <span>{month === 0 ? 'Today' : 'Month ' + month}</span>
+              <strong>{shortMoney(balance, 'USD')}</strong>
+              <span className="landing-footer-column" aria-hidden="true">
+                <i style={{ '--balance': balance / sample.cash * 100 + '%' }} />
+              </span>
+            </li>;
+          })}
+        </ol>
         <p className="sr-only">At the same monthly burn, the sample cash balance falls to zero in {sampleForecast.months} months.</p>
       </figure>
     </div>
-    <div className="landing-wrap landing-footer-wordmark" aria-hidden="true" data-reveal>
+    <div className="landing-wrap landing-footer-wordmark" aria-hidden="true">
       <span>Burn</span><span>Rate.</span>
     </div>
     <div className="landing-wrap landing-footer-base" data-motion><small>© {new Date().getFullYear()} BurnRate</small><a href="/privacy" aria-current={page?.path === '/privacy' ? 'page' : undefined}>Privacy policy</a><a href="#landing-main" onClick={scrollToLandingTop}>Back to top</a></div>

@@ -325,11 +325,10 @@
 }
 .landing-footer-chart-icon { border-radius: 50%; background: var(--footer-chart-fill); color: var(--footer-accent); }
 .landing-footer-wordmark {
-  overflow: hidden;
-  margin-block: 1.1rem .75rem;
+  margin-block: .35rem 1rem;
   color: #e9d9f3;
-  font: 400 clamp(5rem, 19.8vw, 16.8rem)/.83 var(--landing-display);
-  letter-spacing: -.097em;
+  font: 400 clamp(2.5rem, 6.1vw, 5.3rem)/1 var(--landing-display);
+  letter-spacing: -.075em;
   text-align: center;
   white-space: nowrap;
 }
@@ -378,30 +377,22 @@
   .runway-showcase-result strong { animation: landing-enter .48s var(--landing-ease) backwards; }
   .runway-showcase-controls button, .landing-capabilities a { transition: background-color .2s ease, color .2s ease, border-color .2s ease; }
   .landing-footer-chart { --reveal-distance: 12px; --reveal-duration: .5s; }
-  .landing-footer-chart[data-reveal-state='shown'] :is(.landing-footer-trace, .landing-footer-marker) {
-    animation-duration: 1.35s;
-    animation-delay: .2s;
-    animation-timing-function: var(--landing-ease);
-    animation-fill-mode: backwards;
+  .landing-footer-chart[data-reveal-state='shown'] .landing-footer-column i {
+    animation: footer-column-rise .64s calc(.18s + .09s * var(--checkpoint)) var(--landing-ease) backwards;
   }
-  .landing-footer-chart[data-reveal-state='shown'] .landing-footer-trace { animation-name: footer-draw; }
-  .landing-footer-chart[data-reveal-state='shown'] .landing-footer-marker { animation-name: footer-trace-marker; }
-  .landing .landing-footer-wordmark[data-reveal-state='shown'] { animation: none; }
-  .landing-footer-wordmark[data-reveal-state='shown'] span { animation: footer-wordmark-rise .85s var(--landing-ease) backwards; }
-  .landing-footer-wordmark[data-reveal-state='shown'] span:last-child { animation-delay: .1s; }
-  .landing-footer-base[data-in-view]::before { animation: landing-expand .9s var(--landing-ease) backwards; }
+  .landing-footer-chart[data-reveal-state='shown'] .landing-footer-plot strong {
+    animation: footer-value-reveal .45s calc(.31s + .09s * var(--checkpoint)) ease-out backwards;
+  }
+  .landing-footer-base[data-in-view]::before { animation: footer-divider-glow .95s ease-out backwards; }
   .landing-footer-base a::after { transition: transform .26s var(--landing-ease); }
   @keyframes runway-showcase-in { from { opacity: 0; transform: translateY(28px) scale(.96); } }
-  @keyframes footer-draw {
-    from { clip-path: inset(0 100% 0 0); }
-    to { clip-path: inset(0); }
+  @keyframes footer-column-rise { from { transform: scaleY(0); } }
+  @keyframes footer-value-reveal { from { opacity: 0; transform: translateY(4px); } }
+  @keyframes footer-divider-glow {
+    0% { opacity: 0; }
+    45% { opacity: 1; box-shadow: 0 0 12px 1px var(--footer-chart-fill); }
+    100% { opacity: 1; box-shadow: 0 0 0 0 transparent; }
   }
-  @keyframes footer-trace-marker {
-    from { top: 0; left: 0; opacity: 0; }
-    24% { opacity: 1; }
-    to { top: 100%; left: 100%; opacity: 1; }
-  }
-  @keyframes footer-wordmark-rise { from { transform: translateY(32%); opacity: 0; } }
 }
 
 @media (max-width: 1120px) {
@@ -431,7 +422,6 @@
   .landing-nav a { min-height: 44px; width: 100%; font-size: .9375rem; }
   .landing-nav a + a { border-top: 1px solid var(--landing-line); }
   .landing-hero-inner { min-height: 0; padding-block: 3.75rem 2.5rem; }
-  .landing-footer-wordmark { font-size: clamp(4.25rem, 18.7vw, 10rem); }
 }
 @media (max-width: 700px) {
   .landing-hero-inner { grid-template-columns: minmax(0, 1fr); gap: 1.1rem; padding-block: 3rem 1.75rem; }
