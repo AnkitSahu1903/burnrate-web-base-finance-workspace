@@ -324,11 +324,6 @@
   background: radial-gradient(ellipse at 100% 110%, var(--footer-chart-fill), transparent 66%), #1e1627b8;
 }
 .landing-footer-chart-icon { border-radius: 50%; background: var(--footer-chart-fill); color: var(--footer-accent); }
-.landing-footer-wordmark {
-  margin-block: .25rem 1.35rem;
-  font: 700 clamp(1.375rem, 2.4vw, 2.125rem)/1.2 var(--heading);
-  text-align: center;
-}
 .landing-footer-base { position: relative; }
 .landing-footer-base::before {
   content: '';
