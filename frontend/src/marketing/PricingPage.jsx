@@ -1,6 +1,8 @@
+import { DesignText, useDesign } from './VisualDesign.jsx';
+import { defaultWebsite } from '../../../shared/website.js';
 import { trialHref } from '../../../shared/billing.js';
 import { useEffect, useState } from 'react';
-import { ChartNoAxesCombined, Check, Users, Wallet } from 'lucide-react';
+import { ArrowDown, ArrowRight, ChartNoAxesCombined, Check, Users, Wallet } from 'lucide-react';
 import { MarketingFaq } from './FaqPage.jsx';
 import { OrbitRings } from './MarketingGraphics.jsx';
 import { planComparison, planPrice, plans, seatLimit } from './pricing.js';
@@ -8,13 +10,13 @@ import './pricing.css';
 
 const planIcons = { starter: Wallet, growth: ChartNoAxesCombined, team: Users };
 const pricingQuestions = [
-  ['How does yearly billing work?', 'Yearly billing covers 12 months in one payment. The yearly prices shown per month are equivalents and save about 20% compared with paying monthly.'],
+  ['How does yearly billing work?', 'Yearly billing covers 12 months in one payment. The prices shown per month are monthly equivalents. Your plan card shows the amount billed for the year.'],
   ['Who counts towards the user limit?', 'The workspace owner counts towards the plan limit. Growth lets you invite finance users. Team lets you invite admins, finance users, and viewers.'],
   ['What are the limits for transaction imports?', 'Bank statement imports support up to 1,000 transactions and 5 MB per file. PDFs need selectable text. The CSV template also supports up to 1,000 rows per file.'],
   ['When will I be charged?', 'Your seven-day trial starts when you create your workspace. In your profile, open Plan and Billing to set up AutoPay. Your first payment is due when the trial ends.'],
 ];
 
-function BillingPeriod({ billing, onChange }) {
+function BillingPeriod({ billing, onChange, savings }) {
   return <fieldset className="pricing-billing" data-reveal>
     <legend className="sr-only">Billing period</legend>
     <label>
@@ -23,16 +25,17 @@ function BillingPeriod({ billing, onChange }) {
     </label>
     <label>
       <input className="sr-only" type="radio" name="pricing-billing" value="yearly" checked={billing === 'yearly'} onChange={onChange} />
-      <span>Yearly <small>Save ~20%</small></span>
+      <span>Yearly {savings > 0 && <small>Save up to {savings}%</small>}</span>
     </label>
   </fieldset>;
 }
 
-function PlanCard({ plan, billing }) {
+function PlanCard({ plan, billing, trialEnabled }) {
   const Icon = planIcons[plan.id];
+  const { mark } = useDesign();
   const billedPrice = billing === 'yearly' ? plan.yearly * 12 : plan.monthly;
 
-  return <article className="pricing-card" data-recommended={plan.recommended || undefined} data-reveal aria-labelledby={`pricing-${plan.id}`}>
+  return <article className="pricing-card" data-recommended={plan.recommended || undefined} data-reveal aria-labelledby={`pricing-${plan.id}`} {...mark(`plan.${plan.id}`)}>
     <div className="pricing-card-label">
       <span className="pricing-icon" aria-hidden="true"><Icon size={23} /></span>
       <h2 id={`pricing-${plan.id}`}>{plan.name}</h2>
@@ -42,11 +45,11 @@ function PlanCard({ plan, billing }) {
     <p className="pricing-card-description">{plan.description}</p>
     <div className="pricing-card-rate">
       <p><strong>{planPrice(plan[billing])}</strong> <span>/ user / month</span></p>
-      <p>{planPrice(billedPrice)} per user, billed {billing} after the trial</p>
+      <p>{planPrice(billedPrice)} per user, billed {billing}{trialEnabled && ' after the trial'}</p>
     </div>
-    <a className="landing-button pricing-card-action" href={trialHref({ plan: plan.id, cycle: billing })} aria-label={`Start with the Free Trial for ${plan.name}`}>Start with the Free Trial</a>
+    {trialEnabled ? <a className="landing-button pricing-card-action" href={trialHref({ plan: plan.id, cycle: billing })} aria-label={`Start with the Free Trial for ${plan.name}`}>Start with the Free Trial<ArrowRight size={16} aria-hidden="true" /></a> : <a className="landing-button pricing-card-action" href="/contact">Contact BurnRate</a>}
     <div className="pricing-card-features">
-      <p className="pricing-trial-label"><Check size={15} aria-hidden="true" /> 7-day free trial · ₹0 today</p>
+      {trialEnabled && <p className="pricing-trial-label"><Check size={15} aria-hidden="true" /> 7-day free trial · ₹0 today</p>}
       <h3>{plan.includes}</h3>
       <ul>
         <li><Check size={17} aria-hidden="true" />{seatLimit(plan.seats)} {plan.seats === 1 ? 'user' : 'users'} per workspace</li>
@@ -91,7 +94,13 @@ function PlanComparison() {
   </section>;
 }
 
-export function PricingPage() {
+const sitePlans = (site) => plans.map((plan) => ({ ...plan, ...site.plans[plan.id] })).filter(({ available }) => available !== false);
+
+export function PricingPage({ site = defaultWebsite, ratesReady = true, ratesError, trialEnabled }) {
+  const catalog = sitePlans(site);
+  const copy = site.content.pricing;
+  const trials = trialEnabled === true && site.cms?.technical.registration !== false;
+  const savings = ratesReady ? Math.max(...catalog.map(({ monthly, yearly }) => Math.floor(100 * (monthly - yearly) / monthly))) : 0;
   const [billing, setBilling] = useState('yearly');
 
   return <>
@@ -99,17 +108,18 @@ export function PricingPage() {
       <div className="pricing-hero-orbits" aria-hidden="true"><OrbitRings /></div>
       <div className="landing-wrap pricing-hero-inner">
         <div data-reveal>
-          <h1 className="landing-page-title" id="pricing-title">Choose your <span className="landing-heading-accent">BurnRate plan</span></h1>
-          <p>Choose a plan and set up your workspace to start your seven-day free trial.</p>
+          <h1 className="landing-page-title" id="pricing-title"><DesignText target="copy.pricing.title">{copy.title}</DesignText> <DesignText target="copy.pricing.accent" className="landing-heading-accent">{copy.accent}</DesignText></h1>
+          <p>{site.cms?.technical.registration === false ? site.cms.technical.registrationMessage :
+            trialEnabled === false ? 'Trial enrollment is currently paused. Contact BurnRate about available plans.' : <DesignText target="copy.pricing.description">{copy.description}</DesignText>}</p>
         </div>
-        <BillingPeriod billing={billing} onChange={(event) => setBilling(event.target.value)} />
+        <BillingPeriod savings={savings} billing={billing} onChange={(event) => setBilling(event.target.value)} />
       </div>
     </section>
     <section className="landing-wrap pricing-plans" aria-label="BurnRate plans">
-      <div className="pricing-grid">{plans.map((plan) => <PlanCard key={plan.id} plan={plan} billing={billing} />)}</div>
+      {ratesReady ? <div className="pricing-grid">{catalog.map((plan) => <PlanCard key={plan.id} plan={plan} billing={billing} trialEnabled={trials} />)}</div> : <p role="status">{ratesError ? 'Pricing is temporarily unavailable.' : 'Loading current pricing…'}</p>}
       <div className="pricing-plan-notes" data-reveal>
-        <p>Prices are in INR per user in each workspace. Applicable GST is extra.</p>
-        <a className="pricing-text-link" href="#compare-plans">Compare all features</a>
+        <DesignText as="p" target="copy.pricing.note">{copy.note}</DesignText>
+        <a className="pricing-text-link" href="#compare-plans">Compare all features <ArrowDown size={17} aria-hidden="true" /></a>
       </div>
     </section>
     <PlanComparison />
@@ -117,18 +127,18 @@ export function PricingPage() {
   </>;
 }
 
-export function PricingOverview({ trialEnabled }) {
+export function PricingOverview({ trialEnabled, site = defaultWebsite, ratesReady = true, ratesError }) {
   return <section className="pricing-overview" aria-labelledby="pricing-overview-title">
     <div className="landing-wrap pricing-overview-inner">
       <div className="pricing-overview-copy" data-reveal>
         <h2 id="pricing-overview-title">Plans for <span className="landing-heading-accent">your workspace</span></h2>
         <p>{trialEnabled ? 'Start with a seven-day free trial on any plan.' : 'Compare plans for founders and finance teams.'}</p>
-        <a className="landing-button" href="/pricing">View pricing</a>
+        <a className="landing-button" href="/pricing">View pricing <ArrowRight size={17} aria-hidden="true" /></a>
       </div>
       <div className="pricing-overview-plans" data-reveal>
-        <dl>{plans.map(({ id, name, yearly, recommended }) => <div key={id} data-recommended={recommended || undefined}>
+        {ratesReady ? <dl>{sitePlans(site).map(({ id, name, yearly, recommended }) => <div key={id} data-recommended={recommended || undefined}>
           <dt>{name}</dt><dd><strong>{planPrice(yearly)}</strong> <span>/ month</span></dd>
-        </div>)}</dl>
+        </div>)}</dl> : <p role="status">{ratesError ? 'Pricing is temporarily unavailable.' : 'Loading current pricing…'}</p>}
         <p>Per user in each workspace, billed yearly. GST extra.</p>
       </div>
     </div>

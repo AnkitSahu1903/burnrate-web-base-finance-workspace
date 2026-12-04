@@ -1,6 +1,6 @@
 import { isPlanUpgrade, minimumCheckoutAmountCents, nextPeriod, seatCount, workspaceCount } from '../../shared/billing.js';
 import { accessTerms, hasSubscriptionAccess, teamFitsPlan } from './billing-access.js';
-import { billingConfig, checkoutSelection, currentTerms, promoCheckoutTerms } from './billing-config.js';
+import { billingConfig, checkoutSelection, currentTerms, pricingConfig, promoCheckoutTerms, requirePurchasable } from './billing-config.js';
 import { recordProvider } from './billing-gateways.js';
 import { BillingMandate, BillingPayment, BillingSubscription, BillingUpgrade } from './billing-models.js';
 import { assertBillingOwner, billingTransaction, lockBillingWorkspace, recordEvent, scheduleNotice } from './billing-subscriptions.js';
@@ -56,12 +56,17 @@ async function reserveUpgrade(company, input, config, now, kind, allowReplacemen
       if (saved?.status === 'open') throw new HttpError(409, 'Checkout changed. Review the latest order before paying.');
     }
     const canUpdate = expected && saved.mode === config.mode;
-    // An unmodified retry uses the quote already attached to the provider link.
-    if (canUpdate && !saved.standardCheckout && samePackage(saved.terms, selection) && input.amountCents === saved.terms.amountCents &&
-        input.promoCode === saved.promo?.code) return saved;
+    const canReuseOrder = standardCheckout && saved?.status === 'open' && saved.mode === config.mode && saved.standardCheckout;
+    const submittedAmount = standardCheckout ? input.amount : input.amountCents;
+    // An unmodified retry uses the quote already attached to the provider.
+    if (((canUpdate && !saved.standardCheckout) || canReuseOrder) && samePackage(saved.terms, selection) &&
+        submittedAmount === saved.terms.amountCents && input.promoCode === saved.promo?.code) return saved;
 
-    const { terms, promo } = planPayment && input.promoCode !== undefined ? promoCheckoutTerms(selection, input.promoCode, config) :
-      { terms: selection ? currentTerms(selection, config) : subscription.terms };
+    const priced = selection ? await pricingConfig(session, config) : config;
+    if (selection) requirePurchasable(selection, priced);
+    const { terms, promo } = planPayment && input.promoCode !== undefined
+      ? await promoCheckoutTerms(selection, input.promoCode, priced, { company: company._id, session, reserve: true, now })
+      : { terms: selection ? currentTerms(selection, priced) : subscription.terms };
     if (!Number.isSafeInteger(terms.amountCents) || terms.amountCents < minimumCheckoutAmountCents) throw new HttpError(409, 'This plan has no payable amount.');
     if ((standardCheckout ? input.amount : input.amountCents) !== terms.amountCents) {
       throw new HttpError(409, 'The payment amount changed. Refresh your plan details.');

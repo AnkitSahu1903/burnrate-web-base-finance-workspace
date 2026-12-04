@@ -16,7 +16,8 @@
     "mobile:android": "cap open android",
     "mobile:ios": "cap open ios",
     "start": "node backend/src/index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "admin:preview": "npm run build && node scripts/admin-preview.js"
   },
   "dependencies": {
     "@capacitor/android": "8.6.3",

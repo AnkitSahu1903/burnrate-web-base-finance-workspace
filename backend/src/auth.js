@@ -66,6 +66,10 @@ export async function accountIdentity(company, user) {
 }
 
 export async function beginSession(req, res, user, company) {
+  if (user.adminSuspendedAt) throw new HttpError(403, 'This account is suspended. Contact BurnRate support.', 'ACCOUNT_SUSPENDED');
+  req.telemetryUser = user._id;
+  req.telemetryCompany = company?._id;
+  req.telemetryDemo = company?.demo;
   const workspace = company ? await ensureOwner(company) : null;
   const value = req.burnrateNative ? `brn_${token()}` : token();
   const maxAge = company?.demo ? Math.min(sessionDuration, +company.expiresAt - Date.now()) : sessionDuration;
@@ -99,6 +103,7 @@ export async function authenticateAccount(req, _res, next) {
   const session = value ? await Session.findOne({ digest: value, expiresAt: { $gt: new Date() } }).lean() : null;
   const user = session ? await User.findById(session.user).lean() : null;
   if (!user?.verified || (user.passwordVersion ?? 0) !== (session?.passwordVersion ?? 0)) throw new HttpError(401, 'Sign in to continue.');
+  if (user.adminSuspendedAt) throw new HttpError(403, 'This account is suspended. Contact BurnRate support.', 'ACCOUNT_SUSPENDED');
   const home = user.company ? await Company.findById(user.company).lean() : null;
   if ((!home && (user.company || !user.trialAccount)) || (home?.demo && +home.expiresAt <= Date.now())) throw new HttpError(401, 'Sign in to continue.');
   const root = home?.billingRoot ? await Company.findById(home.billingRoot).lean() : home;
@@ -117,6 +122,9 @@ export async function authenticateAccount(req, _res, next) {
   }
   req.user = user;
   req.company = company;
+  req.telemetryUser = user._id;
+  req.telemetryCompany = company?._id;
+  req.telemetryDemo = company?.demo;
   req.billingCompany = billingCompany;
   req.sessionId = session._id;
   next();

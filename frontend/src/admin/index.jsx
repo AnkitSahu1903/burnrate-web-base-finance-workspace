@@ -1,0 +1,237 @@
+import { useEffect, useState } from 'react';
+import { Activity, Bell, ChevronRight, CircleAlert, CreditCard, FileText, Globe2, House, LayoutDashboard, Link2, LockKeyhole, LogOut, Mail, Megaphone, Menu, Package, PanelLeftClose, PanelLeftOpen, Palette, Search, ScrollText, Settings2, ShieldCheck, Tags, UserRoundPlus, Users, X } from 'lucide-react';
+import { api, useData } from '../api.js';
+import { Avatar, Brand, ErrorBox, Modal } from '../ui.jsx';
+import { adminPath, Wait } from './common.jsx';
+import Overview from './overview.jsx';
+import { Directory, WorkspaceDetails } from './customers.jsx';
+import { NewPromotion, Promotions } from './promotions.jsx';
+import { ActivityPage, Audit, Billing, IncidentDetails, PaymentDetails, ServiceHealth, Settings } from './operations.jsx';
+import { InviteEnrollment, StaffAccess, StaffProfile, staffPhotoUrl, staffRole } from './staff.jsx';
+import { WebsiteEditorPage } from './website.jsx';
+import { Leads, Subscriptions, WebsiteAnalytics } from './business.jsx';
+import { AdminSecurity } from './security.jsx';
+import { LoginArtwork } from './login-art.jsx';
+import './admin.css';
+
+const groups = [
+  { label: 'Overview', items: [
+    { key: 'overview', label: 'Dashboard', Icon: LayoutDashboard },
+  ] },
+  { label: 'Operations', items: [
+    { key: 'customers', label: 'Users & workspaces', Icon: Users, permission: 'directory' },
+    { key: 'subscriptions', label: 'Subscriptions', Icon: CreditCard, permission: 'billing' },
+    { key: 'leads', label: 'Enquiry inbox', Icon: Mail, permission: 'leads' },
+    { key: 'health', label: 'Service health', Icon: CircleAlert, permission: 'incidents' },
+  ] },
+  { label: 'Website management', items: [
+    { key: 'website', mode: 'pages', label: 'Pages', Icon: FileText, permission: 'website' },
+    { key: 'homepage', mode: 'home', label: 'Homepage', Icon: House, permission: 'website' },
+    { key: 'branding', mode: 'branding', label: 'Appearance & branding', Icon: Palette, permission: 'website' },
+    { key: 'navigation', mode: 'navigation', label: 'Navigation', Icon: Link2, permission: 'website' },
+    { key: 'products', mode: 'products', label: 'Products & features', Icon: Package, permission: 'website' },
+  ] },
+  { label: 'Business management', items: [
+    { key: 'pricing', mode: 'pricing', label: 'Pricing & subscriptions', Icon: CreditCard, permission: 'website' },
+    { key: 'promotions', label: 'Promotions & discounts', Icon: Tags, permission: 'promotions' },
+    { key: 'contact', mode: 'contact', label: 'Contact forms & leads', Icon: Mail, permission: 'website' },
+    { key: 'announcements', mode: 'announcements', label: 'Announcements & popups', Icon: Megaphone, permission: 'website' },
+  ] },
+  { label: 'Intelligence & compliance', items: [
+    { key: 'analytics', label: 'Website analytics', Icon: Activity, permission: 'website-analytics' },
+    { key: 'legal', mode: 'legal', label: 'Legal & compliance', Icon: ShieldCheck, permission: 'website' },
+  ] },
+  { label: 'System administration', items: [
+    { key: 'technical', mode: 'technical', label: 'Technical controls', Icon: Settings2, permission: 'website' },
+    { key: 'security', label: 'Admin security', Icon: LockKeyhole, permission: 'security' },
+    { key: 'invitations', label: 'Invitations', Icon: UserRoundPlus, permission: 'invitations' },
+    { key: 'audit', label: 'Audit log', Icon: ScrollText, permission: 'audit' },
+  ] },
+];
+const shortcuts = [
+  { key: 'activity', label: 'Product activity', Icon: Activity, permission: 'activity' },
+  { key: 'billing', label: 'Payments', Icon: CreditCard, permission: 'billing' },
+  { key: 'settings', label: 'Feature flags', Icon: Settings2, permission: 'settings' },
+];
+
+function NavigationSearch({ items, close }) {
+  const [query, setQuery] = useState('');
+  const results = items.filter(({ label }) => label.toLowerCase().includes(query.trim().toLowerCase()));
+  return <Modal title="Find an admin module" close={close} className="ops-search-modal">
+    <label className="ops-search"><span className="sr-only">Search admin modules</span>
+      <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search" /></label>
+    <div className="ops-search-results">{results.length ? results.map(({ key, label, Icon }) => <a className="nav-link" key={key} href={adminPath(key)} onClick={close}>
+      <Icon size={17} />{label}</a>) : <p>No matching modules</p>}</div>
+  </Modal>;
+}
+
+function Notifications({ close }) {
+  const { data, loading, error } = useData('/admin/overview?days=7');
+  return <Modal title="Operations notifications" close={close} className="ops-search-modal">
+    {loading && <p role="status">Loading notifications…</p>}{error && <ErrorBox>{error}</ErrorBox>}
+    {data && <div className="ops-search-results">
+      {!!data.siteMetrics?.unread && <a href={adminPath('leads')} onClick={close} className="nav-link"><Mail size={17} />{data.siteMetrics.unread} unread enquiries</a>}
+      {data.siteMetrics?.scheduled && <a href={adminPath('website')} onClick={close} className="nav-link"><FileText size={17} />Website publication scheduled</a>}
+      {data.alerts.map((item) => <a href={adminPath(`health/${item._id}`)} onClick={close} className="nav-link" key={item._id}><CircleAlert size={17} />{item.title}</a>)}
+      {!data.siteMetrics?.unread && !data.siteMetrics?.scheduled && !data.alerts.length && <p>No notifications requiring attention.</p>}
+    </div>}
+  </Modal>;
+}
+
+function readSection() {
+  const [path, search] = window.location.hash.slice(1).split('?');
+  const [section = 'overview', first, second] = (path || 'overview').split('/');
+  return { section: section === 'staff' ? 'invitations' : section, first, second, query: new URLSearchParams(search), key: window.location.hash };
+}
+
+function Login({ preview, disabled, onLogin, initialError, singleMaster }) {
+  const [error, setError] = useState(initialError ?? '');
+  const [busy, setBusy] = useState(false);
+  const [role, setRole] = useState('superadmin');
+  async function signIn(path, body) {
+    setBusy(true);
+    setError('');
+    try {
+      onLogin(await api(path, { method: 'POST', body }));
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function submit(event) {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    void signIn('/admin/session', fields);
+  }
+  return <div className="ops-login">
+    <LoginArtwork />
+    <main className="ops-login-main">
+      <div className="ops-login-form">
+        <LockKeyhole className="ops-login-icon" size={21} />
+        <h2>Sign in to BurnRate Admin</h2><p>Use your BurnRate Admin credentials and authenticator code.</p>
+        {error && <ErrorBox>{error}</ErrorBox>}
+        {!disabled && <form className="ops-form" onSubmit={submit}>
+          <label>Email address<input type="email" name="email" autoComplete="username" placeholder="name@burnrate.in" required /></label>
+          <label>Password<input type="password" name="password" autoComplete="current-password" required /></label>
+          <label>Authenticator or recovery code<input name="code" autoComplete="one-time-code" minLength={6} maxLength={16} placeholder="Code from your authenticator" required /></label>
+          <button className="button primary" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        </form>}
+        {preview && <div className="ops-preview-login"><strong>Local preview</strong><p>Explore with synthetic customer records.</p>
+          <label className="sr-only" htmlFor="ops-preview-role">Preview role</label><select id="ops-preview-role" value={role} onChange={(event) => setRole(event.target.value)}>
+            <option value="superadmin">Master Super Admin</option>{!singleMaster && <><option value="administrator">Administrator</option><option value="reviewer">Release reviewer</option><option value="support">Support</option><option value="billing">Billing</option><option value="engineering">Engineering</option></>}
+          </select>
+          <button className="button secondary" type="button" disabled={busy} onClick={() => signIn('/admin/preview-session', { role })}>Open local preview</button>
+        </div>}
+        <a className="ops-inline-link" href="/">Back to BurnRate</a>
+      </div>
+    </main>
+  </div>;
+}
+
+function Content({ route, staff, navigation, updateStaff }) {
+  const { section, first, second, query } = route;
+  const selected = navigation.find(({ key }) => key === section);
+  if (selected?.mode) return <WebsiteEditorPage staff={staff} mode={selected.mode} />;
+  if (section !== 'profile' && !selected) return <div className="panel ops-panel ops-missing"><h1>Page unavailable</h1><a className="button secondary" href={adminPath()}>Back to overview</a></div>;
+  switch (section) {
+    case 'customers': return first ? <WorkspaceDetails id={first} staff={staff} /> : <Directory staff={staff} />;
+    case 'activity': return <ActivityPage staff={staff} />;
+    case 'promotions': return first ? <NewPromotion id={first === 'new' ? null : first} /> : <Promotions />;
+    case 'billing': return first && second ? <PaymentDetails kind={first} id={second} staff={staff} /> : <Billing query={query} />;
+    case 'health': return first ? <IncidentDetails id={first} /> : <ServiceHealth />;
+    case 'invitations': return <StaffAccess />;
+    case 'leads': return <Leads id={first} />;
+    case 'analytics': return <WebsiteAnalytics />;
+    case 'subscriptions': return <Subscriptions id={first} staff={staff} />;
+    case 'security': return <AdminSecurity staff={staff} />;
+    case 'profile': return <StaffProfile staff={staff} updateStaff={updateStaff} />;
+    case 'settings': return <Settings staff={staff} />;
+    case 'audit': return <Audit />;
+    default: return <Overview staff={staff} />;
+  }
+}
+
+export default function AdminApp() {
+  const [staff, setStaff] = useState(null);
+  const [options, setOptions] = useState(null);
+  const [route, setRoute] = useState(readSection);
+  const [menu, setMenu] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [dialog, setDialog] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    document.title = 'BurnRate Admin';
+    const update = () => { setRoute(readSection()); setMenu(false); window.scrollTo(0, 0); };
+    const expired = () => setStaff(null);
+    window.addEventListener('hashchange', update);
+    window.addEventListener('burnrate-staff-expired', expired);
+    async function boot() {
+      try {
+        const result = await api('/admin/options');
+        const session = await api('/admin/session').catch((failure) => { if (failure.status !== 401) throw failure; return null; });
+        setStaff(session);
+        setOptions(result);
+      } catch (failure) {
+        setOptions({ disabled: true });
+        setError(failure.status === 404 ? 'The admin portal is unavailable on this environment.' : failure.message);
+      }
+    }
+    void boot();
+    return () => { window.removeEventListener('hashchange', update); window.removeEventListener('burnrate-staff-expired', expired); };
+  }, []);
+  async function logout() {
+    try {
+      await api('/admin/logout', { method: 'POST' });
+      setStaff(null);
+      window.history.replaceState(null, '', '/admin');
+      setRoute(readSection());
+    } catch (failure) {
+      setError(failure.message);
+    }
+  }
+  if (options && !options.disabled && route.section === 'invite') return <InviteEnrollment key={route.first} token={route.first} />;
+  if (!options) return <div className="app-loading"><Brand /><Wait message="Opening BurnRate Admin…" /></div>;
+  if (!staff) return <Login preview={options.preview} disabled={options.disabled} onLogin={(session) => setStaff({ ...session, preview: options.preview })} initialError={error} singleMaster={options.singleMaster} />;
+  const visible = ({ permission }) => !permission || staff.permissions.includes(permission);
+  const sideGroups = groups.map(({ label, items }) => ({ label, items: items.filter(visible) })).filter(({ items }) => items.length);
+  const navigation = [...sideGroups.flatMap(({ items }) => items), ...shortcuts.filter(visible)];
+  const active = navigation.find(({ key }) => route.section === key);
+  return <div className={`app-shell ops-shell ${collapsed ? 'ops-sidebar-collapsed' : ''}`}>
+    {menu && <button className="mobile-overlay" aria-label="Close navigation" type="button" onClick={() => setMenu(false)} />}
+    <aside className={`sidebar ops-sidebar ${menu ? 'sidebar-open' : ''}`}>
+      <div className="side-head"><a href={adminPath()} onClick={() => setMenu(false)} aria-label="BurnRate admin dashboard"><Brand /></a>
+        <button type="button" className="icon-button ops-mobile-toggle" onClick={() => setMenu(false)} aria-label="Close navigation"><X size={20} /></button></div>
+      <div className="ops-workspace"><span><ShieldCheck size={17} /></span><div><strong>Admin portal</strong><small>{staff.preview ? 'Local preview' : 'Management workspace'}</small></div></div>
+      <nav aria-label="Admin navigation">{sideGroups.map(({ label, items }) => <div className="ops-nav-group" key={label}>
+        <p>{label}</p>{items.map(({ key, label: itemLabel, Icon }) => <a href={adminPath(key)} title={itemLabel}
+          className={`nav-link ${route.section === key ? 'active' : ''}`} onClick={() => setMenu(false)}
+          key={key} aria-current={route.section === key ? 'page' : undefined}><Icon size={17} strokeWidth={1.7} aria-hidden="true" /><span>{itemLabel}</span></a>)}
+      </div>)}</nav>
+      <div className="ops-sidebar-footer">
+        <button type="button" className="nav-link" title="Sign out" onClick={logout}><LogOut size={17} /><span>Sign out</span></button>
+      </div>
+    </aside>
+    <div className="workspace-main">
+      <header className="topbar ops-topbar"><div className="breadcrumb">
+        <button type="button" className="icon-button ops-mobile-toggle" onClick={() => setMenu(true)} aria-label="Open navigation"><Menu size={20} /></button>
+        <button type="button" className="icon-button ops-desktop-toggle" onClick={() => setCollapsed(!collapsed)} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+          {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
+        <a href={adminPath()}>Admin portal</a><ChevronRight size={15} aria-hidden="true" /><strong>{route.section === 'profile' ? 'My profile' : active?.label ?? 'Unavailable'}</strong>
+      </div>
+      <div className="ops-top-actions">
+        <button type="button" className="button secondary ops-top-search" onClick={() => setDialog('search')} aria-label="Search admin modules"><Search size={17} /><span>Search</span></button>
+        <a className="icon-button" href="/" target="_blank" rel="noreferrer" aria-label="Open public website" title="Open public website"><Globe2 size={18} /></a>
+        <button type="button" className="icon-button" onClick={() => setDialog('notifications')} aria-label="Notifications"><Bell size={18} /></button>
+        <a className="ops-staff" href={adminPath('profile')} aria-label="Open profile">
+          <Avatar user={staff} src={staffPhotoUrl(staff)} /><div><strong>{staff.name}</strong><small>{staffRole(staff.role)}</small></div></a>
+      </div></header>
+      <main className="content ops-content" key={route.key}>
+        {error && <ErrorBox>{error}</ErrorBox>}
+        <Content route={route} staff={staff} navigation={navigation} updateStaff={setStaff} />
+      </main>
+    </div>
+    {dialog === 'search' && <NavigationSearch items={navigation} close={() => setDialog('')} />}
+    {dialog === 'notifications' && <Notifications close={() => setDialog('')} />}
+  </div>;
+}

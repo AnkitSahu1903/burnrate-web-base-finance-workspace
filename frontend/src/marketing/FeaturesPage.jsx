@@ -1,3 +1,6 @@
+import { ProductCatalogue } from './CmsContent.jsx';
+import { DesignText } from './VisualDesign.jsx';
+import { defaultWebsite } from '../../../shared/website.js';
 import { Bell, ChartNoAxesCombined, FileSpreadsheet, ReceiptText, Users, Wallet } from 'lucide-react';
 import { shortMoney } from '../api.js';
 import { BurnInfographic, OrbitRings } from './MarketingGraphics.jsx';
@@ -25,7 +28,8 @@ const featureHighlights = [
   { Icon: FileSpreadsheet, title: 'Give your team', accent: 'the same numbers', description: 'Invite teammates with role-based access and export finance reports to PDF or Excel.' },
 ];
 
-export function FeaturesPage({ overview = false }) {
+export function FeaturesPage({ overview = false, site = defaultWebsite, preview }) {
+  const copy = site.content.features;
   const Title = overview ? 'h2' : 'h1';
   const CardTitle = overview ? 'h3' : 'h2';
   return <>
@@ -33,17 +37,17 @@ export function FeaturesPage({ overview = false }) {
       <div className="landing-feature-orbits" aria-hidden="true" data-motion><OrbitRings /></div>
       <div className="landing-wrap">
         <div className="landing-section-heading" data-reveal>
-          <p className="landing-kicker">{overview ? 'Inside BurnRate' : 'Product features'}</p>
+          {overview ? <p className="landing-kicker">Inside BurnRate</p> : null}
           <Title className={overview ? undefined : 'landing-page-title'} id="landing-features-title">
-            {overview ? 'From daily expenses to' : 'Features for your'} <span className="landing-heading-accent">{overview ? 'your next decision' : 'finance workflow'}</span>
+            {overview ? 'From daily expenses to' : <DesignText target="copy.features.title">{copy.title}</DesignText>} <span className="landing-heading-accent">{overview ? 'your next decision' : <DesignText target="copy.features.accent">{copy.accent}</DesignText>}</span>
           </Title>
-          <p>Bring your ledger, cash balance, and runway forecast into one workspace.</p>
+          <p>{overview ? defaultWebsite.content.features.description : <DesignText target="copy.features.description">{copy.description}</DesignText>}</p>
         </div>
         <div className="landing-feature-grid">
           <article className="landing-feature" id={overview ? undefined : 'expense-tracking'} data-reveal>
             <span className="landing-feature-icon"><ChartNoAxesCombined size={21} /></span>
-            <CardTitle>See where <span className="landing-heading-accent">your money goes</span></CardTitle>
-            <p>{overview ? 'Compare income with expenses over time. Break down operating spend by category to see what drives your burn.' : 'Compare monthly income and expenses, track net operating cash flow, and see which spending categories contribute most to your burn.'}</p>
+            <CardTitle><DesignText target="text.features.spendingTitle">See where</DesignText> <DesignText target="text.features.spendingAccent" className="landing-heading-accent">your money goes</DesignText></CardTitle>
+            <p>{overview ? 'Compare income with expenses over time. Break down operating spend by category to see what drives your burn.' : <DesignText target="text.features.spendingDescription">Compare monthly income and expenses, track net operating cash flow, and see which spending categories contribute most to your burn.</DesignText>}</p>
             <figure className="landing-spend-chart" data-reveal data-motion>
               <div className="landing-spend-ring" style={{ '--spend-stops': spendStops }} aria-hidden="true"><span><strong>{shortMoney(sample.expense, 'USD')}</strong><small>Expenses</small></span></div>
               <figcaption><strong>Sample expense mix</strong><ul>{spendMix.map(([label, share, color]) => <li key={label}><i style={{ backgroundColor: color }} /><span>{label}</span><b>{share}%</b></li>)}</ul></figcaption>
@@ -51,20 +55,21 @@ export function FeaturesPage({ overview = false }) {
           </article>
           <article className="landing-feature landing-feature-ledger" data-reveal>
             <span className="landing-feature-icon"><ReceiptText size={21} /></span>
-            <CardTitle>Keep one <span className="landing-heading-accent">company ledger</span></CardTitle>
-            <p>{overview ? 'Import bank statements, review possible duplicates, and confirm the closing balance. Track funding separately from operating burn.' : 'Record income, expenses, and funding as they happen. Use the CSV template to import up to 1,000 entries per file and filter the ledger by date or category.'}</p>
+            <CardTitle><DesignText target="text.features.ledgerTitle">Keep one</DesignText> <DesignText target="text.features.ledgerAccent" className="landing-heading-accent">company ledger</DesignText></CardTitle>
+            <p>{overview ? 'Import bank statements, review possible duplicates, and confirm the closing balance. Track funding separately from operating burn.' : <DesignText target="text.features.ledgerDescription">Record income, expenses, and funding as they happen. Use the CSV template to import up to 1,000 entries per file and filter the ledger by date or category.</DesignText>}</p>
             <ul className="landing-ledger" aria-label="Sample transactions" data-reveal>
               <li><span><ReceiptText size={16} /></span><div>Cloud hosting<small>Infrastructure</small></div><strong>−$1,240</strong></li>
               <li><span><Wallet size={16} /></span><div>Client payment<small>Operating income</small></div><strong>+$4,800</strong></li>
             </ul>
           </article>
-          {(overview ? featureHighlights : workspaceFeatures).map(({ id, Icon, title, accent, description }) => <article className="landing-feature landing-feature-compact" id={id} key={title} data-reveal>
+          {(overview ? featureHighlights : workspaceFeatures).map(({ id, Icon, title, accent, description }, index) => <article className="landing-feature landing-feature-compact" id={id} key={title} data-reveal>
             <span className="landing-feature-icon"><Icon size={21} /></span>
-            <div><CardTitle>{title} <span className="landing-heading-accent">{accent}</span></CardTitle><p>{description}</p></div>
+            <div><CardTitle><DesignText target={`text.features.card${index}Title`}>{title}</DesignText> <DesignText target={`text.features.card${index}Accent`} className="landing-heading-accent">{accent}</DesignText></CardTitle><DesignText as="p" target={`text.features.card${index}Description`}>{description}</DesignText></div>
           </article>)}
         </div>
       </div>
     </section>
+    {!overview && <ProductCatalogue items={site.cms?.products.items ?? []} preview={preview} />}
     {!overview && <section className="landing-feature-example" aria-labelledby="landing-feature-example-title">
       <div className="landing-wrap landing-feature-example-inner">
         <div data-reveal>

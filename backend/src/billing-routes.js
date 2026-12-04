@@ -1,6 +1,6 @@
 import express from 'express';
 import { billingCycles, eligiblePaymentMethods, plans, workspaceCount } from '../../shared/billing.js';
-import { billingConfig, checkoutSelection, currentTerms, promoCheckoutTerms } from './billing-config.js';
+import { billingConfig, checkoutSelection, currentTerms, pricingConfig, promoCheckoutTerms, requirePurchasable } from './billing-config.js';
 import { BillingDraft, BillingMandate, BillingPayment, BillingSubscription, BillingUpgrade } from './billing-models.js';
 import { assertBillingOwner, beginCheckout, billingTransaction, cancelSubscription, discardMandate, lockBillingWorkspace, pendingMandate, reconcileMandate, resumeCheckout, startTrial, startWorkspaceTrial, subscriptionView } from './billing-subscriptions.js';
 import { processBillingWebhook, processRazorpayWebhook, retryCharge } from './billing-lifecycle.js';
@@ -21,7 +21,7 @@ function checkoutSummary(upgrade) {
 }
 
 async function billingState(user, company) {
-  const config = billingConfig();
+  const config = await pricingConfig();
   const manageable = !company || (!company.demo && String(company.owner) === String(user._id));
   const subscription = company ? await BillingSubscription.findOne({ company: company._id }).lean() : null;
   const [currentMandate, draft, pending, upgrade, payments, upgrades] = await Promise.all([
@@ -42,7 +42,7 @@ async function billingState(user, company) {
     Number.isSafeInteger(view.amountCents) && view.amountCents >= 100;
   return {
     mode: config.mode, provider: config.provider, checkoutAvailable: config.enabled, taxConfigured: config.taxConfigured,
-    taxBps: config.taxBps, methods: config.methods ?? [], paymentLimits: config.paymentLimits,
+    taxBps: config.taxBps, prices: config.prices, methods: config.methods ?? [], paymentLimits: config.paymentLimits,
     graceHours: config.graceHours, manageable, managed: Boolean(company?.billingManaged),
     subscription: view, draft,
     payments: [...payments, ...upgrades].sort((a, b) => +b.createdAt - +a.createdAt).slice(0, 50),
@@ -107,11 +107,12 @@ export function registerBillingCallbacks(api, wrap) {
 export function registerBillingRoutes(api, { accountAuth, wrap, limit, origin }) {
   const mutationLimit = limit(60_000, 30, (req) => String(req.user._id));
   const promoLimit = limit(60_000, 20, (req) => String(req.user._id));
-  api.get('/billing/quote', wrap((req, res) => {
+  api.get('/billing/quote', wrap(async (req, res) => {
     const quantity = (value) => value === undefined ? undefined : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
     const selection = checkoutSelection({ plan: req.query.plan, cycle: req.query.billing,
       seats: quantity(req.query.seats), workspaces: quantity(req.query.workspaces) });
-    const config = billingConfig();
+    const config = await pricingConfig();
+    requirePurchasable(selection, config);
     const terms = currentTerms(selection, config);
     res.json({ terms, taxConfigured: config.taxConfigured, provider: config.provider,
       checkoutAvailable: config.enabled && eligiblePaymentMethods(terms, config).length > 0 });
@@ -126,13 +127,15 @@ export function registerBillingRoutes(api, { accountAuth, wrap, limit, origin })
   api.post('/billing/plan-payment', accountAuth, mutationLimit, wrap(async (req, res) => {
     res.json(await beginUpgrade(req.user, req.billingCompany, req.body ?? {}, origin(req), 'plan-payment'));
   }));
-  api.post('/billing/promo', accountAuth, promoLimit, wrap((req, res) => {
+  api.post('/billing/promo', accountAuth, promoLimit, wrap(async (req, res) => {
     if (!req.billingCompany) throw new HttpError(404, 'Workspace not found.');
     assertBillingOwner(req.user, req.billingCompany);
-    const config = billingConfig();
-    const { terms, promo } = promoCheckoutTerms(checkoutSelection(req.body?.selection), req.body?.code, config);
-    const { code, percent, amountPaise, discountCents } = promo;
-    res.set('Cache-Control', 'no-store').json({ terms, taxBps: config.taxBps, promo: { code, percent, amountPaise, discountCents } });
+    const config = await pricingConfig();
+    const selection = checkoutSelection(req.body?.selection);
+    requirePurchasable(selection, config);
+    const { terms, promo } = await promoCheckoutTerms(selection, req.body?.code, config, { company: req.billingCompany._id });
+    const { code, percent, amountPaise, maximumPaise, discountCents } = promo;
+    res.set('Cache-Control', 'no-store').json({ terms, taxBps: config.taxBps, promo: { code, percent, amountPaise, maximumPaise, discountCents } });
   }));
   api.post('/billing/create-order', accountAuth, mutationLimit, wrap(async (req, res) => {
     res.json(await beginStandardCheckout(req.user, req.billingCompany, req.body ?? {}));

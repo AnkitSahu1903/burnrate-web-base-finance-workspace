@@ -1,3 +1,5 @@
+import { DesignText } from './VisualDesign.jsx';
+import { defaultWebsite } from '../../../shared/website.js';
 import { Hourglass } from 'lucide-react';
 import { useState } from 'react';
 import { project } from '../../../shared/finance.js';
@@ -36,7 +38,8 @@ function RunwayScenarios({ cash, forecast, today }) {
   </section>;
 }
 
-export function RunwayCalculatorPage({ overview = false }) {
+export function RunwayCalculatorPage({ overview = false, site = defaultWebsite }) {
+  const copy = site.content.calculator;
   const [values, setValues] = useState({ cash: sample.cash / 100, expense: sample.expense / 100, income: sample.income / 100 });
   const amounts = calculatorFields.map(([key]) => {
     const value = values[key] === '' ? NaN : Number(values[key]);
@@ -54,8 +57,8 @@ export function RunwayCalculatorPage({ overview = false }) {
           <h2 id="landing-calculator-title">What would a <span className="landing-heading-accent">change in spending</span> do?</h2>
           <p>Try different amounts to see how long your cash might last. This example assumes the same expenses and income each month.</p>
         </> : <>
-          <h1 className="landing-page-title" id="landing-calculator-title">Runway <span className="landing-heading-accent">calculator</span></h1>
-          <p>Estimate how long your company cash will last at the same income and spending each month. Enter your amounts in US dollars.</p>
+          <h1 className="landing-page-title" id="landing-calculator-title"><DesignText target="copy.calculator.title">{copy.title}</DesignText> <DesignText target="copy.calculator.accent" className="landing-heading-accent">{copy.accent}</DesignText></h1>
+          <DesignText as="p" target="copy.calculator.description">{copy.description}</DesignText>
         </>}
         <div className="landing-calculator-inputs" role="group" aria-label="Runway calculator inputs in US dollars">
           {calculatorFields.map(([key, label]) => <label key={key}>{label}<span><span aria-hidden="true">$</span><input type="number" min="0" step="0.01" inputMode="decimal" value={values[key]} onChange={(event) => setValues({ ...values, [key]: event.target.value })} /></span></label>)}

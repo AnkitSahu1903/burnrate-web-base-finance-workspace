@@ -1,3 +1,5 @@
+import { publicSite } from './site-content.js';
+import { requirePlatformSetting } from './admin-settings.js';
 import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
 import { trialHref } from '../../shared/billing.js';
@@ -37,6 +39,7 @@ export async function startGoogle(req, res) {
   const nonce = token();
   const state = token();
   const trial = !req.sessionId && req.body?.trial ? selectedPlan(req.body.trial) : undefined;
+  if (trial) await requirePlatformSetting('trial-enrollment');
   await createFlow(res, { verifier, nonce, stateDigest: digest(state), session: req.sessionId, trial });
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search = new URLSearchParams({
@@ -110,6 +113,7 @@ export async function completeGoogle(req, res) {
       await beginSession(req, res, user, company);
       return finish(flow.trial?.plan ? trialHref(flow.trial) : company ? '/#overview' : '/#onboarding');
     }
+    if (!(await publicSite()).cms.technical.registration) return finish('/#login=registration-paused');
     if (!account.gmail && !account.hosted) return finish('/#login=google-verify');
     const { subject, email, name } = account;
     if (billingRequired() && !flow.trial?.plan) return finish('/pricing');
@@ -134,6 +138,8 @@ export async function getGoogleSetup(req, res) {
 }
 
 export async function finishGoogleSetup(req, res) {
+  const { technical } = (await publicSite()).cms;
+  if (!technical.registration) throw new HttpError(503, technical.registrationMessage, 'REGISTRATION_PAUSED');
   const name = string(req.body.name, 'Name', 80);
   const query = setupQuery(req);
   const preview = await GoogleFlow.findOne(query).select('trial').lean();

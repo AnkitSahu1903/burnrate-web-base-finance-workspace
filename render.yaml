@@ -14,6 +14,10 @@ services:
         value: 0.0.0.0
       - key: TRUST_PROXY
         value: '1'
+      - key: ADMIN_PORTAL_ENABLED
+        value: 'true'
+      - key: ADMIN_SINGLE_MASTER
+        value: 'true'
       - key: APP_URL
         sync: false
       - key: MONGODB_URI

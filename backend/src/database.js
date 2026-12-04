@@ -1,9 +1,11 @@
 import { existsSync } from 'node:fs';
 import mongoose from 'mongoose';
+import { cmsModels } from './cms-models.js';
+import { adminModels } from './admin-models.js';
 import { billingModels } from './billing-models.js';
 import { BankReview, ForecastSnapshot, PlannedPayment, SavedScenario, Company, EmailDelivery, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from './models.js';
 
-export const databaseModels = [Company, User, PendingSignup, Session, Entry, EmailDelivery, GoogleFlow, Integration, BankReview, PlannedPayment, SavedScenario, ForecastSnapshot, ...billingModels];
+export const databaseModels = [Company, User, PendingSignup, Session, Entry, EmailDelivery, GoogleFlow, Integration, BankReview, PlannedPayment, SavedScenario, ForecastSnapshot, ...billingModels, ...adminModels, ...cmsModels];
 const transactionsByDatabase = new WeakMap();
 
 export function databaseUri() {

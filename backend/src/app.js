@@ -24,6 +24,11 @@ import { registerBillingRoutes, registerBillingCallbacks } from './billing-route
 import { registerIntegrationRoutes } from './integrations.js';
 import { registerBankRoutes } from './bank-reconciliation.js';
 import { registerPlanningRoutes } from './planning.js';
+import { registerAdminRoutes } from './admin-routes.js';
+import { requirePlatformSetting } from './admin-settings.js';
+import { publicSite, siteForVisitors } from './site-content.js';
+import { respondToWebsite, sitemap } from './website-http.js';
+import { traceApi } from './admin-telemetry.js';
 
 const wrap = (handler) => (req, res, next) => Promise.resolve().then(() => handler(req, res, next)).catch(next);
 const deny = (status, message, code) => { throw new HttpError(status, message, code); };
@@ -175,19 +180,22 @@ export function createApp() {
     const cashfree = req.path === '/checkout';
     const razorpay = req.path === '/';
     const paymentScript = cashfree ? ' https://sdk.cashfree.com' : razorpay ? ' https://checkout.razorpay.com' : '';
+    const draftFrame = req.query.cmsPreview === '1' && (/^\/(?:p|legal)\/[a-z0-9-]+$/.test(req.path) ||
+      ['/', '/features', '/pricing', '/faq', '/runway-calculator', '/contact'].includes(req.path));
     const paymentSources = cashfree ? ' https://payments.cashfree.com https://sandbox.cashfree.com; connect-src \'self\' https://*.cashfree.com; frame-src https://*.cashfree.com' :
       razorpay ? ' https://api.razorpay.com https://checkout.razorpay.com; connect-src \'self\' https://*.razorpay.com; frame-src https://api.razorpay.com https://checkout.razorpay.com' : '';
     res.set({
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
-      'X-Frame-Options': 'DENY',
-      'Content-Security-Policy': `default-src 'self'; script-src 'self'${paymentScript}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'${paymentSources}`,
+      'X-Frame-Options': draftFrame ? 'SAMEORIGIN' : 'DENY',
+      'Content-Security-Policy': `default-src 'self'; script-src 'self'${paymentScript}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${draftFrame ? "'self'" : "'none'"}; base-uri 'none'; form-action 'self'${paymentSources}${req.path === '/admin' ? "; frame-src 'self'" : ''}`,
     });
     if (isProd() && req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
   const api = express.Router();
   app.use('/api', api);
+  api.use(traceApi);
   registerBillingCallbacks(api, wrap);
   api.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -236,7 +244,14 @@ export function createApp() {
     }
     res.status(503).json({ status: 'unavailable' });
   }));
-  api.get('/auth/options', (_req, res) => res.json({ ...mailState(), googleEnabled: googleEnabled(), billingRequired: billingRequired(), trialEnrollmentEnabled: trialEnrollmentEnabled() }));
+  api.get('/website', wrap(async (_req, res) => res.json(await siteForVisitors())));
+  api.get('/auth/options', wrap(async (_req, res) => {
+    const { technical } = (await publicSite()).cms;
+    const mail = mailState();
+    res.json({ ...mail, registrationEnabled: mail.registrationEnabled && technical.registration,
+      registrationMessage: technical.registration ? undefined : technical.registrationMessage, googleEnabled: googleEnabled(),
+      billingRequired: billingRequired(), trialEnrollmentEnabled: await trialEnrollmentEnabled() });
+  }));
   api.get('/auth/me', accountAuth, wrap(async (req, res) => res.json(await accountIdentity(req.company, req.user))));
   api.post('/auth/google/start', loginLimit, wrap(startGoogle));
   api.post('/auth/google/link', loginLimit, auth, wrap(startGoogle));
@@ -245,6 +260,7 @@ export function createApp() {
   api.post('/auth/google/setup', loginLimit, wrap(finishGoogleSetup));
   registerBillingRoutes(api, { accountAuth, wrap, limit, origin });
   registerIntegrationRoutes(api, { auth: workspaceAuth, admin, limit, origin, wrap });
+  registerAdminRoutes(api, { accountAuth, wrap, limit, origin });
   registerBankRoutes(api, { auth: workspaceAuth, editor, wrap, changed: ledgerChanged, notify: queueRunwayEmail });
   registerPlanningRoutes(api, { auth: workspaceAuth, growth: withFeature('growth'), editor, wrap, changed: ledgerChanged });
 
@@ -318,11 +334,14 @@ export function createApp() {
   }));
 
   api.post('/auth/register', loginLimit, deliveryLimit, wrap(async (req, res) => {
+    const { technical } = (await publicSite()).cms;
+    if (!technical.registration) throw new HttpError(503, technical.registrationMessage, 'REGISTRATION_PAUSED');
     const input = req.body;
     const email = emailAddress(input.email);
     const name = string(input.name, 'Name', 80);
     const trial = input.trial ? selectedPlan(input.trial) : null;
     const phone = trial || input.phone !== undefined ? phoneNumber(input.phone) : undefined;
+    if (trial) await requirePlatformSetting('trial-enrollment');
     if (!trial && billingRequired()) deny(400, 'Choose a plan to create a BurnRate account.', 'PLAN_REQUIRED');
     if (trial && !(await supportsTransactions())) deny(503, 'Trial signup requires a MongoDB replica set.', 'BILLING_UNAVAILABLE');
     const companyName = trial ? undefined : string(input.company, 'Company name', 80);
@@ -332,6 +351,7 @@ export function createApp() {
     const value = token();
     if (await User.exists({ email, verified: true })) return res.status(201).json({ delivered: true });
     await PendingSignup.create({ email, name, phone, companyName, currency, password, ...(trial && { trial }), tokenHash: digest(value), expiresAt: tokenExpiry() });
+    req.telemetrySignup = true;
     res.status(201).json(await deliverLink({ email, action: trial ? 'verify-trial' : 'verify', value, appOrigin: origin(req) }));
   }));
 
@@ -748,6 +768,7 @@ export function createApp() {
     const day = businessDay(req.company, now);
     const maxMonths = (day.getUTCFullYear() - earliestTransactionYear) * 12 + day.getUTCMonth() + 1;
     const months = req.query.months === 'all' ? 'all' : monthCount(req.query.months, 1, maxMonths);
+    await requirePlatformSetting('report-exports');
     const scope = choice(req.query.scope ?? 'all', Object.keys(reportScopes), 'transaction scope');
     const encrypted = choice(req.query.encrypted ?? 'false', ['true', 'false'], 'report encryption') === 'true';
     if (encrypted) requirePlanFeature(req.access, 'team');
@@ -759,9 +780,12 @@ export function createApp() {
   }));
 
   api.use((_req, _res, next) => next(new HttpError(404, 'API endpoint not found.')));
-  app.use((error, _req, res, next) => {
+  app.use((error, req, res, next) => {
+    req.failureCode = error.code;
     if (res.headersSent) return next(error);
-    if (error.code === 11000) return res.status(409).json({ message: 'This email or import record already exists.' });
+    if (error.code === 11000) return res.status(409).json({
+      message: error.keyPattern?.mode && error.keyPattern?.code ? 'This promo code already exists in the current billing environment.' : 'This record already exists.',
+    });
     const status = error instanceof HttpError || error.status === 413 || error.type === 'entity.parse.failed' ? error.status : 500;
     if (status === 500) console.error(error.name, error.code ?? '');
     res.status(status).json({
@@ -769,13 +793,16 @@ export function createApp() {
         error.type === 'entity.parse.failed' ? 'Request contains invalid JSON.' : error.message
       ),
       code: error instanceof HttpError ? error.code : undefined,
+      requestId: req.requestId,
     });
   });
 
   const web = fileURLToPath(new URL('../../frontend/dist/', import.meta.url));
   if (existsSync(web)) {
+    app.get(['/admin', '/admin/*'], (_req, res) => res.set('X-Robots-Tag', 'noindex, nofollow').sendFile('index.html', { root: web }));
+    app.get('/sitemap.xml', wrap((req, res) => sitemap(req, res, origin(req))));
     app.use(express.static(web, { index: false }));
-    app.get('*', (_req, res) => res.sendFile('index.html', { root: web }));
+    app.get('*', wrap((req, res) => respondToWebsite(req, res, web, origin(req))));
   }
   return app;
 }

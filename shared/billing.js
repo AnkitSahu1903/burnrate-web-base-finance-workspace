@@ -81,17 +81,17 @@ export function billingSelection(plan, cycle) {
   return planById(plan) && billingCycles.includes(cycle) ? { plan, cycle } : null;
 }
 
-export function basePrice(selection) {
-  return planById(selection.plan)[selection.cycle] * (selection.cycle === 'yearly' ? 1200 : 100);
+export function basePrice(selection, prices) {
+  return (prices?.[selection.plan]?.[selection.cycle] ?? planById(selection.plan)[selection.cycle]) * (selection.cycle === 'yearly' ? 1200 : 100);
 }
 
 export const seatCount = (terms) => terms.seats ?? planById(terms.plan).seats;
 export const workspaceCount = (terms) => terms.workspaces ?? 1;
 
-export function validWorkspaceCount(selection) {
+export function validWorkspaceCount(selection, prices) {
   const { seats = 1, workspaces } = selection;
   return Number.isSafeInteger(workspaces) && workspaces >= 1 &&
-    Number.isSafeInteger(basePrice(selection) * seats * workspaces * 10000);
+    Number.isSafeInteger(basePrice(selection, prices) * seats * workspaces * 10000);
 }
 
 export const minimumCheckoutAmountCents = 100;
@@ -101,13 +101,13 @@ function withTax(terms, baseCents, taxBps) {
   return { ...terms, baseCents, taxCents, amountCents: baseCents + taxCents };
 }
 
-export function priceTerms(selection, taxBps) {
-  const baseCents = basePrice(selection) * (selection.seats ?? 1) * workspaceCount(selection);
+export function priceTerms(selection, taxBps, prices) {
+  const baseCents = basePrice(selection, prices) * (selection.seats ?? 1) * workspaceCount(selection);
   return withTax(selection, baseCents, taxBps);
 }
 
-export function discountedTerms(regularTerms, taxBps, { percent, amountPaise }) {
-  const discountCents = amountPaise ?? Math.round(regularTerms.baseCents * Math.round(percent * 100) / 10000);
+export function discountedTerms(regularTerms, taxBps, { percent, amountPaise, maximumPaise }) {
+  const discountCents = Math.min(maximumPaise ?? Infinity, amountPaise ?? Math.round(regularTerms.baseCents * Math.round(percent * 100) / 10000));
   const terms = withTax(regularTerms, regularTerms.baseCents - discountCents, taxBps);
   return terms.amountCents >= minimumCheckoutAmountCents ? { terms, discountCents } : null;
 }

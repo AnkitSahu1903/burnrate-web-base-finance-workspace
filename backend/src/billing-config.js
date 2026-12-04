@@ -1,8 +1,11 @@
-import { billingSelection, discountedTerms, planById, priceTerms, validWorkspaceCount } from '../../shared/billing.js';
+import { billingSelection, planById, priceTerms, validWorkspaceCount } from '../../shared/billing.js';
+import { campaignRule, invalidPromo, promoCode, quotePromo } from './admin-promotions.js';
+import { publicSite } from './site-content.js';
+import { settingEnabled } from './admin-settings.js';
 import { HttpError } from './validation.js';
 
 export const billingMode = () => process.env.BILLING_MODE || 'disabled';
-export const trialEnrollmentEnabled = () => true;
+export const trialEnrollmentEnabled = () => settingEnabled('trial-enrollment');
 export const billingRequired = () => process.env.NODE_ENV === 'production' || billingMode() !== 'disabled';
 
 export function selectedPlan(input) {
@@ -48,37 +51,44 @@ export function billingConfig() {
   const enabled = razorpay ? paymentLinksEnabled && (mode === 'sandbox' || process.env.RAZORPAY_EMANDATE_CONFIRMED === 'true') :
     credentialsReady && methods.length > 0;
   if (!razorpay && mode === 'production' && (/^test/i.test(clientId ?? '') || /^test/i.test(secret ?? ''))) throw new Error('Use production Cashfree credentials in production billing mode.');
+  if (!razorpay && mode === 'production' && (/^test/i.test(clientId ?? '') || /^test/i.test(secret ?? ''))) throw new Error('Use production Cashfree credentials in production billing mode.');
   const paymentLimits = razorpay ? { enach: 1_000_000_000 } : { upi: upiLimit * 100 };
   return { mode, provider, enabled, paymentLinksEnabled, clientId, secret, webhookSecret, methods, taxConfigured, taxBps, graceHours, paymentLimits };
 }
 
-export function currentTerms(selection, config = billingConfig()) {
-  return priceTerms(selection, config.taxBps);
+export async function pricingConfig(session = null, config = billingConfig()) {
+  return { ...config, prices: (await publicSite(session)).plans };
 }
 
-function checkoutPromo(value) {
-  const input = typeof value === 'string' ? value.trim() : '';
-  const invalid = () => new HttpError(400, 'This promo code is invalid or no longer available.', 'INVALID_PROMO_CODE');
-  if (!/^[a-zA-Z0-9-]{1,32}$/.test(input)) throw invalid();
+export function requirePurchasable(selection, config) {
+  if (config.prices?.[selection.plan]?.available === false) throw new HttpError(409, 'This plan is no longer available for new orders.', 'PLAN_UNAVAILABLE');
+}
 
-  const code = input.toUpperCase();
+export function currentTerms(selection, config = billingConfig()) {
+  if (!validWorkspaceCount({ ...selection, workspaces: selection.workspaces ?? 1 }, config.prices)) {
+    throw new HttpError(400, 'Enter a valid number of workspaces.');
+  }
+  return priceTerms(selection, config.taxBps, config.prices);
+}
+
+function checkoutPromo(code) {
   let codes;
   try { codes = JSON.parse(process.env.BILLING_PROMO_CODES || '{}'); } catch {
     throw new Error('Invalid billing promo configuration.');
   }
   if (!codes || typeof codes !== 'object' || Array.isArray(codes)) throw new Error('Invalid billing promo configuration.');
   const rule = Object.hasOwn(codes, code) ? codes[code] : null;
-  if (!rule || typeof rule !== 'object' || Object.keys(rule).length !== 1) throw invalid();
+  if (!rule || typeof rule !== 'object' || Object.keys(rule).length !== 1) throw invalidPromo();
   const { percent, amountPaise } = rule;
   if (typeof percent === 'number' && percent > 0 && percent < 100 && Number(percent.toFixed(2)) === percent) return { code, percent };
   if (Number.isSafeInteger(amountPaise) && amountPaise > 0) return { code, amountPaise };
-  throw invalid();
+  throw invalidPromo();
 }
 
-export function promoCheckoutTerms(selection, value, config = billingConfig()) {
-  const rule = checkoutPromo(value);
-  const regularTerms = currentTerms(selection, config);
-  const discounted = discountedTerms(regularTerms, config.taxBps, rule);
-  if (!discounted) throw new HttpError(400, 'This promo code requires a larger package. At least ₹1 must remain payable.', 'PROMO_AMOUNT_TOO_HIGH');
-  return { terms: discounted.terms, promo: { ...rule, discountCents: discounted.discountCents, regularTerms } };
+export async function promoCheckoutTerms(selection, value, config = billingConfig(), options = {}) {
+  const code = promoCode(value);
+  const priced = config.prices ? config : await pricingConfig(options.session, config);
+  const regularTerms = currentTerms(selection, priced);
+  const rule = await campaignRule(code, config.mode, regularTerms, options) ?? checkoutPromo(code);
+  return quotePromo(regularTerms, config.taxBps, rule);
 }

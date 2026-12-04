@@ -1,3 +1,7 @@
+import { defaultCms } from '../../../shared/cms.js';
+import { defaultWebsite } from '../../../shared/website.js';
+import { CmsMedia, HomeHighlights } from './CmsContent.jsx';
+import { DesignSlot, DesignText, useDesign } from './VisualDesign.jsx';
 import { FileSpreadsheet, Flame, Hourglass, ReceiptText, Wallet } from 'lucide-react';
 import { FaqPage } from './FaqPage.jsx';
 import { FeaturesPage } from './FeaturesPage.jsx';
@@ -24,20 +28,23 @@ function BurnRateOverview() {
   </section>;
 }
 
-export function HomePage({ signupHref, trialEnabled }) {
-  return <>
-    <section className="landing-hero" aria-labelledby="landing-hero-title">
+export function HomePage({ signupHref, trialEnabled, site = defaultWebsite, ratesReady, ratesError, preview }) {
+  const copy = site.content.home;
+  const config = site.cms?.home ?? defaultCms.home;
+  const { mark } = useDesign();
+  const sections = {
+    hero: <section className={`landing-hero ${config.variant === 'dark' ? 'landing-dark' : ''}`} aria-labelledby="landing-hero-title">
       <div className="landing-wrap landing-hero-inner">
         <div className="landing-hero-copy">
-          <p className="landing-kicker">Cash flow and runway for founders</p>
-          <h1 id="landing-hero-title">Know your burn. <em>Plan your runway.</em></h1>
-          <p>Track what comes in, what goes out, and how long your cash can support your next move.</p>
+          <DesignText as="p" className="landing-kicker" target="home.badge">{config.badge}</DesignText>
+          <h1 id="landing-hero-title"><DesignText target="copy.home.title">{copy.title}</DesignText> <em><DesignText target="copy.home.accent">{copy.accent}</DesignText></em></h1>
+          <DesignText as="p" target="copy.home.description">{copy.description}</DesignText>
           <div className="landing-hero-actions">
-            <a className="landing-button" href={signupHref}>Create your workspace</a>
-            <a className="landing-button landing-button-secondary" href="/runway-calculator">Calculate runway</a>
+            <a className="landing-button" href={config.cta || signupHref}><DesignText target="copy.home.cta">{copy.cta}</DesignText></a>
+            {config.secondaryLabel && config.secondaryHref && <a className="landing-button landing-button-secondary" href={config.secondaryHref}><DesignText target="home.secondaryLabel">{config.secondaryLabel}</DesignText></a>}
           </div>
         </div>
-        <RunwayShowcase />
+        {config.heroMedia ? <CmsMedia id={config.heroMedia} preview={preview} video={config.heroVideo} label="BurnRate product preview" /> : <RunwayShowcase />}
       </div>
       <ul className="landing-wrap landing-capabilities" aria-label="Explore BurnRate capabilities">
         {[
@@ -47,13 +54,15 @@ export function HomePage({ signupHref, trialEnabled }) {
           [FileSpreadsheet, 'Finance reports', '/features#finance-reports'],
         ].map(([Icon, label, href]) => <li key={label}><a href={href}><Icon size={18} aria-hidden="true" />{label}</a></li>)}
       </ul>
-    </section>
-    <BurnRateOverview />
-    <FeaturesPage overview />
-    <div className="landing-planning landing-planning-overview">
-      <RunwayCalculatorPage overview />
-      <FaqPage overview />
-    </div>
-    <PricingOverview trialEnabled={trialEnabled} />
-  </>;
+    </section>,
+    overview: <BurnRateOverview />,
+    features: <FeaturesPage overview site={site} preview={preview} />,
+    calculator: <div className="landing-planning landing-planning-overview"><RunwayCalculatorPage overview /></div>,
+    faq: <div className="landing-planning landing-planning-overview"><FaqPage overview site={site} /></div>,
+    pricing: <PricingOverview trialEnabled={trialEnabled} site={site} ratesReady={ratesReady} ratesError={ratesError} />,
+    benefits: <HomeHighlights items={config.blocks} preview={preview} />,
+  };
+  return config.sections.filter(({ id }) => id !== 'signup').map(({ id, enabled }) => <div className="cms-home-section" key={id} {...(enabled && mark(`section.${id}`))}>
+    {enabled && sections[id]}<DesignSlot slot={`after-${id}`} />
+  </div>);
 }

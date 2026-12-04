@@ -34,6 +34,9 @@ export async function api(path, options) {
   }
   const data = await response.json();
   if (response.ok) return data;
+  if (response.status === 401 && path.startsWith('/admin/') && !['/admin/session', '/admin/preview-session'].includes(path)) {
+    window.dispatchEvent(new Event('burnrate-staff-expired'));
+  }
   const error = new Error(data.message);
   error.status = response.status;
   error.code = data.code;

@@ -281,9 +281,10 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
     const plan = planById(recommended) ?? planById(current.plan);
     return { plan: plan.id, cycle: current.cycle, seats: Math.min(seatCount(current), plan.seats), workspaces: workspaceCount(current) };
   });
+  const prices = billing.prices;
   const quantities = { ...selection, workspaces: Number(selection.workspaces) };
   const taxBps = promo?.taxBps ?? billing.taxBps;
-  const regularTerms = validWorkspaceCount(quantities) ? priceTerms(quantities, taxBps) : null;
+  const regularTerms = prices?.[selection.plan]?.available !== false && validWorkspaceCount(quantities, prices) ? priceTerms(quantities, taxBps, prices) : null;
   const discounted = promo && regularTerms ? discountedTerms(regularTerms, taxBps, promo) : null;
   const terms = promo ? discounted?.terms : regularTerms;
   const seatLimit = planById(selection.plan).seats;
@@ -377,14 +378,14 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
       <fieldset className="billing-package-options" disabled={selectionDisabled}>
         <legend className="sr-only">Plan</legend>
         {plans.map((plan) => <label className="billing-package" key={plan.id}>
-          <input type="radio" name="package" value={plan.id} checked={selection.plan === plan.id} onChange={() => choose(plan)} />
+          <input type="radio" name="package" value={plan.id} checked={selection.plan === plan.id} disabled={prices?.[plan.id]?.available === false} onChange={() => choose(plan)} />
           <span className="billing-package-name">
             <span className="billing-package-title"><strong>{plan.name}</strong>
               {current.plan === plan.id && <span className="billing-status">Current plan</span>}
             </span>
-            <small>{plan.title}</small>
+            <small>{prices?.[plan.id]?.available === false ? 'Unavailable for new orders' : prices?.[plan.id]?.title ?? plan.title}</small>
           </span>
-          <span className="billing-package-price">{money(basePrice({ plan: plan.id, cycle: selection.cycle }), 'INR')}
+          <span className="billing-package-price">{money(basePrice({ plan: plan.id, cycle: selection.cycle }, prices), 'INR')}
             <small> / user / {periodLabel(selection.cycle)}</small></span>
         </label>)}
       </fieldset>

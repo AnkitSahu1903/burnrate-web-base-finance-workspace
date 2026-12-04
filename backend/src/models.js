@@ -40,6 +40,7 @@ const company = new Schema({
   cashMinimum: { type: Number, default: 0 },
   runwayEmail: { type: Boolean, default: false },
   runwayEmailState: { episode: String, leaseUntil: Date, sentAt: Date },
+  adminRestrictedAt: Date,
   demo: { type: Boolean, default: false },
   expiresAt,
 }, { timestamps: true });
@@ -73,6 +74,7 @@ const user = new Schema({
     tokenHash: { ...privateString, index: { sparse: true } }, expiresAt: Date,
   },
   passwordVersion: Number,
+  adminSuspendedAt: Date,
   expiresAt,
 }, { timestamps: true });
 
@@ -106,7 +108,7 @@ const googleFlow = new Schema({
 
 const emailDelivery = new Schema({
   recipient: accountEmail,
-  kind: { type: String, enum: ['verification', 'invitation', 'password-reset', 'email-change', 'runway-alert', 'billing'], required: true },
+  kind: { type: String, enum: ['verification', 'invitation', 'password-reset', 'email-change', 'runway-alert', 'billing', 'staff-invitation', 'contact-enquiry', 'staff-security'], required: true },
   company: Schema.Types.ObjectId,
   status: { type: String, enum: ['pending', 'accepted', 'rejected', 'unknown'], required: true },
   providerStatus: Number,

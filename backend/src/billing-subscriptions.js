@@ -1,7 +1,8 @@
+import { requirePlatformSetting } from './admin-settings.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { eligiblePaymentMethods, planAccess, razorpayMandateAuthTypes, seatCount, trialDays, trialDuration, workspaceCount } from '../../shared/billing.js';
 import { BillingDraft, BillingEvent, BillingMandate, BillingNotification, BillingPayment, BillingSubscription } from './billing-models.js';
-import { billingConfig, checkoutSelection, currentTerms, selectedPlan } from './billing-config.js';
+import { billingConfig, checkoutSelection, currentTerms, pricingConfig, requirePurchasable, selectedPlan } from './billing-config.js';
 import { mandateId } from './cashfree.js';
 import { billingGateway, mandateSnapshot, providerName, recordProvider } from './billing-gateways.js';
 import { Company, User } from './models.js';
@@ -54,10 +55,12 @@ async function scheduleTrialNotices(subscription, now, session) {
 }
 
 async function createTrialSubscription(user, company, selection, config, now, session) {
+  const priced = await pricingConfig(session, config);
+  requirePurchasable(selection, priced);
   const key = trialKey(user, company);
   if (await BillingSubscription.exists({ trialKey: key }).session(session)) throw new HttpError(409, 'This account or business has already used its free trial.', 'TRIAL_USED');
   const [subscription] = await BillingSubscription.create([{
-    user: user._id, company: company._id, workspace: company._id, terms: currentTerms(selection, config),
+    user: user._id, company: company._id, workspace: company._id, terms: currentTerms(selection, priced),
     mode: config.mode, provider: config.provider, status: 'trialing', trialStart: now,
     trialEnd: new Date(+now + trialDuration), trialKey: key,
   }], { session });
@@ -67,6 +70,7 @@ async function createTrialSubscription(user, company, selection, config, now, se
 }
 
 export async function startTrial(account, input, now = new Date()) {
+  await requirePlatformSetting('trial-enrollment');
   const business = businessDetails(input.business);
   const config = billingConfig();
   try {
@@ -92,6 +96,7 @@ export async function startTrial(account, input, now = new Date()) {
 }
 
 export async function startWorkspaceTrial(user, company, input, now = new Date()) {
+  await requirePlatformSetting('trial-enrollment');
   if (!company) throw new HttpError(409, 'Set up your organization to start your trial.');
   assertBillingOwner(user, company);
   const selection = selectedPlan(input);
@@ -144,11 +149,10 @@ async function claimGatewayCreation(mandate) {
 
 async function reserveMandate(user, company, selection, expectedAmount, config, authType) {
   assertBillingOwner(user, company);
-  const terms = currentTerms(selection, config);
-  const methods = eligiblePaymentMethods(terms, config);
-  if (!methods.length) throw new HttpError(409, 'No payment method supports this amount. Choose another billing period or quantity.');
   const now = new Date();
   return billingTransaction(async (session) => {
+    const priced = await pricingConfig(session, config);
+    const terms = currentTerms(selection, priced);
     const draft = await BillingDraft.findOne({ user: user._id }).session(session);
     if (!company && (!draft?.business || draft.step !== 2)) throw new HttpError(409, 'Complete your company details first.');
     const subscription = company ? await BillingSubscription.findOne({ company: company._id }).session(session) : null;
@@ -187,6 +191,9 @@ async function reserveMandate(user, company, selection, expectedAmount, config, 
         { $set: { status: 'superseded', revokeRequested: true } }, { session });
     }
 
+    requirePurchasable(selection, priced);
+    const methods = eligiblePaymentMethods(terms, config);
+    if (!methods.length) throw new HttpError(409, 'No payment method supports this amount. Choose another billing period or quantity.');
     if (terms.amountCents !== expectedAmount) throw new HttpError(409, 'The quoted amount changed. Refresh your billing details.');
     const companyIdentity = company ?? draft.business;
     const key = trialKey(user, companyIdentity);

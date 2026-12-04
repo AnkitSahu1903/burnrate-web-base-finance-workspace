@@ -1,3 +1,6 @@
+import { adminEnabled, singleMaster } from './admin-auth.js';
+import { bootstrapAdminInvitation } from './admin-staff.js';
+import { startWebsitePublishing } from './site-publishing.js';
 import mongoose from 'mongoose';
 import { createApp } from './app.js';
 import { connectDatabase, databaseModels, databaseUri, supportsTransactions } from './database.js';
@@ -25,6 +28,12 @@ try {
 const port = Number(process.env.PORT || 4000);
 const server = createApp().listen(port, process.env.HOST || '127.0.0.1', () => {
   console.log(`BurnRate API listening on port ${port}`);
+  startWebsitePublishing();
+  if (process.env.NODE_ENV === 'production' && process.env.ADMIN_BOOTSTRAP_EMAIL && adminEnabled() && singleMaster()) {
+    void bootstrapAdminInvitation(process.env.ADMIN_BOOTSTRAP_EMAIL, { once: true }).then((message) => {
+      if (message) console.log('Initial admin invitation sent.');
+    }).catch((error) => console.error('Could not send the initial admin invitation.', error.status ?? error.name));
+  }
   startRunwayEmails();
   startForecastSnapshots();
   startBillingWorker();

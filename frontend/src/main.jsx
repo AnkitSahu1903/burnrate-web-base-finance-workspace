@@ -16,6 +16,7 @@ import './motion.css';
 import './native.css';
 
 const privacyPage = { path: '/privacy', label: 'Privacy policy', Content: PrivacyPage };
+const AdminApp = lazy(() => import('./admin/index.jsx'));
 const Workspace = lazy(() => import('./workspace.jsx'));
 const authRoutes = ['login', 'register', 'invite', 'verify', 'verify-trial', 'forgot', 'reset', 'google-setup'];
 const readLocation = () => {
@@ -28,7 +29,9 @@ const readLocation = () => {
     return { route: 'payment', payment: billingSelection(query.get('plan'), query.get('billing')) };
   }
   if (pathname === '/checkout') return { route: 'checkout' };
+  if (/^\/(?:p|legal)\/[a-z0-9-]+$/.test(pathname)) return { route: 'landing', page: { path: pathname, custom: true } };
   const page = marketingPages.find(({ path, legacyHash }) => path === pathname || (pathname === '/' && legacyHash === value));
+  if (!page && pathname !== '/') return { route: 'landing', page: { path: pathname, custom: true } };
   if (page || !value || value === 'landing-main' || value === 'burn-rate') return { route: 'landing', page };
   const [route, secret] = value.split('=');
   if (route === 'profile' && (secret === 'billing' || secret?.startsWith('billing/'))) {
@@ -198,7 +201,9 @@ function ConnectionStatus() {
 }
 
 if (native) document.documentElement.classList.add('native-app');
-createRoot(document.getElementById('root')).render(<>{native && <ConnectionStatus />}{!native && /^\/privacy\/?$/.test(window.location.pathname) ? <MarketingLayout page={privacyPage} signupHref="/pricing" /> : <App />}</>);
+const adminPage = !native && /^\/admin(?:\/|$)/.test(window.location.pathname);
+createRoot(document.getElementById('root')).render(adminPage ? <Suspense fallback={<AppLoading />}><AdminApp /></Suspense> :
+  <>{native && <ConnectionStatus />}{!native && /^\/privacy\/?$/.test(window.location.pathname) ? <MarketingLayout page={privacyPage} signupHref="/pricing" /> : <App />}</>);
 if (!native && import.meta.env.PROD && 'serviceWorker' in navigator) {
   void navigator.serviceWorker.register('/burnrate-sw.js').catch(() => {});
 }

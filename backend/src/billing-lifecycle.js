@@ -1,3 +1,4 @@
+import { captureIncident, heartbeat } from './admin-telemetry.js';
 import { createHash, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { nextPeriod, planById } from '../../shared/billing.js';
@@ -44,7 +45,7 @@ export async function queueCharge(id, now = new Date()) {
   });
 }
 
-export async function retryCharge(user, company, now = new Date()) {
+export async function retryCharge(user, company, now = new Date(), expectedPayment) {
   const config = billingConfig();
   if (!config.enabled) throw new HttpError(503, 'Subscription billing is unavailable.');
   if (!company || String(company.owner) !== String(user._id)) throw new HttpError(403, 'Only the owner can retry payment.');
@@ -52,6 +53,7 @@ export async function retryCharge(user, company, now = new Date()) {
     const subscription = await BillingSubscription.findOne({ company: company._id, status: 'past_due', ...gatewayFilter(config) }).session(session);
     if (subscription?.pendingUpgrade) throw new HttpError(409, 'Finish or close your pending upgrade checkout first.');
     const payment = subscription?.payment ? await BillingPayment.findById(subscription.payment).session(session) : null;
+    if (expectedPayment && !sameId(payment?._id, expectedPayment)) throw new HttpError(409, 'This renewal is no longer the current payment.');
     if (payment?.status !== 'failed') throw new HttpError(409, 'A confirmed failed payment is required before retrying.');
     const mandate = await BillingMandate.findOne({ _id: subscription.mandate, status: 'authorized', revokeRequested: { $ne: true } }).session(session);
     if (!mandate) throw new HttpError(409, 'Authorize a new payment method first.');
@@ -351,6 +353,7 @@ async function each(items, action) {
   for (const item of items) {
     try { await action(item); } catch (error) {
       console.error('Billing task failed:', String(item._id), error.code || error.name);
+      void captureIncident({ area: 'Billing worker', code: error.code ?? error.name, title: 'Billing worker task failed', company: item.company, reference: item._id, severity: 'high' });
     }
   }
 }
@@ -358,6 +361,7 @@ async function each(items, action) {
 export async function runBillingCycle(now = new Date()) {
   if (mongoose.connection.readyState !== 1) return;
   const config = billingConfig();
+  heartbeat('Billing worker');
   if (upgradeCheckoutEnabled(config)) {
     const upgrades = await BillingUpgrade.find({ mode: config.mode, $or: [
       { status: 'open', $or: [{ checkedAt: null }, { checkedAt: { $lte: new Date(+now - 60_000) } }] },
@@ -423,7 +427,10 @@ export function startBillingWorker() {
   const run = async () => {
     if (running) return;
     running = true;
-    try { await runBillingCycle(); } catch { console.error('The billing worker could not complete a cycle.'); }
+    try { await runBillingCycle(); } catch (error) {
+      console.error('The billing worker could not complete a cycle.');
+      void captureIncident({ area: 'Billing worker', code: error.code ?? error.name, title: 'Billing worker cycle failed', severity: 'high' });
+    }
     finally { running = false; }
   };
   void run();

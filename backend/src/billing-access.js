@@ -12,6 +12,9 @@ export function hasSubscriptionAccess(subscription, now = new Date()) {
 export const accessTerms = (subscription) => subscription?.accessTerms ?? subscription?.terms;
 
 export async function workspaceAccess(company, now) {
+  if (company.adminRestrictedAt || (company.billingRoot && await Company.exists({ _id: company.billingRoot, adminRestrictedAt: { $type: 'date' } }))) {
+    return { allowed: false, reason: 'Restricted by BurnRate support' };
+  }
   if (!company.billingManaged) return { allowed: true, ...planAccess() };
   const subscription = await BillingSubscription.findOne({ company: company.billingRoot ?? company._id })
     .select('terms accessTerms status trialEnd paidThrough graceUntil').lean();
@@ -25,6 +28,7 @@ export async function workspaceAccess(company, now) {
 }
 
 export function requireWorkspaceAccess(access) {
+  if (access.reason) throw new HttpError(403, 'This workspace is restricted. Contact BurnRate support.', 'WORKSPACE_RESTRICTED');
   if (!access.allowed) throw new HttpError(402, 'Open Plan and Billing in your profile to restore workspace access.', 'SUBSCRIPTION_REQUIRED');
 }
 
