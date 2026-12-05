@@ -167,7 +167,8 @@ async function databaseHealth(res) {
   res.status(503).json({ status: 'unavailable' });
 }
 
-export function createApp() {
+/** @param {{ serveWeb?: boolean, reportFont?: import("node:buffer").Buffer }} options */
+export function createApp({ serveWeb = true, reportFont } = {}) {
   const app = express();
   app.disable('x-powered-by');
   const ledgerStreams = new Map();
@@ -205,6 +206,11 @@ export function createApp() {
     if (isProd() && req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
+  if (process.env.BURNRATE_STANDBY === 'true') {
+    app.get('/api/health', wrap(async (_req, res) => databaseHealth(res)));
+    app.use((_req, res) => res.set('Cache-Control', 'no-store').status(503).json({ message: 'BurnRate is in standby.' }));
+    return app;
+  }
   const api = express.Router();
   app.use('/api', api);
   api.use(traceApi);
@@ -776,7 +782,7 @@ export function createApp() {
     if (encrypted && format !== 'pdf') deny(400, 'Password protection is available for PDF reports.');
     const report = await buildReport(req.company, months, now, scope);
     if (res.destroyed) return;
-    if (format === 'pdf') sendPdf(res, req.company, report, { encrypted });
+    if (format === 'pdf') sendPdf(res, req.company, report, { encrypted, font: reportFont });
     else await sendExcel(res, req.company, report, req.user);
   }));
 
@@ -798,8 +804,8 @@ export function createApp() {
     });
   });
 
-  const web = fileURLToPath(new URL('../../frontend/dist/', import.meta.url));
-  if (existsSync(web)) {
+  const web = serveWeb ? fileURLToPath(new URL('../../frontend/dist/', import.meta.url)) : null;
+  if (web && existsSync(web)) {
     app.get(['/admin', '/admin/*'], (_req, res) => res.set('X-Robots-Tag', 'noindex, nofollow').sendFile('index.html', { root: web }));
     app.get('/sitemap.xml', wrap((req, res) => sitemap(req, res, origin(req))));
     app.use(express.static(web, { index: false }));

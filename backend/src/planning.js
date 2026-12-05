@@ -1,3 +1,4 @@
+import { scanCompanies } from './database.js';
 import { Company, Entry, ForecastSnapshot, PlannedPayment, SavedScenario } from './models.js';
 import { activeEntries, summarize } from './analytics.js';
 import { businessDay } from '../../shared/finance.js';
@@ -125,28 +126,28 @@ async function planner(company) {
   return { stats, payments, ...planFor(company, stats, payments, scenarios.map(scenarioRow)) };
 }
 
+export async function runForecastSnapshots() {
+  for await (const company of scanCompanies({ demo: { $ne: true }, $or: [
+    { cashAsOf: { $ne: null } }, { 'bankAccounts.cashAsOf': { $type: 'date' } },
+  ] })) {
+    const week = dateValue(weekStart(businessDay(company)));
+    if (await ForecastSnapshot.exists({ company: company._id, week })) continue;
+    const access = await workspaceAccess(company);
+    if (!access.allowed || !access.growth) continue;
+    const [stats, payments] = await Promise.all([summarize(company, 3), loadPayments(company)]);
+    const { forecast } = planFor(company, stats, payments);
+    await recordForecastSnapshot(company, stats, forecast);
+  }
+}
+
 export function startForecastSnapshots() {
   let running = false;
   const save = async () => {
     if (running) return;
     running = true;
-    try {
-      for await (const company of Company.find({ demo: { $ne: true }, $or: [
-        { cashAsOf: { $ne: null } }, { 'bankAccounts.cashAsOf': { $type: 'date' } },
-      ] }).lean().cursor()) {
-        const week = dateValue(weekStart(businessDay(company)));
-        if (await ForecastSnapshot.exists({ company: company._id, week })) continue;
-        const access = await workspaceAccess(company);
-        if (!access.allowed || !access.growth) continue;
-        const [stats, payments] = await Promise.all([summarize(company, 3), loadPayments(company)]);
-        const { forecast } = planFor(company, stats, payments);
-        await recordForecastSnapshot(company, stats, forecast);
-      }
-    } catch (error) {
-      console.error('Unable to save weekly forecast snapshots.', error.name);
-    } finally {
-      running = false;
-    }
+    try { await runForecastSnapshots(); }
+    catch (error) { console.error('Unable to save weekly forecast snapshots.', error.name); }
+    finally { running = false; }
   };
   void save();
   setInterval(save, 60 * 60_000).unref();

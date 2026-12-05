@@ -30,6 +30,19 @@ export function startDatabaseMaintenance() {
   mongoose.connection.startExpiry();
 }
 
+// Use keyset pagination rather than QueryCursor's Node stream iterator, which
+// can stall on the Edge compatibility runtime while a job holds its lock.
+export async function* scanCompanies(filter) {
+  let lastId;
+  for (;;) {
+    const page = await Company.find({ ...filter, ...(lastId && { _id: { $gt: lastId } }) })
+      .sort({ _id: 1 }).limit(50).lean();
+    if (!page.length) return;
+    yield* page;
+    lastId = page.at(-1)._id;
+  }
+}
+
 export function withRegistrationTransaction(write) {
   return mongoose.connection.transaction(write);
 }

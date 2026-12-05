@@ -20,14 +20,14 @@ const needsNoto = /[\p{Script=Devanagari}₹]/u;
 const fontFor = (value, fallback = 'Helvetica') => needsNoto.test(String(value)) ? 'NotoDevanagari' : fallback;
 const passwordCharacters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
-export function sendPdf(res, company, report, { encrypted = false } = {}) {
+export function sendPdf(res, company, report, { encrypted = false, font } = {}) {
   const userPassword = encrypted ? Array.from({ length: 8 }, () => passwordCharacters[randomInt(passwordCharacters.length)]).join('') : undefined;
   const doc = new PDFDocument({
     autoFirstPage: false, margin: 0, size: 'A4',
     info: { Title: `${company.name} | BurnRate Financial Report`, Author: 'BurnRate' },
     ...(userPassword && { pdfVersion: '1.7ext3', userPassword }),
   });
-  doc.registerFont('NotoDevanagari', fileURLToPath(new URL('../assets/fonts/NotoSansDevanagari-Regular.ttf', import.meta.url)));
+  doc.registerFont('NotoDevanagari', font ?? fileURLToPath(new URL('../assets/fonts/NotoSansDevanagari-Regular.ttf', import.meta.url)));
   const number = new Intl.NumberFormat(moneyLocale(company.currency), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const money = (cents) => number.format(cents / 100);
   const signedMoney = (cents) => `${cents > 0 ? '+' : ''}${money(cents)}`;

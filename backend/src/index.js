@@ -8,13 +8,25 @@ import { billingConfig } from './billing-config.js';
 import { startBillingWorker } from './billing-lifecycle.js';
 import { startForecastSnapshots } from './planning.js';
 import { startRunwayEmails } from './notifications.js';
+import { startSupabaseJobs } from './scheduled-jobs.js';
+import { validateSupabaseStorage } from './supabase-storage.js';
+
+let jobDriver;
+let stopJobs;
 
 try {
   const uri = databaseUri();
+  jobDriver = process.env.BURNRATE_JOB_DRIVER || 'local';
+  if (!['local', 'off', 'supabase'].includes(jobDriver)) throw new Error('Invalid BURNRATE_JOB_DRIVER.');
+  if (jobDriver === 'supabase' && new URL(uri).port === '6543') {
+    throw new Error('Supabase scheduled jobs require a direct or session-mode database connection.');
+  }
   if (process.env.NODE_ENV === 'production' && !process.env.APP_URL?.startsWith('https://')) {
     console.error('Production requires an HTTPS APP_URL.');
     process.exit(1);
   }
+  if (process.env.BURNRATE_STANDBY === 'true') jobDriver = 'off';
+  validateSupabaseStorage();
   const db = await connectDatabase(uri);
   billingConfig();
   await Promise.all(databaseModels.map((model) => model.init()));
@@ -27,6 +39,8 @@ try {
 const port = Number(process.env.PORT || 4000);
 const server = createApp().listen(port, process.env.HOST || '127.0.0.1', () => {
   console.log(`BurnRate API listening on port ${port}`);
+  if (jobDriver === 'supabase') stopJobs = startSupabaseJobs(mongoose.connection.pool);
+  if (jobDriver !== 'local') return;
   startDatabaseMaintenance();
   startWebsitePublishing();
   if (process.env.NODE_ENV === 'production' && process.env.ADMIN_BOOTSTRAP_EMAIL && adminEnabled() && singleMaster()) {
@@ -39,8 +53,12 @@ const server = createApp().listen(port, process.env.HOST || '127.0.0.1', () => {
   startBillingWorker();
 });
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => server.close(async () => {
-    await mongoose.disconnect();
-    process.exit(0);
-  }));
+  process.once(signal, () => {
+    const drained = stopJobs?.();
+    server.close(async () => {
+      await drained;
+      await mongoose.disconnect();
+      process.exit(0);
+    });
+  });
 }

@@ -1,3 +1,4 @@
+import { scanCompanies } from './database.js';
 import { mailState, sendMail, token } from './auth.js';
 import { workspaceAccess } from './billing-access.js';
 import { summarize } from './analytics.js';
@@ -54,6 +55,16 @@ export function queueRunwayEmail(companyId) {
     }
   }, 250);
   timer.unref();
+}
+
+export async function runRunwayEmailChecks() {
+  if (!canSend()) return;
+  let failed = false;
+  for await (const company of scanCompanies({ runwayEmail: true, demo: { $ne: true } })) {
+    try { await checkRunwayEmail(company); }
+    catch { failed = true; }
+  }
+  if (failed) throw new Error('One or more runway email checks failed.');
 }
 
 export function startRunwayEmails() {

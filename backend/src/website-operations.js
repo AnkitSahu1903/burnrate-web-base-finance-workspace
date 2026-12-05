@@ -1,3 +1,4 @@
+import { cmsObject, cmsStorageEnabled, mirrorCmsObject } from './supabase-storage.js';
 import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
 import { leadStates, leadFields, publicPages } from '../../shared/cms.js';
@@ -232,6 +233,10 @@ export async function uploadAsset(req, res, audit) {
   const filename = string(req.query.name, 'Filename', 110).replace(/[^a-zA-Z0-9._ -]/g, '-');
   const item = await CmsAsset.create({ filename, mime, bytes, data: req.body, staff: req.staff._id });
   await audit(req, 'website.asset-uploaded', item._id, null, { filename, mime, bytes });
+  if (cmsStorageEnabled()) {
+    try { await mirrorCmsObject(mongoose.connection.pool, { id: item.id, data: req.body, mime }); }
+    catch { console.error('CMS asset is stored in the database. Supabase Storage mirroring failed.'); }
+  }
   res.status(201).json({ id: item.id, filename, mime, bytes });
 }
 
@@ -244,10 +249,20 @@ export async function listAssets(_req, res) {
 export async function serveAsset(req, res) {
   const key = id(req.params.id);
   if (!req.staff && !assetRefs((await siteForVisitors()).cms).includes(key)) throw missing();
-  const item = await CmsAsset.findById(key).select('+data filename mime').lean();
-  if (!item?.data) throw missing();
+  const item = await CmsAsset.findById(key).select('filename mime').lean();
+  if (!item) throw missing();
+  let data;
+  if (cmsStorageEnabled()) {
+    try { data = await cmsObject(mongoose.connection.pool, key); }
+    catch { console.error('CMS Storage download failed. Using the database copy.'); }
+  }
+  if (!data) {
+    const saved = await CmsAsset.findById(key).select('+data').lean();
+    if (!saved?.data) throw missing();
+    data = Buffer.isBuffer(saved.data) ? saved.data : Buffer.from(saved.data.buffer);
+  }
   if (item.mime === 'application/pdf') res.attachment(item.filename);
-  res.type(item.mime).send(Buffer.isBuffer(item.data) ? item.data : Buffer.from(item.data.buffer));
+  res.type(item.mime).send(data);
 }
 
 const legalVersion = (doc) => hash(JSON.stringify([doc.id, doc.title, doc.body, doc.attachment, doc.startsAt]));
