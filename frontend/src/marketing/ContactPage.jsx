@@ -10,8 +10,9 @@ export function ContactPage({ site = defaultWebsite, preview, record = () => {} 
   const plan = plans.find(({ id }) => id === params.get('plan'));
   const billing = params.get('billing');
   const planEnquiry = plan && (billing === 'monthly' || billing === 'yearly');
+  const subject = planEnquiry ? `BurnRate ${plan.name} plan enquiry (${billing} billing)` : undefined;
   const emailParams = new URLSearchParams({ view: 'cm', fs: '1', to: copy.email });
-  if (planEnquiry) emailParams.set('su', `BurnRate ${plan.name} plan enquiry (${billing} billing)`);
+  if (subject) emailParams.set('su', subject);
 
   return <><section className="landing-contact landing-dark" aria-labelledby="landing-contact-title">
     <div className="auth-ambient" aria-hidden="true" data-motion><CornerOrbits /></div>
@@ -24,5 +25,5 @@ export function ContactPage({ site = defaultWebsite, preview, record = () => {} 
         </a>
       </div>
     </div>
-  </section>{site.cms && <PublicContactForm site={site} preview={preview} record={record} />}</>;
+  </section>{site.cms && <PublicContactForm site={site} preview={preview} record={record} initialSubject={subject} />}</>;
 }

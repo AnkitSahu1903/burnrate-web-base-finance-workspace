@@ -84,6 +84,7 @@
 .pricing-plans { position: relative; margin-top: clamp(-4rem, -4.5vw, -2.8rem); }
 .pricing-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: clamp(.65rem, 1.65vw, 1.35rem); }
 .pricing-card {
+  position: relative;
   display: grid;
   grid-row: span 6;
   grid-template-rows: subgrid;
@@ -94,6 +95,7 @@
   border-radius: 19px;
   background: #fff;
   box-shadow: 0 13px 32px -17px #3c246b49;
+  scroll-margin-top: 84px;
 }
 .pricing-card[data-recommended] {
   border-color: #9d83d9;
@@ -122,6 +124,10 @@
 .pricing-card-rate strong { color: var(--landing-deep); font: 850 clamp(2.3rem, 4.1vw, 3.5rem)/1.1 var(--heading); letter-spacing: -.055em; font-variant-numeric: tabular-nums; }
 .pricing-card-rate p + p { margin-top: .26rem; font-weight: 600; }
 .landing-button.pricing-card-action { justify-content: space-between; padding-inline: .8rem; font-size: .875rem; }
+.pricing-card-action::after { content: ''; position: absolute; inset: 0; border-radius: 19px; }
+.pricing-card .pricing-card-action:hover { transform: none; }
+.pricing-card[data-selected], .pricing-card:focus-within { outline: 2px solid var(--landing-violet); outline-offset: 3px; }
+.pricing-card:has(.pricing-card-action:hover) { border-color: #9778d3; }
 .pricing-card:not([data-recommended]) .pricing-card-action { border-color: #bba5e3; color: var(--landing-violet); background: #f9f5ff; box-shadow: none; }
 .pricing-card:not([data-recommended]) .pricing-card-action:hover { border-color: #9778d3; background: #eee5fc; }
 .pricing-card-features { margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid var(--landing-line); }
@@ -164,14 +170,14 @@
 .pricing-overview-inner { display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); align-items: center; gap: clamp(1.3rem, 4vw, 3.8rem); }
 .pricing-overview-copy p { margin-block: .7rem 1.1rem; color: var(--landing-muted); }
 .pricing-overview-plans { padding: clamp(.65rem, 1.65vw, 1.12rem); border: 1px solid var(--landing-line); border-radius: 16px; background: #fffcff; box-shadow: 0 13px 27px -20px #42226a50; }
-.pricing-overview-plans dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; margin: 0; }
-.pricing-overview-plans dl > div { display: block; padding: .65rem .22rem; border: 1px solid #ebe3f9; border-radius: 9px; background: #faf7ff; text-align: center; }
-.pricing-overview-plans dl > [data-recommended] { border-color: #c1abe9; background: #f0e7ff; }
-.pricing-overview-plans dt { color: var(--landing-violet); font-weight: 720; font-size: .85rem; }
-.pricing-overview-plans dd { margin: .24rem 0 0; line-height: 1.25; text-align: center; }
-.pricing-overview-plans dd strong { font: 820 clamp(1.15rem, 2.5vw, 1.65rem)/1.15 var(--heading); letter-spacing: -.035em; }
-.pricing-overview-plans dd span, .pricing-overview-plans p { color: var(--landing-muted); font-size: .75rem; }
-.pricing-overview-plans dd span { display: block; margin-top: .1rem; }
+.pricing-overview-plans ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; margin: 0; padding: 0; list-style: none; }
+.pricing-overview-link { display: grid; justify-items: center; gap: .18rem; height: 100%; padding: .65rem .22rem; border: 1px solid #ebe3f9; border-radius: 9px; background: #faf7ff; color: var(--landing-deep); text-align: center; }
+.pricing-overview-link[data-recommended] { border-color: #c1abe9; background: #f0e7ff; }
+.pricing-overview-link:hover, .pricing-overview-link:focus-visible { border-color: #9778d3; background: #eee5fc; }
+.pricing-overview-name { display: flex; align-items: center; gap: .2rem; color: var(--landing-violet); font-weight: 720; font-size: .85rem; }
+.pricing-overview-name svg { flex: none; }
+.pricing-overview-link strong { font: 820 clamp(1.15rem, 2.5vw, 1.65rem)/1.15 var(--heading); letter-spacing: -.035em; }
+.pricing-overview-period, .pricing-overview-plans p { color: var(--landing-muted); font-size: .75rem; }
 .pricing-overview-plans p { margin-top: .65rem; text-align: center; }
 
 @media (max-width: 760px) {

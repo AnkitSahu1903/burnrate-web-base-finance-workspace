@@ -54,7 +54,7 @@ export function Empty({ title, children }) {
   return <div className="empty"><strong>{title}</strong>{children && <p>{children}</p>}</div>;
 }
 
-export function Modal({ title, description, close, children, className }) {
+export function Modal({ title, description, close, children, className, returnFocusRef }) {
   const ref = useRef(null);
   const headingId = useId();
   useEffect(() => {
@@ -63,15 +63,15 @@ export function Modal({ title, description, close, children, className }) {
     dialog.showModal();
     return () => {
       dialog.close();
-      previous?.focus();
+      (returnFocusRef?.current ?? previous)?.focus();
     };
-  }, []);
-  return <dialog ref={ref} className={className} aria-labelledby={headingId} onCancel={(event) => { event.preventDefault(); close(); }} onClick={(event) => {
+  }, [returnFocusRef]);
+  return <dialog ref={ref} className={className} aria-labelledby={headingId} aria-describedby={description ? `${headingId}-description` : undefined} onCancel={(event) => { event.preventDefault(); close(); }} onClick={(event) => {
     if (event.target === ref.current) close();
   }}>
     <div className="modal-body">
       <div className="modal-title">
-        <div><h2 id={headingId}>{title}</h2>{description && <p>{description}</p>}</div>
+        <div><h2 id={headingId}>{title}</h2>{description && <p id={`${headingId}-description`}>{description}</p>}</div>
         <button type="button" className="icon-button" onClick={close} aria-label="Close"><X size={20} /></button>
       </div>
       {children}

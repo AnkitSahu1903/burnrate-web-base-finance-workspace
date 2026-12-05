@@ -46,7 +46,7 @@ export const defaultCms = {
   announcements: [],
   contact: { enabled: true, fields: leadFields, categories: ['Product question', 'Support', 'Billing', 'Partnership', 'Other'],
     consent: 'I agree that BurnRate may use this information to respond to my enquiry.',
-    success: 'Your enquiry was sent. The BurnRate team will be in touch.', instructions: '', supportEmail: '', businessPhone: '',
+    success: 'Thanks for reaching out. The BurnRate team will be in touch shortly to help with your enquiry.', instructions: '', supportEmail: '', businessPhone: '',
     address: '', hours: '', acknowledge: false, notifyEmail: '' },
   legal: [],
   technical: { maintenance: false, message: 'BurnRate is undergoing scheduled website maintenance. Please check back soon.',

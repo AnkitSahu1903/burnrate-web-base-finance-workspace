@@ -4,6 +4,7 @@ import { DesignText, useDesign } from './VisualDesign.jsx';
 import { assetUrl, inWindow } from '../../../shared/cms.js';
 import { api } from '../api.js';
 import { Brand, ErrorBox, Modal } from '../ui.jsx';
+import { ContactSuccess } from './VisitorDialogs.jsx';
 
 const icons = { chart: ChartNoAxesCombined, wallet: Wallet, file: FileText, team: Users, lock: LockKeyhole, link: Link2, clock: Clock3 };
 export function SiteBrand({ branding, preview, dark = false }) {
@@ -95,7 +96,7 @@ export function SiteNavigation({ items, path }) {
   });
 }
 
-export function Announcements({ items, pageId, placement, preview, hasSession, returning, record }) {
+export function Announcements({ items, pageId, placement, preview, hasSession, returning, record, pausePopup }) {
   const { editing, mark } = useDesign();
   const [dismissed, setDismissed] = useState(() => new Set());
   const [popupId, setPopupId] = useState('');
@@ -105,7 +106,7 @@ export function Announcements({ items, pageId, placement, preview, hasSession, r
       (item.audience === 'new' && !returning) || (item.audience === 'returning' && returning);
     return item.enabled && inWindow(item) && audience && (item.target === 'all' || item.target === pageId) && !dismissed.has(item.id);
   }).sort((a, b) => b.priority - a.priority);
-  const popup = placement === 'content' ? active.find(({ type, id }) => {
+  const popup = placement === 'content' && !pausePopup ? active.find(({ type, id }) => {
     if (editing || type !== 'popup') return false;
     try { return !sessionStorage.getItem(`burnrate-popup-${id}`); } catch { return true; }
   }) : null;
@@ -144,27 +145,27 @@ export function Announcements({ items, pageId, placement, preview, hasSession, r
   </>;
 }
 
-export function PublicContactForm({ site, preview, record }) {
+export function PublicContactForm({ site, preview, record, initialSubject }) {
   const config = site.cms.contact;
   const requestKey = useRef(null);
+  const submitButton = useRef(null);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
+  const [submission, setSubmission] = useState(null);
   const [busy, setBusy] = useState(false);
   async function submit(event) {
     event.preventDefault();
-    if (preview) return setMessage(config.success);
+    if (preview) return setSubmission({ message: config.success });
     setBusy(true);
     setError('');
-    setMessage('');
     const form = event.currentTarget;
     const body = Object.fromEntries(new FormData(form));
-    requestKey.current ??= crypto.randomUUID();
     try {
+      requestKey.current ??= crypto.randomUUID();
       const result = await api('/website/contact', { method: 'POST', body: { ...body, consent: body.consent === 'on', requestKey: requestKey.current } });
-      setMessage(result.message);
       if (result.created !== false) record('contact');
       requestKey.current = null;
       form.reset();
+      setSubmission({ message: result.message });
     } catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
   }
@@ -174,15 +175,16 @@ export function PublicContactForm({ site, preview, record }) {
     <form className="cms-form" onSubmit={submit}>
       <div className="cms-form-grid">{config.fields.filter(({ enabled }) => enabled).map((field) => <label key={field.key} className={field.key === 'message' ? 'cms-wide' : undefined}>
         {field.label}{field.key === 'message' ? <textarea rows={5} name={field.key} required={field.required} maxLength={5000} placeholder={field.placeholder} /> :
-          <input name={field.key} type={field.key === 'email' ? 'email' : field.key === 'phone' ? 'tel' : 'text'} required={field.required} maxLength={254} placeholder={field.placeholder} />}
+          <input name={field.key} type={field.key === 'email' ? 'email' : field.key === 'phone' ? 'tel' : 'text'} required={field.required} maxLength={254} placeholder={field.placeholder}
+            defaultValue={field.key === 'subject' ? initialSubject : undefined} />}
       </label>)}
       <label>Enquiry type<select name="category" required>{config.categories.map((category) => <option key={category}>{category}</option>)}</select></label></div>
       <input className="sr-only" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" />
       <label className="cms-consent"><input type="checkbox" name="consent" required />{config.consent}</label>
       {error && <ErrorBox>{error}</ErrorBox>}
-      {message && <p role="status">{message}</p>}
-      <button className="landing-button" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send enquiry'}</button>
+      <button className="landing-button" type="submit" disabled={busy} ref={submitButton}>{busy ? 'Sending…' : 'Send enquiry'}</button>
     </form>
+    {submission && <ContactSuccess message={submission.message} preview={preview} close={() => setSubmission(null)} returnFocusRef={submitButton} />}
     {(config.supportEmail || config.businessPhone || config.address || config.hours) && <div className="cms-contact-details">
       {config.supportEmail && <p>Support · {config.supportEmail}</p>}{config.businessPhone && <p>{config.businessPhone}</p>}
       {config.address && <p>{config.address}</p>}{config.hours && <p>{config.hours}</p>}

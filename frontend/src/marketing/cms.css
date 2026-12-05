@@ -48,8 +48,83 @@
 .cms-wide { grid-column: 1 / -1; }
 .cms-contact-details, .cms-legal-acceptance { margin-top: 20px; }
 .cms-contact-details p { margin-bottom: 4px; }
-.cms-consent-banner { position: fixed; z-index: 30; bottom: 16px; left: 16px; right: 16px; margin: auto; max-width: 680px; padding: 14px 18px; display: flex; justify-content: space-between; gap: 14px; align-items: center; flex-wrap: wrap; background: white; color: var(--cms-ink); border: 1px solid var(--cms-border); border-radius: 12px; box-shadow: 0 8px 30px #0002; }
-.cms-consent-banner > div, .cms-footer-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.cms-visitor-dialog {
+  --visitor-dialog-padding: clamp(24px, 6vw, 36px);
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(450px, calc(100% - 32px));
+  border: 1px solid var(--cms-border);
+  border-radius: clamp(16px, var(--cms-radius), 24px);
+  background: #fff;
+  color: var(--cms-ink);
+  box-shadow: 0 22px 70px #18112f4d;
+}
+.cms-visitor-dialog::backdrop { background: #1a142c88; }
+.cms-visitor-dialog .modal-body { position: relative; padding: var(--visitor-dialog-padding); }
+.cms-visitor-dialog .modal-title { display: block; margin-bottom: 22px; }
+.cms-visitor-dialog .modal-title h2 { font: 800 clamp(1.45rem, 5vw, 1.85rem)/1.15 var(--heading); letter-spacing: -.035em; }
+.cms-visitor-dialog .modal-title p { margin-top: 10px; color: inherit; font-size: .95rem; line-height: 1.6; }
+.cms-visitor-dialog .modal-title > .icon-button { position: absolute; top: 10px; right: 10px; width: 36px; height: 36px; }
+.cms-dialog-icon {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  margin-bottom: 16px;
+  border-radius: 14px;
+  background: #eee7ff;
+  color: #5840ae;
+}
+.cms-dialog-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.cms-dialog-actions > button { flex: 1 1 138px; min-height: 46px; padding-inline: .65rem; font-size: .9rem; white-space: nowrap; }
+.cms-cookie-dialog .button.secondary { border-radius: var(--cms-radius); }
+.cms-contact-success { text-align: center; background: linear-gradient(#e9f8f2, #fff 52%); }
+.cms-contact-success .cms-dialog-icon {
+  position: relative;
+  z-index: 1;
+  width: 66px;
+  height: 66px;
+  margin: 0 auto 19px;
+  border: 1px solid #b5e7d5;
+  border-radius: 50%;
+  background: #d4f3e8;
+  color: #15664e;
+}
+.cms-contact-success h2 { max-width: 18ch; margin-inline: auto; }
+.cms-contact-success .landing-button { min-width: 124px; }
+.cms-contact-confetti { display: none; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .cms-site:not(.cms-motion-off) .cms-visitor-dialog[open] { animation: cms-dialog-enter 320ms cubic-bezier(.2, .8, .25, 1.12) both; }
+  .cms-site:not(.cms-motion-off) .cms-contact-success[open] .cms-contact-confetti {
+    display: block;
+    position: absolute;
+    inset: 0 0 auto;
+    height: calc(var(--visitor-dialog-padding) + 82px);
+    overflow: hidden;
+  }
+  .cms-contact-confetti i {
+    position: absolute;
+    top: calc(var(--visitor-dialog-padding) + 33px);
+    left: 50%;
+    width: 5px;
+    height: 9px;
+    border-radius: 2px;
+    background: var(--confetti-color);
+    animation: cms-confetti-burst 950ms var(--confetti-delay) ease-out both;
+  }
+  .cms-contact-confetti i:nth-child(3n) { height: 5px; border-radius: 50%; }
+}
+@keyframes cms-dialog-enter {
+  from { opacity: 0; transform: translateY(12px) scale(.94); }
+}
+@keyframes cms-confetti-burst {
+  0% { opacity: 0; transform: scale(.25); }
+  12% { opacity: 1; }
+  63% { opacity: 1; transform: translate(var(--confetti-x), var(--confetti-y)) rotate(var(--confetti-turn)); }
+  100% { opacity: 0; transform: translate(var(--confetti-x), calc(var(--confetti-y) + 30px)) rotate(calc(var(--confetti-turn) + 50deg)); }
+}
+.cms-footer-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .cms-footer-actions button { padding: 6px; background: transparent; border: 0; color: inherit; text-decoration: underline; }
 .cms-preview-note { background: #e9dffb; color: #352062; padding: 6px 10px; text-align: center; }
 .cms-site.cms-motion-off *, .cms-site.cms-motion-off *::before, .cms-site.cms-motion-off *::after { animation-duration: .001s !important; transition-duration: .001s !important; }

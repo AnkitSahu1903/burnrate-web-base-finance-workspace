@@ -30,15 +30,19 @@ function BillingPeriod({ billing, onChange, savings }) {
   </fieldset>;
 }
 
-function PlanCard({ plan, billing, trialEnabled }) {
+function PlanCard({ plan, billing, trialEnabled, selected }) {
   const Icon = planIcons[plan.id];
   const { mark } = useDesign();
   const billedPrice = billing === 'yearly' ? plan.yearly * 12 : plan.monthly;
+  const action = trialEnabled ? 'Start with the Free Trial' : 'Contact BurnRate';
+  const href = trialEnabled ? trialHref({ plan: plan.id, cycle: billing }) : `/contact?${new URLSearchParams({ plan: plan.id, billing })}`;
 
-  return <article className="pricing-card" data-recommended={plan.recommended || undefined} data-reveal aria-labelledby={`pricing-${plan.id}`} {...mark(`plan.${plan.id}`)}>
+  return <article className="pricing-card" id={`pricing-${plan.id}`} data-selected={selected || undefined}
+    data-recommended={plan.recommended || undefined} data-reveal tabIndex={-1}
+    aria-labelledby={`pricing-${plan.id}-title`} {...mark(`plan.${plan.id}`)}>
     <div className="pricing-card-label">
       <span className="pricing-icon" aria-hidden="true"><Icon size={23} /></span>
-      <h2 id={`pricing-${plan.id}`}>{plan.name}</h2>
+      <h2 id={`pricing-${plan.id}-title`}>{plan.name}</h2>
       {plan.recommended && <span className="pricing-recommended">Recommended</span>}
     </div>
     <p className="pricing-card-title">{plan.title}</p>
@@ -47,7 +51,9 @@ function PlanCard({ plan, billing, trialEnabled }) {
       <p><strong>{planPrice(plan[billing])}</strong> <span>/ user / month</span></p>
       <p>{planPrice(billedPrice)} per user, billed {billing}{trialEnabled && ' after the trial'}</p>
     </div>
-    {trialEnabled ? <a className="landing-button pricing-card-action" href={trialHref({ plan: plan.id, cycle: billing })} aria-label={`Start with the Free Trial for ${plan.name}`}>Start with the Free Trial<ArrowRight size={16} aria-hidden="true" /></a> : <a className="landing-button pricing-card-action" href="/contact">Contact BurnRate</a>}
+    <a className="landing-button pricing-card-action" href={href} aria-label={`${action} for ${plan.name}`}>
+      {action}<ArrowRight size={16} aria-hidden="true" />
+    </a>
     <div className="pricing-card-features">
       {trialEnabled && <p className="pricing-trial-label"><Check size={15} aria-hidden="true" /> 7-day free trial · ₹0 today</p>}
       <h3>{plan.includes}</h3>
@@ -101,7 +107,15 @@ export function PricingPage({ site = defaultWebsite, ratesReady = true, ratesErr
   const copy = site.content.pricing;
   const trials = trialEnabled === true && site.cms?.technical.registration !== false;
   const savings = ratesReady ? Math.max(...catalog.map(({ monthly, yearly }) => Math.floor(100 * (monthly - yearly) / monthly))) : 0;
+  const selectedPlan = catalog.find(({ id }) => window.location.hash === `#pricing-${id}`)?.id;
   const [billing, setBilling] = useState('yearly');
+
+  useEffect(() => {
+    if (!ratesReady || !selectedPlan) return;
+    const card = document.getElementById(`pricing-${selectedPlan}`);
+    card?.scrollIntoView();
+    card?.focus({ preventScroll: true });
+  }, [ratesReady, selectedPlan]);
 
   return <>
     <section className="landing-dark pricing-hero" aria-labelledby="pricing-title" data-motion>
@@ -116,7 +130,7 @@ export function PricingPage({ site = defaultWebsite, ratesReady = true, ratesErr
       </div>
     </section>
     <section className="landing-wrap pricing-plans" aria-label="BurnRate plans">
-      {ratesReady ? <div className="pricing-grid">{catalog.map((plan) => <PlanCard key={plan.id} plan={plan} billing={billing} trialEnabled={trials} />)}</div> : <p role="status">{ratesError ? 'Pricing is temporarily unavailable.' : 'Loading current pricing…'}</p>}
+      {ratesReady ? <div className="pricing-grid">{catalog.map((plan) => <PlanCard key={plan.id} plan={plan} billing={billing} trialEnabled={trials} selected={plan.id === selectedPlan} />)}</div> : <p role="status">{ratesError ? 'Pricing is temporarily unavailable.' : 'Loading current pricing…'}</p>}
       <div className="pricing-plan-notes" data-reveal>
         <DesignText as="p" target="copy.pricing.note">{copy.note}</DesignText>
         <a className="pricing-text-link" href="#compare-plans">Compare all features <ArrowDown size={17} aria-hidden="true" /></a>
@@ -136,9 +150,12 @@ export function PricingOverview({ trialEnabled, site = defaultWebsite, ratesRead
         <a className="landing-button" href="/pricing">View pricing <ArrowRight size={17} aria-hidden="true" /></a>
       </div>
       <div className="pricing-overview-plans" data-reveal>
-        {ratesReady ? <dl>{sitePlans(site).map(({ id, name, yearly, recommended }) => <div key={id} data-recommended={recommended || undefined}>
-          <dt>{name}</dt><dd><strong>{planPrice(yearly)}</strong> <span>/ month</span></dd>
-        </div>)}</dl> : <p role="status">{ratesError ? 'Pricing is temporarily unavailable.' : 'Loading current pricing…'}</p>}
+        {ratesReady ? <ul>{sitePlans(site).map(({ id, name, yearly, recommended }) => <li key={id}>
+          <a className="pricing-overview-link" href={`/pricing#pricing-${id}`} data-recommended={recommended || undefined}>
+            <span className="pricing-overview-name">{name} <ArrowRight size={14} aria-hidden="true" /></span>
+            <strong>{planPrice(yearly)}</strong><span className="pricing-overview-period">/ month</span>
+          </a>
+        </li>)}</ul> : <p role="status">{ratesError ? 'Pricing is temporarily unavailable.' : 'Loading current pricing…'}</p>}
         <p>Per user in each workspace, billed yearly. GST extra.</p>
       </div>
     </div>

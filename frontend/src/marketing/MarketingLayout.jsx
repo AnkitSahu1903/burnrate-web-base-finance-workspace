@@ -11,6 +11,7 @@ import { HomePage } from './HomePage.jsx';
 import { MarketingFooter } from './MarketingFooter.jsx';
 import { RunwayCalculatorPage } from './RunwayCalculatorPage.jsx';
 import { PricingPage } from './PricingPage.jsx';
+import { CookiePreferences } from './VisitorDialogs.jsx';
 import { brandTypography, DesignContext, DesignSlot, DesignText, useCanvasBridge, visualStyle } from './VisualDesign.jsx';
 import { useWebsiteAnalytics } from './website-analytics.js';
 import './marketing.css';
@@ -110,13 +111,18 @@ export function MarketingLayout({ hasSession, page, signupHref = '/#register', t
   const Content = page?.Content || HomePage;
   const settings = cms.technical;
   const banners = Boolean(site.data && pageConfig && !maintenance);
+  const consentOpen = !preview && Boolean(site.data) && (preferences || (settings.analytics && !analytics.preference));
+  function saveCookiePreference(value) {
+    analytics.updatePreference(value);
+    setPreferences(false);
+  }
   return <DesignContext.Provider value={{ page: designPage, design: cms.design, preview, editing, selected: frame?.selected }}>
     <div className={`landing cms-site ${cms.branding.motion ? '' : 'cms-motion-off'}`} data-cms-theme={editing ? cms.branding.theme : theme ?? cms.branding.theme} data-canvas-editor={editing || undefined} data-canvas-interact={frame?.interact || undefined}
     style={style} ref={root} onClick={(event) => {
       if (event.target.closest('.cms-announcement, .cms-popup')) return;
       const link = event.target.closest('a');
       if (link?.closest('nav')) analytics.record('navigation');
-      else if (link?.matches('.landing-button')) analytics.record('cta');
+      else if (link?.matches('.landing-button, .pricing-overview-link')) analytics.record('cta');
     }}>
     {typography.rules && <style>{typography.rules}</style>}
     <a className="landing-skip" href="#landing-main">Skip to content</a>
@@ -154,17 +160,14 @@ export function MarketingLayout({ hasSession, page, signupHref = '/#register', t
                   preview={preview} record={analytics.record} />}
       {pageConfig && !maintenance && <DesignSlot slot="end" />}
       {banners && <Announcements items={cms.announcements} pageId={page?.id ?? 'home'} placement="content" preview={preview}
-        hasSession={hasSession} returning={analytics.returning} record={analytics.record} />}
+        hasSession={hasSession} returning={analytics.returning} record={analytics.record} pausePopup={consentOpen} />}
     </main>
     <MarketingFooter hasSession={hasSession} page={page} pages={footer} signupHref={signupHref} cms={cms} preview={preview} site={value}
       changeTheme={changeTheme} showPreferences={() => setPreferences(true)} />
-    {!preview && site.data && (preferences || (settings.analytics && !analytics.preference)) && <aside className="cms-consent-banner" aria-label="Analytics preferences">
-      <p>{settings.consentMessage}</p><div><button type="button" className="button secondary" onClick={() => {
-        analytics.updatePreference('decline'); setPreferences(false);
-      }}>Essential only</button>{settings.analytics && <button type="button" className="landing-button" onClick={() => {
-        analytics.updatePreference('allow'); setPreferences(false);
-      }}>Allow analytics</button>}</div>
-    </aside>}
+    {consentOpen && <CookiePreferences settings={settings} save={saveCookiePreference} close={() => {
+      if (analytics.preference) setPreferences(false);
+      else saveCookiePreference('decline');
+    }} />}
     </div>
   </DesignContext.Provider>;
 }
