@@ -16,8 +16,8 @@ Before production cutover, verify workspace isolation, financial totals, logins,
 
 ## Production cutover
 
-Use a rehearsed MongoDB snapshot for the import and compare ledger totals, active accounts, billing and pending webhook events. Freeze writes and scheduled workers at the MongoDB deployment before taking the final snapshot. Keep payment event delivery or replay available during the freeze.
-
-Set `DATABASE_URL` on the backend to the imported database's direct or session pooler connection string. Keep the current integration encryption key and provider credentials in the backend environment. Start the new release in maintenance mode until health, sign-in, workspace isolation, ledger totals, and billing checks pass. Resume traffic and exactly one billing worker against PostgreSQL.
+1. Save the destination's `DATABASE_URL` and `BURNRATE_DB_CUTOVER=target` on the backend. Keep `MONGODB_URI`, the integration encryption key, and payment provider credentials. Deploy the release and verify that `/api/health` reports cutover mode `target` and database `postgres`. The app checks the target connection, pauses its workers, and returns 503 for other requests during cutover. Use cutover mode `source` to start a frozen instance against MongoDB when needed.
+2. Wait for the previous release to drain and pause any separate workers that share MongoDB. Capture the final MongoDB snapshot, import it, and reconcile ledger totals, accounts and billing. Keep payment event delivery or replay available during the freeze.
+3. Clear the cutover variable and deploy to resume traffic and billing against PostgreSQL. Verify sign-in, workspace isolation, ledger totals, and billing after traffic resumes.
 
 Keep the MongoDB source and the previous release available until reconciliation is complete. If PostgreSQL has accepted writes, reconcile them before switching traffic back to the MongoDB release.

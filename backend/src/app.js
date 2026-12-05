@@ -10,7 +10,7 @@ import { classifyTransaction, fallbackCategory } from '../../shared/transaction-
 import { cents, choice, dateValue, earliestTransactionYear, emailAddress, entryFields, HttpError, passwordValue, phoneNumber, profilePhoto, string } from './validation.js';
 import { BankReview, Company, Entry, PendingSignup, Session, User } from './models.js';
 import { accountIdentity, authenticate, authenticateAccount, beginSession, deliverLink, digest, endSession, hashPassword, identity, mailState, matchPassword, needsPasswordUpgrade, permit, token, tokenExpiry } from './auth.js';
-import { supportsTransactions, withRegistrationTransaction } from './database.js';
+import { databaseCutover, databaseEngine, supportsTransactions, withRegistrationTransaction } from './database.js';
 import { BillingDraft, BillingSubscription } from './billing-models.js';
 import { billingRequired, selectedPlan, trialEnrollmentEnabled } from './billing-config.js';
 import { completeGoogle, finishGoogleSetup, getGoogleSetup, googleEnabled, startGoogle } from './google-auth.js';
@@ -155,8 +155,31 @@ async function saveImportedEntries(req, entries, { batchId = '', bank = false } 
   return { imported: result.upsertedCount, skipped: entries.length - result.upsertedCount };
 }
 
+async function databaseHealth(res, cutover) {
+  try {
+    if (mongoose.connection.readyState === 1) {
+      await mongoose.connection.db.command({ ping: 1 }, { timeoutMS: 2000 });
+      return res.json({ status: 'ok', ...(cutover && { cutover, database: databaseEngine() }) });
+    }
+  } catch {
+    // A successful ping is required before reporting readiness.
+  }
+  res.status(503).json({ status: 'unavailable' });
+}
+
 export function createApp() {
   const app = express();
+  app.disable('x-powered-by');
+  const cutover = databaseCutover();
+  if (cutover) {
+    app.get('/api/health', wrap(async (_req, res) => databaseHealth(res.set('Cache-Control', 'no-store'), cutover)));
+    app.use((_req, res) => {
+      res.set('Cache-Control', 'no-store').set('Retry-After', '180').status(503).json({
+        message: 'BurnRate is temporarily unavailable during a database update.',
+      });
+    });
+    return app;
+  }
   const ledgerStreams = new Map();
   const ledgerChanged = (company) => {
     for (const stream of ledgerStreams.get(String(company)) ?? []) {
@@ -173,7 +196,6 @@ export function createApp() {
       throw error;
     }
   };
-  app.disable('x-powered-by');
   const proxy = process.env.TRUST_PROXY || (process.env.RENDER === 'true' ? '1' : '');
   if (proxy) app.set('trust proxy', /^\d+$/.test(proxy) ? Number(proxy) : proxy);
   app.use((req, res, next) => {
@@ -233,17 +255,7 @@ export function createApp() {
   const recoveryLimit = limit(15 * 60_000, 4, addressKey);
   const emailChangeLimit = limit(15 * 60_000, 4, (req) => String(req.user._id));
 
-  api.get('/health', wrap(async (_req, res) => {
-    try {
-      if (mongoose.connection.readyState === 1) {
-        await mongoose.connection.db.command({ ping: 1 }, { timeoutMS: 2000 });
-        return res.json({ status: 'ok' });
-      }
-    } catch {
-      // A successful ping is required before reporting readiness.
-    }
-    res.status(503).json({ status: 'unavailable' });
-  }));
+  api.get('/health', wrap(async (_req, res) => databaseHealth(res)));
   api.get('/website', wrap(async (_req, res) => res.json(await siteForVisitors())));
   api.get('/auth/options', wrap(async (_req, res) => {
     const { technical } = (await publicSite()).cms;

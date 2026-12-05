@@ -8,7 +8,7 @@ import { openTestDatabase } from '../testing/database.js';
 import { createApp } from '../src/app.js';
 import { buildSuggestions, prioritizeSuggestions } from '../../frontend/src/insight-suggestions.js';
 import { monthStart, project, summarize } from '../src/analytics.js';
-import { databaseModels, supportsTransactions } from '../src/database.js';
+import { databaseEngine, databaseModels, databaseUri, supportsTransactions } from '../src/database.js';
 import { Company, EmailDelivery, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from '../src/models.js';
 import { digest, hashPassword, token } from '../src/auth.js';
 import { checkRunwayEmail } from '../src/notifications.js';
@@ -44,6 +44,42 @@ afterEach(async () => {
 
 after(async () => {
   await closeDatabase?.();
+});
+
+test('database cutover pins the selected engine and pauses every route except health', async (t) => {
+  const keys = ['BURNRATE_DB_CUTOVER', 'MONGODB_URI', 'DATABASE_URL'];
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.MONGODB_URI = 'mongodb://127.0.0.1:27017/source_fixture';
+  process.env.DATABASE_URL = 'postgresql://127.0.0.1:5432/target_fixture';
+  process.env.BURNRATE_DB_CUTOVER = 'source';
+  assert.equal(databaseUri(), process.env.MONGODB_URI);
+  process.env.BURNRATE_DB_CUTOVER = 'target';
+  assert.equal(databaseUri(), process.env.DATABASE_URL);
+  process.env.BURNRATE_DB_CUTOVER = 'invalid';
+  assert.throws(databaseUri, /BURNRATE_DB_CUTOVER/);
+
+  const database = databaseEngine();
+  const cutover = database === 'mongo' ? 'source' : 'target';
+  process.env.BURNRATE_DB_CUTOVER = cutover;
+  const frozen = createApp().listen(0, '127.0.0.1');
+  await once(frozen, 'listening');
+  t.after(() => new Promise((resolve) => frozen.close(resolve)));
+  const url = `http://127.0.0.1:${frozen.address().port}`;
+  const health = await fetch(url + '/api/health');
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: 'ok', database, cutover });
+
+  for (const [path, method] of [['/', 'GET'], ['/api/website', 'GET'], ['/api/billing/razorpay/webhook', 'POST']]) {
+    const response = await fetch(url + path, { method });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('retry-after'), '180');
+  }
 });
 
 class Client {

@@ -3,7 +3,7 @@ import { bootstrapAdminInvitation } from './admin-staff.js';
 import { startWebsitePublishing } from './site-publishing.js';
 import mongoose from 'mongoose';
 import { createApp } from './app.js';
-import { connectDatabase, databaseModels, databaseUri, startDatabaseMaintenance, supportsTransactions } from './database.js';
+import { connectDatabase, databaseCutover, databaseModels, databaseUri, startDatabaseMaintenance, supportsTransactions } from './database.js';
 import { billingConfig } from './billing-config.js';
 import { startBillingWorker } from './billing-lifecycle.js';
 import { startForecastSnapshots } from './planning.js';
@@ -28,6 +28,7 @@ try {
 const port = Number(process.env.PORT || 4000);
 const server = createApp().listen(port, process.env.HOST || '127.0.0.1', () => {
   console.log(`BurnRate API listening on port ${port}`);
+  if (databaseCutover()) return;
   startDatabaseMaintenance();
   startWebsitePublishing();
   if (process.env.NODE_ENV === 'production' && process.env.ADMIN_BOOTSTRAP_EMAIL && adminEnabled() && singleMaster()) {
