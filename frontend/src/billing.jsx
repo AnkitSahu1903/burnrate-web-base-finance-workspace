@@ -10,9 +10,11 @@ import './billing.css';
 const checkoutKey = 'burnrate-payment-checkout';
 const razorpayOnboardingReturn = '#onboarding=razorpay-return';
 const billingHref = '#profile=billing';
+export const paymentsHref = `${billingHref}/payments`;
+export const workspaceCapacityHref = `${billingHref}/checkout-workspaces`;
 const billingSections = [
   { id: 'overview', label: 'Overview', href: billingHref, Icon: LayoutGrid },
-  { id: 'payments', label: 'Payments', href: `${billingHref}/payments`, Icon: ReceiptText },
+  { id: 'payments', label: 'Payments', href: paymentsHref, Icon: ReceiptText },
   { id: 'checkout', label: 'Checkout', href: `${billingHref}/checkout`, Icon: CreditCard },
 ];
 const periodLabel = (cycle) => cycle === 'yearly' ? 'year' : 'month';
@@ -259,7 +261,7 @@ export function PlanDetails({ subscription }) {
   </dl>;
 }
 
-function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEditing }) {
+function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEditing, requestedCycle, addCapacity }) {
   const { run, busy, error, clearError } = useBillingAction(refresh);
   const promoAction = useBillingAction();
   const [stage, setStage] = useState(initiallyEditing ? 'configure' : null);
@@ -277,9 +279,11 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
   const savedSelection = checkout && { plan: checkout.terms.plan, cycle: checkout.terms.cycle,
     seats: seatCount(checkout.terms), workspaces: workspaceCount(checkout.terms) };
   const [selection, setSelection] = useState(() => {
-    if (savedSelection) return savedSelection;
+    if (savedSelection && !requestedCycle && !addCapacity) return savedSelection;
     const plan = planById(recommended) ?? planById(current.plan);
-    return { plan: plan.id, cycle: current.cycle, seats: Math.min(seatCount(current), plan.seats), workspaces: workspaceCount(current) };
+    const base = savedSelection ?? { plan: plan.id, cycle: current.cycle, seats: Math.min(seatCount(current), plan.seats), workspaces: workspaceCount(current) };
+    return { ...base, cycle: requestedCycle ?? base.cycle,
+      workspaces: addCapacity ? Math.max(base.workspaces, workspaceCount(current) + 1) : base.workspaces };
   });
   const prices = billing.prices;
   const quantities = { ...selection, workspaces: Number(selection.workspaces) };
@@ -339,7 +343,7 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
       } });
       if (response.status === 'paid') {
         refresh();
-        window.location.replace('#overview');
+        window.location.replace(paymentsHref);
       } else if (response.url) {
         navigation.open(response.url, `${billingHref}/checkout.${response.id}`);
       } else if (response.status === 'open') {
@@ -399,6 +403,7 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
         <label>Workspaces<input type="number" min={1} step={1} required value={selection.workspaces} disabled={selectionDisabled}
           aria-invalid={regularTerms ? undefined : true} onChange={(event) => setSelection({ ...selection, workspaces: event.target.value })} /></label>
       </div>
+      <p className="billing-renewal-note">The package price includes the selected number of users in each workspace. Extra workspaces can be created after payment clears.</p>
     </form> : <section key={step} className="panel billing-checkout-form billing-checkout-step" aria-busy={busy}>
       <div className="billing-section-heading">
         <h2 ref={heading} tabIndex={-1}>{step === 'saved' && checkout.status === 'open' ? 'Resume checkout' : 'Review and pay'}</h2>
@@ -439,6 +444,9 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
       </button> : <>
         {!paymentNeedsReview && paymentButton}
         <BillingPaymentNote />
+        {+new Date(billing.subscription.paidThrough ?? 0) > Date.now() && <p className="billing-renewal-note">
+          This payment starts a new paid period immediately. Any remaining time in your current paid period is forfeited.
+        </p>}
         {billing.subscription.authorized && <p className="billing-renewal-note">This payment replaces your existing automatic renewal.</p>}
       </>}
     </CheckoutSummary>
@@ -457,6 +465,7 @@ function BillingOverview({ billing }) {
   const { subscription, processing } = billing;
   const terms = subscription.currentTerms;
   const renewalDate = subscription.paidThrough ?? subscription.trialEnd;
+  const nextCycle = terms.cycle === 'yearly' ? 'monthly' : 'yearly';
   return <div className="billing-overview">
     <section className="panel billing-plan-card" aria-label="Current plan">
       <div className="billing-plan-header">
@@ -471,10 +480,13 @@ function BillingOverview({ billing }) {
         <p className="billing-plan-price">{money(terms.amountCents, 'INR')} <span>/ {periodLabel(terms.cycle)}</span></p>
       </div>
       <dl className="billing-plan-facts">
+        <div><dt>Billing period</dt><dd>{terms.cycle === 'yearly' ? 'Yearly' : 'Monthly'}</dd></div>
+        <div><dt>Purchase</dt><dd>{subscription.paidThrough ? 'Paid plan' : 'No payment yet'}</dd></div>
         <div><dt>Users per workspace</dt><dd>{seatCount(terms)}</dd></div>
         <div><dt>Workspaces</dt><dd>{workspaceCount(terms)}</dd></div>
         {renewalDate && <div><dt>{subscription.paidThrough ? 'Paid through' : 'Trial ends'}</dt><dd>{dateTime(renewalDate)}</dd></div>}
         {subscription.nextBillAt && <div><dt>Next debit</dt><dd>{dateTime(subscription.nextBillAt)}</dd></div>}
+        <div><dt>Automatic renewal</dt><dd>{subscription.authorized && subscription.status !== 'cancelled' ? 'On' : 'Off'}</dd></div>
         {subscription.accessPlan !== subscription.plan && <div><dt>Upcoming plan</dt><dd>{planById(subscription.plan).name}</dd></div>}
       </dl>
     </section>
@@ -487,8 +499,10 @@ function BillingOverview({ billing }) {
       </div>
       {billing.manageable && !processing && <div className="billing-actions">
         <a className="button primary" href={billingSections[2].href}>
-          {billing.upgrade ? 'Review order' : 'Choose a plan'} <ArrowRight size={16} aria-hidden="true" />
+          {billing.upgrade ? 'Review order' : subscription.paidThrough ? 'Change plan' : 'Buy a plan'} <ArrowRight size={16} aria-hidden="true" />
         </a>
+        <a className="button secondary" href={`${billingHref}/checkout-${nextCycle}`}>Switch to {nextCycle} billing</a>
+        <a className="button secondary" href={workspaceCapacityHref}>Add workspace capacity</a>
         {billing.upgrade && <a className="button secondary" href={`${billingHref}/checkout-edit`}><Pencil size={15} aria-hidden="true" /> Edit order</a>}
       </div>}
     </section>
@@ -553,7 +567,9 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
   const review = useData(reviewPath, billing);
   const reviewedCheckout = reviewPath && review.data?.id === reviewId ? review.data : null;
   const checkout = reviewId ? reviewedCheckout : billing?.upgrade;
-  const initiallyEditing = token === 'checkout-edit';
+  const requestedCycle = /^checkout-(monthly|yearly)$/.exec(token)?.[1];
+  const addCapacity = token === 'checkout-workspaces';
+  const initiallyEditing = token === 'checkout-edit' || Boolean(requestedCycle) || addCapacity;
   const unverified = token === 'upgrade-unverified';
   const recommended = plans.find(({ id }) => token === `upgrade-${id}`)?.id ?? suggestedPlan;
   const section = token === 'payments' || returned ? 'payments' :
@@ -566,7 +582,7 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
   }, [returned]);
 
   useEffect(() => {
-    if (reviewedCheckout?.status === 'paid') window.location.replace('#overview');
+    if (reviewedCheckout?.status === 'paid') window.location.replace(paymentsHref);
   }, [reviewedCheckout?.status]);
 
   useEffect(() => {
@@ -580,7 +596,7 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
         const result = await api(`/billing/upgrade/${upgradeReturn}/reconcile`, { method: 'POST', signal: controller.signal });
         if (result.status === 'paid') {
           refresh();
-          window.location.replace('#overview');
+          window.location.replace(paymentsHref);
         } else if (result.status === 'payment_review') {
           refresh();
           window.location.replace(billingSections[1].href);
@@ -618,7 +634,10 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
     <button type="button" className="button secondary" onClick={refresh}>Retry</button>
   </section>;
   else if (!billing) content = <p className="panel billing-loading" role="status">Loading billing details…</p>;
-  else if (section === 'payments') content = <BillingPayments billing={billing} />;
+  else if (section === 'payments') content = <>
+    {billing.subscription ? <BillingOverview billing={billing} /> : <BillingEnrollment {...{ billing, requested, startTrial, busy }} />}
+    <BillingPayments billing={billing} />
+  </>;
   else if (!billing.subscription) content = <BillingEnrollment {...{ billing, requested, startTrial, busy }} />;
   else if (!checkout && reviewPath) content = review.error ? <section className="panel billing-payment-card">
     <ErrorBox>{review.error}</ErrorBox>
@@ -626,14 +645,16 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
     <a className="text-link" href={billingSections[2].href}>Go to Checkout</a>
   </section> : <p className="panel billing-loading" role="status">Loading your order…</p>;
   else if (section === 'checkout') content = manageable ?
-    <BillingCheckout key={checkout?.id ?? recommended ?? 'checkout'} {...{ billing, checkout, recommended, refresh, initiallyEditing }} /> :
+    <BillingCheckout key={`${checkout?.id ?? recommended ?? 'checkout'}:${requestedCycle ?? ''}:${addCapacity}`}
+      {...{ billing, checkout, recommended, refresh, initiallyEditing, requestedCycle, addCapacity }} /> :
     <section className="panel billing-payment-card">
       <div className="billing-section-heading"><h2>Checkout</h2><p>Your workspace owner can make payments and change your plan.</p></div>
     </section>;
   else content = <BillingOverview billing={billing} />;
 
   return <div className="billing-dashboard">
-    <PageTitle title="Plan and Billing" description="Manage your workspace subscription and payments." />
+    <PageTitle title={section === 'payments' ? 'Payments' : 'Plan and Billing'}
+      description="Manage your workspace subscription and payments." />
     <AccountTabs active="billing" />
     <nav className="billing-tabs" aria-label="Billing sections">
       {billingSections.map(({ id, label, href, Icon }) => <a key={id} href={href} aria-current={section === id ? 'page' : undefined}>

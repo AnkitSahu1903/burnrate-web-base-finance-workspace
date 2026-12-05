@@ -12,7 +12,7 @@ import { applyPayment, nextPeriod, processBillingWebhook, processRazorpayWebhook
 import { BillingDraft, BillingEvent, BillingMandate, BillingNotification, BillingPayment, BillingSubscription, BillingUpgrade } from '../src/billing-models.js';
 import { authDetails, mandateId, paymentId, verifiedWebhook } from '../src/cashfree.js';
 import { databaseModels } from '../src/database.js';
-import { Company, User } from '../src/models.js';
+import { Company, Integration, User } from '../src/models.js';
 
 const accountPassword = 'trial-test-password-only';
 const testSecret = 'sandbox-unit-test-secret';
@@ -604,6 +604,86 @@ test('Razorpay bills an immediate trial once and unlocks purchased workspaces af
   assert.equal((await unrelated.browser.request('/analytics', 403)).code, 'WORKSPACE_UNAVAILABLE');
 });
 
+test('paid Team workspace slots are enforced and each workspace keeps its own settings and connections', async (t) => {
+  const { browser, business } = await startAccount('team', 'yearly');
+  const { company: primary } = await browser.request('/billing/onboarding', 200, 'POST', { business });
+  const trial = await browser.request('/workspaces', 200);
+  assert.deepEqual([trial.limit, trial.purchasedLimit, trial.canCreate], [1, 0, false]);
+
+  const terms = currentTerms({ plan: 'team', cycle: 'yearly', seats: 3, workspaces: 3 });
+  await BillingSubscription.updateOne({ company: primary.id }, { $set: {
+    terms, accessTerms: terms, status: 'active', paidThrough: new Date(Date.now() + 86_400_000),
+  } });
+  const paid = await browser.request('/workspaces', 200);
+  assert.deepEqual([paid.limit, paid.purchasedLimit, paid.canCreate], [3, 3, true]);
+  await browser.request('/workspaces', 400, 'POST', { name: 'Invalid', currency: 'ZZZ' });
+  await browser.request('/workspaces', 400, 'POST', { name: 'Invalid', timeZone: 'Invalid/Zone' });
+  const [retail, services] = await Promise.all([
+    browser.request('/workspaces', 201, 'POST', { name: 'Retail', currency: 'EUR', timeZone: 'UTC' }),
+    browser.request('/workspaces', 201, 'POST', { name: 'Services' }),
+  ]);
+  const full = await browser.request('/workspaces', 200);
+  assert.equal(full.canCreate, false);
+  assert.deepEqual(new Set(full.items.map(({ id }) => id)), new Set([primary.id, retail.id, services.id]));
+  assert.deepEqual(full.items.find(({ id }) => id === retail.id), {
+    id: retail.id, name: 'Retail', currency: 'EUR', timeZone: 'UTC', primary: false,
+  });
+  await browser.request('/workspaces', 409, 'POST', { name: 'Fourth workspace' });
+
+  await Integration.create({ company: retail.id, kind: 'ai', key: 'openai' });
+  browser.workspace = retail.id;
+  assert.equal((await browser.request('/auth/me', 200)).company.currency, 'EUR');
+  assert.deepEqual((await browser.request('/integrations', 200)).ai, ['openai']);
+  const google = { APP_URL: origin, GOOGLE_WORKSPACE_CLIENT_ID: 'local-google-client',
+    GOOGLE_WORKSPACE_CLIENT_SECRET: 'local-google-secret', INTEGRATION_ENCRYPTION_KEY: 'a'.repeat(64) };
+  const previous = Object.fromEntries(Object.keys(google).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, google);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const authorization = await browser.request('/integrations/google/drive/start', 200, 'POST');
+  const state = new URL(authorization.url).searchParams.get('state');
+  const response = await networkFetch(`${origin}/api/integrations/google/callback?${new URLSearchParams({ state, error: 'access_denied' })}`, {
+    headers: { Cookie: browser.cookie }, redirect: 'manual',
+  });
+  assert.equal(response.headers.get('location'), `/?workspace=${retail.id}#integration=google-cancelled`);
+  t.mock.method(globalThis, 'fetch', (input, options) => {
+    const url = new URL(input);
+    if (url.hostname === 'oauth2.googleapis.com') {
+      return Response.json({ access_token: 'local-google-access', scope: 'https://www.googleapis.com/auth/drive.metadata.readonly',
+        refresh_token: 'local-google-refresh' });
+    }
+    if (url.hostname === 'openidconnect.googleapis.com') {
+      return Response.json({ sub: 'retail-google-subject', email: 'retail@example.test', email_verified: true });
+    }
+    if (url.hostname === 'www.googleapis.com') return Response.json({ files: [{ name: 'Retail accounts' }] });
+    return networkFetch(input, options);
+  });
+  const connect = await browser.request('/integrations/google/drive/start', 200, 'POST');
+  const connected = await networkFetch(`${origin}/api/integrations/google/callback?${new URLSearchParams({
+    state: new URL(connect.url).searchParams.get('state'), code: 'local-google-code',
+  })}`, { headers: { Cookie: browser.cookie }, redirect: 'manual' });
+  assert.equal(connected.headers.get('location'), `/?workspace=${retail.id}#integration=google-connected`);
+  assert.equal((await browser.request('/integrations', 200)).google.email, 'retail@example.test');
+  assert.equal((await browser.request('/integrations/google/drive/preview', 200, 'POST')).rows[0].label, 'Retail accounts');
+  browser.workspace = services.id;
+  assert.deepEqual((await browser.request('/integrations', 200)).ai, []);
+  assert.equal((await browser.request('/integrations', 200)).google.email, null);
+  browser.workspace = primary.id;
+  assert.deepEqual((await browser.request('/integrations', 200)).ai, []);
+  assert.equal((await browser.request('/integrations', 200)).google.email, null);
+
+  const reduced = currentTerms({ ...terms, workspaces: 1 });
+  await BillingSubscription.updateOne({ company: primary.id }, { $set: { terms: reduced, accessTerms: reduced } });
+  const directory = await browser.request('/workspaces', 200);
+  assert.deepEqual(directory.items.map(({ id }) => id), [primary.id]);
+  assert.deepEqual(new Set(directory.pausedItems.map(({ id }) => id)), new Set([retail.id, services.id]));
+  assert.equal(directory.canCreate, false);
+});
+
 test('hosted Razorpay upgrades take effect once a full payment is verified', async (t) => {
   const secret = 'upgrade-test-api-secret';
   const webhookSecret = 'upgrade-test-webhook-secret';
@@ -690,8 +770,8 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
   assert.equal((await callback(growth)).headers.get('location'), '/#billing=upgrade-return.' + checkout.id);
   assert.equal((await browser.request('/billing', 200)).subscription.accessPlan, 'starter');
   captured(growth);
-  assert.equal((await callback(growth)).headers.get('location'), '/#overview');
-  assert.equal((await callback(growth)).headers.get('location'), '/#overview');
+  assert.equal((await callback(growth)).headers.get('location'), '/#profile=billing/payments');
+  assert.equal((await callback(growth)).headers.get('location'), '/#profile=billing/payments');
   const grown = await browser.request('/billing', 200);
   assert.equal(grown.subscription.id, original.id);
   assert.equal(grown.subscription.accessPlan, 'growth');
@@ -743,7 +823,7 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
   assert.equal(creations, 4);
   await browser.request('/analytics', 402);
   captured(oneTimeLink);
-  assert.equal((await callback(oneTimeLink)).headers.get('location'), '/#overview');
+  assert.equal((await callback(oneTimeLink)).headers.get('location'), '/#profile=billing/payments');
   const restored = await browser.request('/billing', 200);
   assert.equal(restored.subscription.currentTerms.plan, 'team');
   assert.equal(restored.subscription.authorized, false);
@@ -765,7 +845,7 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
   assert.equal((await browser.request(`/billing/upgrade/${packageCheckout.id}/resume`, 200, 'POST')).url, packageCheckout.url);
   assert.equal(creations, 5);
   captured(packageLink);
-  assert.equal((await callback(packageLink)).headers.get('location'), '/#overview');
+  assert.equal((await callback(packageLink)).headers.get('location'), '/#profile=billing/payments');
   const changed = await browser.request('/billing', 200);
   assert.deepEqual(changed.subscription.currentTerms, { ...packageSelection, baseCents: 5_752_800, taxCents: 1_035_504, amountCents: packagePayment.amountCents });
   assert.equal(changed.subscription.authorized, false);

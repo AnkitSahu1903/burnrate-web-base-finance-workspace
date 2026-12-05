@@ -1,7 +1,8 @@
-import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, ChevronRight, CreditCard, FileText, Hourglass, LayoutGrid, LockKeyhole, LogOut, Menu, Plus, ReceiptText, Settings as SettingsIcon, Sparkles, UserRound, X } from 'lucide-react';
+import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, ChevronRight, CreditCard, FileText, Hourglass, LayoutGrid, LockKeyhole, LogOut, Menu, Plug, Plus, ReceiptText, Settings as SettingsIcon, Sparkles, UserRound, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isPlanUpgrade, planAccess, planById } from '../../shared/billing.js';
-import { PlanDetails, SubscriptionBanner, SubscriptionPage } from './billing.jsx';
+import { paymentsHref, PlanDetails, SubscriptionBanner, SubscriptionPage } from './billing.jsx';
+import { currencies } from '../../shared/constants.js';
 import { api, useData, useLedgerRefresh } from './api.js';
 import { Dashboard } from './dashboard.jsx';
 import { Alerts, Analytics, Runway, Settings } from './pages.jsx';
@@ -9,8 +10,10 @@ import { Reports } from './reports.jsx';
 import { Profile } from './profile.jsx';
 import { EntryModal, ImportModal, TransactionBreakdown, Transactions } from './transactions.jsx';
 import { BankImportModal } from './bank-review.jsx';
+import { IntegrationPage } from './integrations.jsx';
 import { AccountTabs, Avatar, Brand, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
 import { native } from './native.js';
+import { WorkspaceList, workspaceHref } from './workspaces.jsx';
 import './planning.css';
 
 const workspacePages = {
@@ -21,21 +24,21 @@ const workspacePages = {
   alerts: { label: 'Alerts', Icon: Bell },
   reports: { label: 'Reports', Icon: FileText },
   settings: { label: 'Settings', Icon: SettingsIcon },
+  workspaces: { label: 'Workspaces', Icon: Building2, independent: true },
+  integration: { label: 'Integrations', Icon: Plug },
   profile: { label: 'Profile', Icon: UserRound },
-  billing: { label: 'Plan and Billing' },
+  billing: { label: 'Payments', Icon: CreditCard, href: paymentsHref, independent: true },
 };
 
 const growthPages = ['analytics', 'runway', 'alerts', 'reports'];
 
 function Navigation({ items, route, onNavigate, allowed, features }) {
   return items.map((key) => {
-    const { Icon, label } = workspacePages[key];
-    const locked = !allowed || growthPages.includes(key) && !features.growth;
-    return <a href={`#${key}`} key={key} className={`nav-link ${route === key ? 'active' : ''}`} aria-current={route === key ? 'page' : undefined} onClick={onNavigate}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{locked && <LockKeyhole size={13} className="nav-lock" aria-label="Locked" />}</a>;
+    const { Icon, label, href, independent } = workspacePages[key];
+    const locked = !independent && (!allowed || growthPages.includes(key) && !features.growth);
+    return <a href={href ?? `#${key}`} key={key} className={`nav-link ${route === key ? 'active' : ''}`} aria-current={route === key ? 'page' : undefined} onClick={onNavigate}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{locked && <LockKeyhole size={13} className="nav-lock" aria-label="Locked" />}</a>;
   });
 }
-
-const workspaceHref = (id) => `/?workspace=${encodeURIComponent(id)}#overview`;
 
 function Sidebar({ company, route, mobile, setMobile, allowed, features, workspaces, addWorkspace }) {
   const close = () => setMobile(false);
@@ -51,16 +54,18 @@ function Sidebar({ company, route, mobile, setMobile, allowed, features, workspa
           <div className="workspace-picker-items">
             {workspaces.items.map(({ id, name }) => <a className="nav-link" href={workspaceHref(id)} key={id} aria-current={id === company.id ? 'true' : undefined}>{name}</a>)}
             {workspaces.canCreate && <button type="button" className="nav-link" onClick={addWorkspace}><Plus size={16} /> Add workspace</button>}
+            {!native && <a className="nav-link" href="#workspaces" onClick={close}>Manage workspaces</a>}
           </div>
         </details> :
-        <a className="workspace-card" href="#settings" onClick={close}>
+        <a className="workspace-card" href={native || company.demo ? '#settings' : '#workspaces'} onClick={close}>
           <span className="workspace-icon"><Building2 size={18} /></span><span><strong>{company.name}</strong><small>{company.demo ? 'Demo workspace' : 'Company workspace'}</small></span><ChevronRight size={15} className="workspace-chevron" />
         </a>}
       <nav aria-label="Workspace navigation">
         <p>Workspace</p>
         <Navigation items={['overview', 'transactions', 'analytics', 'runway']} {...{ route, allowed, features }} onNavigate={close} />
         <p>Management</p>
-        <Navigation items={['reports', 'settings']} {...{ route, allowed, features }} onNavigate={close} />
+        <Navigation items={native || company.demo ? ['reports', 'settings'] : ['reports', 'workspaces', 'billing', 'integration', 'settings']}
+          {...{ route, allowed, features }} onNavigate={close} />
       </nav>
       {company.demo && <div className="feedback">
         <div className="demo-tip"><span className="demo-tip-icon"><Sparkles size={16} /></span><strong>Make it yours</strong><p>Create a workspace to track your company’s finances.</p><a href="#register" onClick={() => setMobile(false)}>Create workspace <ArrowUpRight size={14} /></a></div>
@@ -120,19 +125,24 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   const included = !company.billingSlot || company.billingSlot <= subscription?.workspaceLimit;
   const allowed = !managed || Boolean(included && subscription?.access && endsAt > Date.now());
   const isOwner = company.ownerId === user.id;
-  const workspaces = useData(isOwner && managed && subscription?.access ? '/workspaces' : null, billingVersion);
+  const workspaces = useData(isOwner && managed && (!native || subscription?.access) ? '/workspaces' : null, billingVersion);
   const [workspaceError, setWorkspaceError] = useState('');
   const [addingWorkspace, setAddingWorkspace] = useState(false);
+  function addWorkspace() {
+    setMobile(false);
+    setWorkspaceError('');
+    setModal({ kind: 'workspace' });
+  }
   const [upgradeFeature, setUpgradeFeature] = useState(null);
   const existing = requestedPlan && billing && allowed && (!billing.manageable ||
     (subscription?.accessPlan === requestedPlan.plan && subscription?.cycle === requestedPlan.cycle));
-  const accountPage = requestedRoute === 'profile' || requestedRoute === 'billing';
+  const accountPage = ['profile', 'billing', 'workspaces'].includes(requestedRoute);
   const waitingForBilling = !accountPage && !requestedPlan && managed && billingRequest.loading && !billing;
   const route = requestedPlan ? existing ? 'overview' : 'billing' :
     (!allowed && !accountPage && !waitingForBilling) || (company.demo && requestedRoute === 'billing') ? 'profile' :
-      Object.hasOwn(workspacePages, requestedRoute) ? requestedRoute : 'overview';
+      Object.hasOwn(workspacePages, requestedRoute) && !(native && ['workspaces', 'integration'].includes(requestedRoute)) ? requestedRoute : 'overview';
   const lockedRoute = allowed && growthPages.includes(route) && !features.growth;
-  const showWorkspaceData = allowed && !lockedRoute && !['billing', 'profile'].includes(route);
+  const showWorkspaceData = allowed && !lockedRoute && !['billing', 'profile', 'workspaces', 'integration'].includes(route);
   const [version, changed] = useLedgerRefresh(showWorkspaceData);
   const stats = useData(showWorkspaceData ? `/analytics?months=${months}` : null, `${version}:${features.growth}`);
   const canEdit = allowed && user.role !== 'viewer';
@@ -179,11 +189,13 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     setAddingWorkspace(true);
     setWorkspaceError('');
     try {
-      const data = await api('/workspaces', { method: 'POST', body: { name: new FormData(event.currentTarget).get('name') } });
+      const body = Object.fromEntries(new FormData(event.currentTarget));
+      const data = await api('/workspaces', { method: 'POST', body });
       window.location.assign(workspaceHref(data.id));
     } catch (failure) {
       setWorkspaceError(failure.message);
       setAddingWorkspace(false);
+      if (failure.code === 'WORKSPACE_LIMIT') refreshBilling();
     }
   }
 
@@ -208,6 +220,8 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   else if (route === 'billing') content = <SubscriptionPage billing={billing} loadError={billingRequest.error}
     outsidePlan={Boolean(subscription?.access && !included)} requested={requestedPlan} refresh={refreshBilling} token={token}
     replace={replace} suggestedPlan={!token && isPlanUpgrade(subscription?.accessPlan, requestedPlan?.plan) ? requestedPlan.plan : null} />;
+  else if (route === 'workspaces') content = <WorkspaceList {...{ company, workspaces, billing, isOwner, allowed, addWorkspace }} refresh={refreshBilling} />;
+  else if (route === 'integration') content = <IntegrationPage session={session} result={token} notice={setToast} />;
   else if (lockedRoute) content = <div className="panel panel-padding"><Empty title={workspacePages[route].label}>Included with Growth and Team.</Empty></div>;
   else if (route === 'transactions') content = <Transactions key={token ?? 'ledger'} token={token} company={company} version={version} canEdit={canEdit} open={setModal} activity={features.team} showUpgrade={showUpgrade} />;
   else if (route === 'reports') content = <Reports company={company} version={version} passwordProtection={features.team} showUpgrade={showUpgrade} />;
@@ -225,8 +239,7 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   }
   const count = stats.data?.alerts?.length ?? 0;
   return <div className="app-shell">
-    <Sidebar {...{ company, route, mobile, setMobile, allowed, features }} workspaces={subscription?.access ? workspaces.data : null}
-      addWorkspace={() => { setMobile(false); setWorkspaceError(''); setModal({ kind: 'workspace' }); }} />
+    <Sidebar {...{ company, route, mobile, setMobile, allowed, features, addWorkspace }} workspaces={subscription?.access ? workspaces.data : null} />
     <div className="workspace-main">
       <Header {...{ route, user, company, count, logout, setMobile }} showAlerts={allowed} />
       <main className="content route-content" id="main-content" key={route}>{route !== 'billing' && <SubscriptionBanner billing={billing} showProfileLink={!['profile', 'settings'].includes(route)} />}{content}</main>
@@ -234,9 +247,15 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     {canEdit && modal?.kind === 'entry' && <EntryModal record={modal.record} company={company} close={() => setModal(null)} complete={complete} />}
     {canEdit && modal?.kind === 'import' && <ImportModal close={() => setModal(null)} complete={complete} />}
     {canEdit && modal?.kind === 'bank-import' && <BankImportModal Breakdown={TransactionBreakdown} company={company} initialAccount={modal.account} pending={modal.pending} close={() => setModal(null)} complete={complete} />}
-    {allowed && modal?.kind === 'workspace' && <Modal title="Add workspace" description="Create a separate workspace under your organization’s subscription." close={() => { if (!addingWorkspace) setModal(null); }}>
+    {modal?.kind === 'workspace' && <Modal title="Create workspace" description="Start a separate ledger, team, and set of workspace connections under the same subscription." close={() => { if (!addingWorkspace) setModal(null); }}>
       <form className="form-stack" onSubmit={createWorkspace}>
         <label>Workspace name<input name="name" autoComplete="organization" maxLength={80} required /></label>
+        {!native && <div className="form-row">
+          <label>Base currency<select name="currency" defaultValue={company.currency}>{currencies.map((currency) => <option key={currency}>{currency}</option>)}</select></label>
+          <label>Time zone<select name="timeZone" defaultValue={company.timeZone}>
+            <option value="UTC">UTC</option><option value="Asia/Kolkata">India Standard Time</option>
+          </select></label>
+        </div>}
         <ErrorBox>{workspaceError}</ErrorBox>
         <div className="modal-actions"><button type="submit" className="button primary" disabled={addingWorkspace}>{addingWorkspace ? 'Creating…' : 'Create workspace'}</button></div>
       </form>

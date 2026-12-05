@@ -64,7 +64,9 @@ async function getConnections(req, res, base) {
   const endpoints = mcpEndpoints();
   res.json({
     storageEnabled: credentialsEnabled(),
-    google: googleIntegrationState(req.user),
+    google: googleIntegrationState(req.company.billingRoot
+      ? records.find(({ kind, key }) => kind === 'google' && key === String(req.user._id))?.google
+      : req.user.googleWorkspace),
     ai: records.filter(({ kind }) => kind === 'ai').map(({ key }) => key),
     mcpAccess: req.user.role === 'admin' ? Object.fromEntries(
       records.filter(({ kind }) => kind === 'mcp-access').map(({ key }) => [key, mcpUrl(base, key)]),

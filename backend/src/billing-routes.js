@@ -8,10 +8,12 @@ import { beginStandardCheckout, beginUpgrade, closeUpgrade, processStandardCheck
 import { verifiedRazorpayWebhook, verifiedUpgradeReturn } from './razorpay.js';
 import { verifiedWebhook } from './cashfree.js';
 import { saveOnboarding } from './onboarding.js';
-import { HttpError, string } from './validation.js';
+import { choice, HttpError, string } from './validation.js';
 import { accountIdentity } from './auth.js';
 import { accessTerms, hasSubscriptionAccess, requireWorkspaceAccess } from './billing-access.js';
 import { Company } from './models.js';
+import { currencies } from '../../shared/constants.js';
+import { workspaceTimeZone, workspaceTimeZones } from '../../shared/finance.js';
 
 function checkoutSummary(upgrade) {
   return { id: String(upgrade._id), status: upgrade.status, terms: upgrade.terms, expiresAt: upgrade.expiresAt,
@@ -94,7 +96,7 @@ export function registerBillingCallbacks(api, wrap) {
       return res.redirect(303, '/#billing=upgrade-unverified');
     }
     const result = await reconcileUpgrade(upgrade, verified.id).catch(() => null);
-    res.redirect(303, result?.status === 'paid' ? '/#overview' : `/#billing=upgrade-return.${verified.upgradeId}`);
+    res.redirect(303, result?.status === 'paid' ? '/#profile=billing/payments' : `/#billing=upgrade-return.${verified.upgradeId}`);
   }));
   const returnFromCashfree = (req, res) => {
     const target = req.query.destination === 'billing' ? 'billing' : 'onboarding';
@@ -212,28 +214,40 @@ export function registerBillingRoutes(api, { accountAuth, wrap, limit, origin })
     const root = req.billingCompany;
     if (!root || !root.billingManaged || !root.owner?.equals(req.user._id)) return res.json({ items: [] });
     const subscription = await BillingSubscription.findOne({ company: root._id }).lean();
-    if (!hasSubscriptionAccess(subscription)) return res.json({ items: [] });
-    const limit = workspaceCount(accessTerms(subscription));
-    const extras = await Company.find({ billingRoot: root._id, billingSlot: { $lte: limit } }).sort('billingSlot').select('name').lean();
-    res.json({ canCreate: Boolean(subscription.paidThrough) && extras.length + 1 < Math.min(limit, workspaceCount(subscription.terms)),
-      items: [root, ...extras].map(({ _id, name }) => ({ id: String(_id), name })) });
+    const active = hasSubscriptionAccess(subscription) && !root.adminRestrictedAt;
+    const limit = active ? workspaceCount(accessTerms(subscription)) : 0;
+    const purchasedLimit = subscription?.paidThrough ? workspaceCount(subscription.terms) : 0;
+    const extras = await Company.find({ billingRoot: root._id }).sort('billingSlot').select('name currency timeZone billingSlot adminRestrictedAt').lean();
+    const items = [], pausedItems = [];
+    for (const company of [root, ...extras]) {
+      const scoped = (company.billingSlot ?? 1) <= limit && !company.adminRestrictedAt;
+      (scoped ? items : pausedItems).push({ id: String(company._id), name: company.name, currency: company.currency,
+        timeZone: workspaceTimeZone(company), primary: company === root });
+    }
+    const usedSlots = limit ? extras.filter(({ billingSlot }) => billingSlot <= limit).length + 1 : 0;
+    const creationLimit = Math.min(limit, purchasedLimit);
+    const occupied = extras.filter(({ billingSlot }) => billingSlot <= creationLimit).length + 1;
+    res.json({ items, pausedItems, limit, purchasedLimit, usedSlots, canCreate: occupied < creationLimit });
   }));
   api.post('/workspaces', accountAuth, mutationLimit, wrap(async (req, res) => {
     const root = req.billingCompany;
     if (!root?.billingManaged) throw new HttpError(409, 'Choose a subscription with additional workspaces first.');
     assertBillingOwner(req.user, root);
     const name = string(req.body?.name, 'Workspace name', 80);
+    const currency = req.body.currency === undefined ? root.currency : choice(req.body.currency, currencies, 'base currency');
+    const timeZone = req.body.timeZone === undefined ? root.timeZone : choice(req.body.timeZone, workspaceTimeZones, 'time zone');
     const workspace = await billingTransaction(async (session) => {
       await lockBillingWorkspace(root, session);
+      const restricted = await Company.exists({ _id: root._id, adminRestrictedAt: { $type: 'date' } }).session(session);
       const subscription = await BillingSubscription.findOne({ company: root._id }).session(session).lean();
-      requireWorkspaceAccess({ allowed: hasSubscriptionAccess(subscription) });
+      requireWorkspaceAccess({ allowed: hasSubscriptionAccess(subscription), reason: restricted });
       const limit = Math.min(workspaceCount(accessTerms(subscription)), workspaceCount(subscription.terms));
       const extras = await Company.find({ billingRoot: root._id }).select('billingSlot').session(session).lean();
       const occupied = new Set(extras.map(({ billingSlot }) => billingSlot));
       let slot = 2;
       while (occupied.has(slot)) slot++;
       if (!subscription.paidThrough || slot > limit) throw new HttpError(409, 'Your subscription has no available workspace slots.', 'WORKSPACE_LIMIT');
-      const { currency, timeZone, country, industry, businessType, financialYearStart } = root;
+      const { country, industry, businessType, financialYearStart } = root;
       const [created] = await Company.create([{ name, currency, timeZone, country, industry, businessType, financialYearStart,
         billingManaged: true, billingRoot: root._id, billingSlot: slot }], { session });
       return created;

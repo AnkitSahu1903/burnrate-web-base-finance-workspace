@@ -4,7 +4,7 @@ BurnRate tracks company expenses and income, monitors monthly burn, and forecast
 
 ## Run locally
 
-Use Node.js 22.13 or later and PostgreSQL 15 or later. Create a local `burnrate` database, apply the [BurnRate schema](supabase/migrations/20261205062619_initial_burnrate.sql), and copy `.env.example` to `.env`. Set `DATABASE_URL` to the local database connection string.
+Use Node.js 22.13 or later and PostgreSQL 15 or later. Create a local `burnrate` database, apply the [BurnRate migrations](supabase/migrations) in filename order, and copy `.env.example` to `.env`. Set `DATABASE_URL` to the local database connection string.
 
 ```sh
 npm ci
@@ -104,7 +104,7 @@ npm run build
 npm start
 ```
 
-Vite builds into `frontend/dist/`, and Express serves that output and the API from one origin. For cloud deployment, use the included [Render Blueprint](render.yaml) or an equivalent Node service. Set `NODE_ENV=production`, `HOST=0.0.0.0`, an HTTPS `APP_URL` matching the live hostname, and `DATABASE_URL` for the PostgreSQL database that holds your data. For Supabase on Render, use the Session pooler connection string with TLS. Apply the [BurnRate schema](supabase/migrations/20261205062619_initial_burnrate.sql) to new databases before starting the service. BurnRate verifies the PostgreSQL schema before listening and uses a transaction to create a workspace and its verified owner. Set `RESEND_API_KEY` and `MAIL_FROM` with a Resend-verified sender for registration, recovery, and alert emails. Production sessions use secure cookies and the demo is disabled. The Render Blueprint sets `TRUST_PROXY=1`. For other deployments, configure trusted proxy addresses or a verified hop count. Periodic alert checks pause while a hosting instance is asleep and resume at startup.
+Vite builds into `frontend/dist/`, and Express serves that output and the API from one origin. For cloud deployment, use the included [Render Blueprint](render.yaml) or an equivalent Node service. Set `NODE_ENV=production`, `HOST=0.0.0.0`, an HTTPS `APP_URL` matching the live hostname, and `DATABASE_URL` for the PostgreSQL database that holds your data. For Supabase on Render, use the Session pooler connection string with TLS. Apply the [BurnRate migrations](supabase/migrations) in filename order before starting the service. BurnRate verifies the PostgreSQL schema before listening and uses a transaction to create a workspace and its verified owner. Set `RESEND_API_KEY` and `MAIL_FROM` with a Resend-verified sender for registration, recovery, and alert emails. Production sessions use secure cookies and the demo is disabled. The Render Blueprint sets `TRUST_PROXY=1`. For other deployments, configure trusted proxy addresses or a verified hop count. Periodic alert checks pause while a hosting instance is asleep and resume at startup.
 
 Run `npm test` with `TEST_DATABASE_URL` pointing to a disposable PostgreSQL server using a role with permission to create databases. Tests create and remove uniquely named databases.
 

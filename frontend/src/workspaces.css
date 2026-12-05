@@ -1,0 +1,18 @@
+.workspace-directory { display: grid; gap: 18px; }
+.workspace-directory .page-title { margin: 0; }
+.directory-capacity, .directory-error { padding: 18px; }
+.directory-capacity { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; background: #f7f4ff; border-color: #e2d8f7; }
+.directory-capacity > div { flex: 1 1 215px; }
+.directory-capacity h2, .directory-card h2 { font-size: 1rem; overflow-wrap: anywhere; }
+.directory-capacity p { margin-top: 3px; font-weight: 730; }
+.directory-capacity small, .directory-card-heading p { color: var(--muted); font-size: .8rem; }
+.directory-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.directory-card { display: grid; align-content: start; gap: 12px; padding: 18px; }
+.directory-card-heading { display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 11px; }
+.directory-card-heading p { margin-top: 3px; }
+.directory-labels, .directory-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.directory-labels:empty { display: none; }
+.directory-labels span { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); background: #f2eff7; border-radius: 999px; padding: 4px 8px; font-size: .74rem; font-weight: 650; }
+.directory-labels .directory-current { color: #17634e; background: #e8f6ef; }
+.directory-actions { gap: 10px; padding-top: 3px; }
+.directory-actions .text-link { min-height: 39px; }
