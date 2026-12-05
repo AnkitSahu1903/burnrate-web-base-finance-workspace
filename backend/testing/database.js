@@ -7,21 +7,12 @@ const migrations = new URL('../../supabase/migrations/', import.meta.url);
 
 export async function openTestDatabase(name) {
   if (!/^burnrate_(?:[a-z_]*_)?test_[a-f0-9]{32}$/.test(name)) throw new Error('Expected a unique BurnRate test database name.');
-  if (!process.env.TEST_DATABASE_URL) {
-    await mongoose.connect(process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017', {
-      dbName: name, serverSelectionTimeoutMS: 4000,
-    });
-    return async () => {
-      try {
-        if (mongoose.connection.readyState === 1 && mongoose.connection.name === name) {
-          await mongoose.connection.dropDatabase();
-        }
-      } finally { await mongoose.disconnect(); }
-    };
+  const { TEST_DATABASE_URL: connectionString } = process.env;
+  if (!/^postgres(?:ql)?:\/\//.test(connectionString ?? '')) {
+    throw new Error('Set TEST_DATABASE_URL to a disposable PostgreSQL server.');
   }
-
-  const admin = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
-  const target = new URL(process.env.TEST_DATABASE_URL);
+  const admin = new pg.Client({ connectionString });
+  const target = new URL(connectionString);
   target.pathname = '/' + name;
   let created = false;
   const close = async () => {

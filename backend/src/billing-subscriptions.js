@@ -13,7 +13,7 @@ import { HttpError } from './validation.js';
 
 export const day = 86_400_000;
 export const hour = 3_600_000;
-export const billingTransaction = (write) => withRegistrationTransaction(write, { required: true });
+export const billingTransaction = withRegistrationTransaction;
 
 export async function recordEvent({ key, type, company, subscription, user, at = new Date(), details }, session) {
   await BillingEvent.updateOne({ key }, { $setOnInsert: { key, type, company, subscription, user, at, details } }, { upsert: true, session });

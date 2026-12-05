@@ -28,7 +28,7 @@ try {
       await StaffSession.deleteMany({ staff: { $ne: existing._id } }, { session });
       await StaffAudit.create([{ actor: 'Staff provisioning', action: 'staff.master-designated', target: String(existing._id),
         reason: 'Migrate to one active master account', at: new Date() }], { session });
-    }, { required: true });
+    });
     console.log('Master account designated.');
   } else {
     await withRegistrationTransaction(async (session) => {
@@ -46,11 +46,11 @@ try {
       await StaffSession.deleteMany({ staff: staff._id }, { session });
       await StaffAudit.create([{ actor: 'Staff provisioning', action: 'staff.disabled', target: String(staff._id),
         before: { enabled: true }, after: { enabled: false }, at: new Date() }], { session });
-    }, { required: true });
+    });
     console.log('Staff account disabled and sessions revoked.');
   }
 } catch (error) {
-  console.error(error.name === 'MongoServerSelectionError' ? 'Could not connect to MongoDB.' : error.message);
+  console.error(error.message);
   process.exitCode = 1;
 } finally {
   await mongoose.disconnect();

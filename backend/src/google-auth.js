@@ -168,7 +168,7 @@ export async function finishGoogleSetup(req, res) {
       if (!session) await Company.deleteOne({ _id: company._id });
       throw new HttpError(409, 'This account already exists. Return to sign in.');
     }
-  }, { required: Boolean(trial) });
+  });
   res.clearCookie(cookieName, cookieOptions());
   res.status(201).json(await beginSession(req, res, user, company));
 }

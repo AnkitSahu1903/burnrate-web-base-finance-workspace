@@ -45,7 +45,7 @@ function withReason(req) {
 
 async function change(req, callback) {
   withReason(req);
-  return withRegistrationTransaction(callback, { required: true });
+  return withRegistrationTransaction(callback);
 }
 
 async function lookupWorkspace(id, session = null) {
@@ -274,7 +274,7 @@ export function registerAdminRoutes(api, { wrap, limit, origin, accountAuth }) {
       const [record] = await SupportNote.create([{ company: company._id, staff: req.staff._id, author: req.staff.name, text: content, at: new Date() }], { session });
       await audit(req, 'support.note-added', company._id, null, { note: String(record._id) }, session);
       return record;
-    }, { required: true });
+    });
     res.status(201).json(note);
   });
   post('/workspaces/:id/access', 'support', async (req, res) => {

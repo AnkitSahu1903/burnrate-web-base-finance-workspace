@@ -30,7 +30,7 @@ export async function activateDueSite(now = new Date()) {
     saved.scheduled = undefined;
     saved.revision += 1;
     await saved.save({ session });
-  }, { required: true });
+  });
 }
 
 

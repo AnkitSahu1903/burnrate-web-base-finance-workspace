@@ -36,7 +36,7 @@ export async function editStaffProfile(req, res) {
     await StaffAudit.create([{ staff: saved._id, actor: name, action: 'staff.profile-updated', target: String(saved._id), before,
       after: { name, hasPhoto: changedPhoto ? Boolean(photo) : before.hasPhoto }, at: new Date() }], { session });
     return saved;
-  }, { required: true });
+  });
   res.json(staffView(staff));
 }
 
@@ -96,7 +96,7 @@ export async function sendStaffInvite(req, res, origin, audit, { bootstrap = fal
     }, { upsert: true, new: true, session });
     await audit(req, 'staff.invitation-created', saved._id, previous ? { role: previous.role, status: inviteState(previous) } : null, { email, role }, session);
     return saved;
-  }, { required: true });
+  });
   if (!target) return res.sendStatus(204);
   const link = new URL('/admin', origin(req));
   link.hash = `invite/${value}`;
@@ -144,7 +144,7 @@ export async function revokeStaffInvite(req, res, audit) {
     item.enrollmentSecret = undefined;
     await item.save({ session });
     await audit(req, 'staff.invitation-revoked', item._id, { role: item.role }, { revoked: true }, session);
-  }, { required: true });
+  });
   res.sendStatus(204);
 }
 
@@ -190,6 +190,6 @@ export async function acceptStaffInvite(req, res) {
     await item.save({ session });
     await StaffAudit.create([{ staff: staff._id, actor: name, action: 'staff.invitation-accepted', target: String(item._id),
       after: { role: staff.role }, at: new Date() }], { session });
-  }, { required: true });
+  });
   res.status(201).json({ email: invitation.email });
 }

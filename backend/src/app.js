@@ -10,7 +10,7 @@ import { classifyTransaction, fallbackCategory } from '../../shared/transaction-
 import { cents, choice, dateValue, earliestTransactionYear, emailAddress, entryFields, HttpError, passwordValue, phoneNumber, profilePhoto, string } from './validation.js';
 import { BankReview, Company, Entry, PendingSignup, Session, User } from './models.js';
 import { accountIdentity, authenticate, authenticateAccount, beginSession, deliverLink, digest, endSession, hashPassword, identity, mailState, matchPassword, needsPasswordUpgrade, permit, token, tokenExpiry } from './auth.js';
-import { databaseCutover, databaseEngine, supportsTransactions, withRegistrationTransaction } from './database.js';
+import { withRegistrationTransaction } from './database.js';
 import { BillingDraft, BillingSubscription } from './billing-models.js';
 import { billingRequired, selectedPlan, trialEnrollmentEnabled } from './billing-config.js';
 import { completeGoogle, finishGoogleSetup, getGoogleSetup, googleEnabled, startGoogle } from './google-auth.js';
@@ -155,11 +155,11 @@ async function saveImportedEntries(req, entries, { batchId = '', bank = false } 
   return { imported: result.upsertedCount, skipped: entries.length - result.upsertedCount };
 }
 
-async function databaseHealth(res, cutover) {
+async function databaseHealth(res) {
   try {
     if (mongoose.connection.readyState === 1) {
       await mongoose.connection.db.command({ ping: 1 }, { timeoutMS: 2000 });
-      return res.json({ status: 'ok', ...(cutover && { cutover, database: databaseEngine() }) });
+      return res.json({ status: 'ok' });
     }
   } catch {
     // A successful ping is required before reporting readiness.
@@ -170,16 +170,6 @@ async function databaseHealth(res, cutover) {
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
-  const cutover = databaseCutover();
-  if (cutover) {
-    app.get('/api/health', wrap(async (_req, res) => databaseHealth(res.set('Cache-Control', 'no-store'), cutover)));
-    app.use((_req, res) => {
-      res.set('Cache-Control', 'no-store').set('Retry-After', '180').status(503).json({
-        message: 'BurnRate is temporarily unavailable during a database update.',
-      });
-    });
-    return app;
-  }
   const ledgerStreams = new Map();
   const ledgerChanged = (company) => {
     for (const stream of ledgerStreams.get(String(company)) ?? []) {
@@ -355,7 +345,6 @@ export function createApp() {
     const phone = trial || input.phone !== undefined ? phoneNumber(input.phone) : undefined;
     if (trial) await requirePlatformSetting('trial-enrollment');
     if (!trial && billingRequired()) deny(400, 'Choose a plan to create a BurnRate account.', 'PLAN_REQUIRED');
-    if (trial && !(await supportsTransactions())) deny(503, 'Trial signup requires a MongoDB replica set.', 'BILLING_UNAVAILABLE');
     const companyName = trial ? undefined : string(input.company, 'Company name', 80);
     const currency = trial ? undefined : choice(input.currency || 'USD', currencies, 'currency');
     const password = trial || input.password !== undefined ? await hashPassword(passwordValue(input.password)) : undefined;
@@ -429,7 +418,7 @@ export function createApp() {
       const company = await Company.findById(user.company).session(session);
       if (!company || (company.demo && +company.expiresAt <= Date.now())) deny(400, 'This workspace has expired.');
       return { user, company };
-    }, { required: Boolean(trial) });
+    });
     res.json({ verified: true, ...await beginSession(req, res, user, company) });
   }));
 

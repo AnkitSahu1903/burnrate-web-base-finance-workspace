@@ -1,17 +1,17 @@
 # BurnRate
 
-BurnRate is a MERN app for tracking company expenses and income, monitoring monthly burn, and forecasting cash runway. It uses React and Recharts for the interface, Express and Node.js for the REST API, and MongoDB with Mongoose for account and ledger storage.
+BurnRate tracks company expenses and income, monitors monthly burn, and forecasts cash runway. It uses React and Recharts for the interface, Express and Node.js for the REST API, and PostgreSQL for account and ledger storage.
 
 ## Run locally
 
-Use Node.js 22.13 or later and a running MongoDB instance. With MongoDB available on port 27017, the defaults are sufficient.
+Use Node.js 22.13 or later and PostgreSQL 15 or later. Create a local `burnrate` database, apply the [BurnRate schema](supabase/migrations/20261205062619_initial_burnrate.sql), and copy `.env.example` to `.env`. Set `DATABASE_URL` to the local database connection string.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open [BurnRate](http://127.0.0.1:5173/). The home page includes the product overview, a runway calculator, and common questions. The navigation links to detailed Features, Runway calculator, and FAQ pages, plus Contact. Use **Sign up** to create a workspace, or choose **Sign in** and **Explore sample workspace** to open a private demo backed by MongoDB. Copy `.env.example` to `.env` to change the defaults or connect a MongoDB Atlas database. Keep `APP_URL` aligned with the address you open in your browser.
+Open [BurnRate](http://127.0.0.1:5173/). The home page includes the product overview, a runway calculator, and common questions. The navigation links to detailed Features, Runway calculator, and FAQ pages, plus Contact. Use **Sign up** to create a workspace, or choose **Sign in** and **Explore sample workspace** to open a private demo. Keep `APP_URL` aligned with the address you open in your browser.
 
 Run commands from the project root. To run the two parts in separate terminals, use `npm run dev:backend` for Express and `npm run dev:frontend` for Vite. Vite forwards `/api` requests to Express on port 4000 by default.
 
@@ -21,7 +21,7 @@ Capacitor packages the same React screens, design tokens, fonts, charts, and mot
 
 Android uses JDK 21, Android Studio, Android SDK Platform 36, and the checked-in Gradle wrapper. iOS uses Xcode 26 or later and Swift Package Manager. Both native targets use `in.burnrate.app` as the proposed release identifier.
 
-1. Run a staging Express service with its own MongoDB database. Set `BURNRATE_NATIVE_ENABLED=true` on the service. Set `APP_URL` to the HTTPS origin serving the website and API.
+1. Run a staging Express service with its own PostgreSQL database. Set `BURNRATE_NATIVE_ENABLED=true` on the service. Set `APP_URL` to the HTTPS origin serving the website and API.
 2. Run `npm ci` and `VITE_BURNRATE_API_URL=https://your-staging-origin.example npm run mobile:sync` from the repository root. This builds `frontend/dist-native` and copies the assets into both native projects. `npm run build` writes the browser build to `frontend/dist`.
 3. Use `npm run mobile:android` or `npm run mobile:ios` to open the native project. Select a device or simulator and run a debug build. Sign in with the same staging account on all three platforms to check that workspace changes appear across them.
 
@@ -35,7 +35,7 @@ The first mobile builds support email accounts and viewing an existing workspace
 | --- | --- |
 | `frontend/` | React screens and styles, Vite configuration, and the downloadable CSV template |
 | `frontend/src/marketing/` | Home, Features, Runway calculator, FAQ, and Contact pages with their shared layout and styles |
-| `backend/src/` | Express API, MongoDB models, authentication, analytics, and report generation |
+| `backend/src/` | Express API, database models, authentication, analytics, and report generation |
 | `backend/test/` | API integration and forecast tests |
 | `shared/` | Categories, currencies, and roles used by both sides |
 | `android/`, `ios/` | Capacitor native projects and platform resources |
@@ -104,9 +104,9 @@ npm run build
 npm start
 ```
 
-Vite builds into `frontend/dist/`, and Express serves that output and the API from one origin. For cloud deployment, use the included [Render Blueprint](render.yaml) or an equivalent Node service. Set `NODE_ENV=production`, `HOST=0.0.0.0`, an HTTPS `APP_URL` matching the live hostname, and `MONGODB_URI` for the database that holds your existing data. For a new deployment, name a dedicated database in the URI, use TLS, and give the service account read/write access to that database. BurnRate waits for MongoDB and the application indexes before listening. Use MongoDB Atlas or a replica set for atomic creation of a workspace and its verified owner account. A standalone MongoDB instance also works for local development. Set `RESEND_API_KEY` and `MAIL_FROM` with a Resend-verified sender for registration, recovery, and alert emails. Production sessions use secure cookies and the demo is disabled. The Render Blueprint sets `TRUST_PROXY=1`. For other deployments, configure trusted proxy addresses or a verified hop count. Periodic alert checks pause while a hosting instance is asleep and resume at startup.
+Vite builds into `frontend/dist/`, and Express serves that output and the API from one origin. For cloud deployment, use the included [Render Blueprint](render.yaml) or an equivalent Node service. Set `NODE_ENV=production`, `HOST=0.0.0.0`, an HTTPS `APP_URL` matching the live hostname, and `DATABASE_URL` for the PostgreSQL database that holds your data. For Supabase on Render, use the Session pooler connection string with TLS. Apply the [BurnRate schema](supabase/migrations/20261205062619_initial_burnrate.sql) to new databases before starting the service. BurnRate verifies the PostgreSQL schema before listening and uses a transaction to create a workspace and its verified owner. Set `RESEND_API_KEY` and `MAIL_FROM` with a Resend-verified sender for registration, recovery, and alert emails. Production sessions use secure cookies and the demo is disabled. The Render Blueprint sets `TRUST_PROXY=1`. For other deployments, configure trusted proxy addresses or a verified hop count. Periodic alert checks pause while a hosting instance is asleep and resume at startup.
 
-Run `npm test` with a local MongoDB server (or set `TEST_MONGODB_URI` to a test server). Tests create and remove a uniquely named temporary database.
+Run `npm test` with `TEST_DATABASE_URL` pointing to a disposable PostgreSQL server using a role with permission to create databases. Tests create and remove uniquely named databases.
 
 ### Enable Google sign-in
 
@@ -142,16 +142,16 @@ The plan catalog in [shared/billing.js](shared/billing.js) drives both pricing a
 
 ### Storage and migration
 
-Deploy against MongoDB Atlas, a replica set, or a sharded cluster. Startup initializes the new Mongoose collections and indexes. Existing records require no backfill. Keep existing account, company, session, ledger, and integration collections intact.
+Billing uses the same PostgreSQL database as account, workspace, session, ledger, and integration data. Apply the BurnRate schema before deploying against a fresh database.
 
-| Collection | Purpose |
+| Table | Purpose |
 | --- | --- |
-| `billingdrafts` | One account-specific plan and onboarding draft with the current checkout reference |
-| `billingmandates` | Cashfree subscription reference, merchant customer reference, any customer ID returned by Cashfree, authorization state, confirmed payment rail and optional masked card suffix |
-| `billingsubscriptions` | One subscription per organization, entitled and upcoming plan terms, trial dates, access dates, and unique trial eligibility key |
-| `billingpayments` | Durable renewal attempts with unique merchant IDs, idempotency keys, quoted amounts, and verified settlement |
-| `billingevents` | Billing and webhook audit events with deduplication keys |
-| `billingnotifications` | Trial and payment messages with send leases and idempotency keys |
+| `billing_drafts` | One account-specific plan and onboarding draft with the current checkout reference |
+| `billing_mandates` | Cashfree subscription reference, merchant customer reference, any customer ID returned by Cashfree, authorization state, confirmed payment rail and optional masked card suffix |
+| `billing_subscriptions` | One subscription per organization, entitled and upcoming plan terms, trial dates, access dates, and unique trial eligibility key |
+| `billing_payments` | Durable renewal attempts with unique merchant IDs, idempotency keys, quoted amounts, and verified settlement |
+| `billing_events` | Billing and webhook audit events with deduplication keys |
+| `billing_notifications` | Trial and payment messages with send leases and idempotency keys |
 
 `PendingSignup` and Google sign-in can carry the selection into a verified draft. Verified accounts can sign in and resume onboarding before their workspace exists. The company, owner assignment, trial, and first notification schedule are written atomically. Existing categories are shared defaults and the workspace uses its configured currency, time zone, and financial-year start month.
 
@@ -198,14 +198,14 @@ Cashfree remains supported for deployments with an existing Cashfree integration
 
 ### Configure and deploy on Render
 
-1. Deploy with the existing Render build and start commands, HTTPS `APP_URL` and a replica-set `MONGODB_URI`. Use `BILLING_MODE=disabled` to open trial enrollment while payment authorization is disabled. Follow the Razorpay setup below to enable AutoPay. Vercel continues to redirect to the Render origin.
+1. Deploy with the existing Render build and start commands, HTTPS `APP_URL`, and PostgreSQL `DATABASE_URL`. Use `BILLING_MODE=disabled` to open trial enrollment while payment authorization is disabled. Follow the Razorpay setup below to enable AutoPay. Vercel continues to redirect to the Render origin.
 2. For Cashfree staging, use a separate service and database. Set `BILLING_PROVIDER=cashfree`, `BILLING_MODE=sandbox`, `CASHFREE_CLIENT_ID` and `CASHFREE_CLIENT_SECRET` to the Cashfree sandbox credentials, and set `CASHFREE_ZERO_AUTH_METHODS` to the supported rails that have been confirmed to authorize at ₹0. Supported adapter values are `upi`, `card` and `enach`. Checkout fails closed when a plan total exceeds all enabled payment limits. `CASHFREE_UPI_LIMIT_INR` defaults to 15000. Check Team yearly with tax in particular.
 3. Add the exact staging origin to any required Cashfree domain allowlist. In Cashfree's sandbox dashboard, set the subscription webhook URL to `APP_URL/api/billing/cashfree/webhook` and select the 2026-01-01 events `SUBSCRIPTION_AUTH_STATUS`, `SUBSCRIPTION_STATUS_CHANGED`, `SUBSCRIPTION_PAYMENT_SUCCESS`, `SUBSCRIPTION_PAYMENT_FAILED`, and `SUBSCRIPTION_PAYMENT_CANCELLED`. Webhook signatures use the matching Cashfree PG secret.
 4. Set `RESEND_API_KEY` and `MAIL_FROM` for verification and the billing emails. Razorpay INR quotes default to 18% GST, and `BILLING_TAX_BPS` overrides that rate. Cashfree live quotes require an explicit rate. Configure `BILLING_GRACE_HOURS` for the grace period and `BILLING_TRIAL_POLICY` to `account` or `business`. Business policy uses country plus tax ID or a normalized company name and can match businesses with identical names. Choose the policy before opening enrollment, since it defines how future eligibility keys are calculated.
-5. Keep an always-on Render web service for the in-process worker, or create a Render Cron Job using the same source branch and database with build command `npm ci --omit=dev`, schedule `* * * * *`, and command `node scripts/billing-worker.js`. Share the billing, MongoDB, and email environment settings with the cron service. Set `BILLING_WEB_WORKER=false` on the web service when using the cron job. [Render Cron Jobs](https://render.com/docs/cronjobs)
+5. Keep an always-on Render web service for the in-process worker, or create a Render Cron Job using the same source branch and database with build command `npm ci --omit=dev`, schedule `* * * * *`, and command `node scripts/billing-worker.js`. Share the billing, `DATABASE_URL`, and email environment settings with the cron service. Set `BILLING_WEB_WORKER=false` on the web service when using the cron job. [Render Cron Jobs](https://render.com/docs/cronjobs)
 6. For Cashfree deployments, exercise all plans, cycles and enabled rails in the real Cashfree sandbox, including bank pre-debit timing, rescheduling, failure, cancellation, and webhook delivery. Confirm the available rail and maximum amount for every checkout total. After Cashfree merchant approval, configure the live origin, credentials, webhook and worker, then set `BILLING_MODE=production` and `BILLING_LIVE_CONFIRMED=true`. Do not switch an existing sandbox billing database to production.
 
-Run `npm test` with `TEST_MONGODB_URI` pointing to a local replica set. The billing suite uses deterministic Cashfree and Razorpay HTTP fixtures to verify signup, checkout, the trial cutoff, settlement, and workspace limits. A real sandbox walkthrough requires merchant credentials and a reachable callback URL.
+Run `npm test` with `TEST_DATABASE_URL` pointing to a disposable PostgreSQL server. The billing suite uses deterministic Cashfree and Razorpay HTTP fixtures to verify signup, checkout, the trial cutoff, settlement, and workspace limits. A real sandbox walkthrough requires merchant credentials and a reachable callback URL.
 
 ### Implementation files
 
@@ -222,6 +222,6 @@ BurnRate creates a hosted payment link with the server-calculated total. A retry
 
 When an owner selects **Pay** on a package saved on Standard Checkout, BurnRate checks the earlier order automatically. It opens a hosted checkout when the earlier order is unused or every attempt failed. A capture on a replaced order appears as **Needs review** in Payments. [Razorpay order states](https://razorpay.com/docs/api/orders/)
 
-1. In the ignored local `.env`, set `BILLING_PROVIDER=razorpay`, `BILLING_MODE=sandbox`, and set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` from Razorpay Test Mode. Point `MONGODB_URI` at an isolated MongoDB replica set. Run `npm run dev`, sign in as a workspace owner, and open **Profile → Plan and Billing → Checkout**. Choose a package, select **Pay**, and use Razorpay test details. Review payment history and the selected plan after the return.
+1. In the ignored local `.env`, set `BILLING_PROVIDER=razorpay`, `BILLING_MODE=sandbox`, and set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` from Razorpay Test Mode. Point `DATABASE_URL` at an isolated PostgreSQL database with the BurnRate schema. Run `npm run dev`, sign in as a workspace owner, and open **Profile → Plan and Billing → Checkout**. Choose a package, select **Pay**, and use Razorpay test details. Review payment history and the selected plan after the return.
 2. Set a dedicated `RAZORPAY_WEBHOOK_SECRET` in the backend and in the matching Razorpay environment. Configure `POST /api/billing/razorpay/webhook` on the BurnRate origin for `invoice.paid`, `invoice.expired`, `payment.captured`, `payment.failed`, `order.paid`, `token.confirmed`, `token.rejected`, `token.cancelled`, `token.paused`, `payment_link.paid`, `payment_link.expired`, and `payment_link.cancelled`. The app validates the raw webhook body, then confirms the records directly with Razorpay. [Razorpay recurring webhooks](https://razorpay.com/docs/api/payments/recurring-payments/webhooks/) · [Payment Link webhooks](https://razorpay.com/docs/payments/payment-links/subscribe-to-webhooks/)
 3. On the live Render service, save the live key pair in `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. Use an HTTPS `APP_URL`, the configured GST rate, and the dedicated webhook signing secret. Enable automatic payment capture in the Razorpay Dashboard and set `BILLING_PROVIDER=razorpay`, `BILLING_MODE=production`, and `BILLING_LIVE_CONFIRMED=true` after staging verification. Keep legacy bank mandates in their original provider and payment environment. [Razorpay capture settings](https://razorpay.com/docs/payments/payments/capture-settings/)

@@ -11,7 +11,7 @@ import { billingConfig, currentTerms } from '../src/billing-config.js';
 import { applyPayment, nextPeriod, processBillingWebhook, processRazorpayWebhook, queueCharge, runBillingCycle } from '../src/billing-lifecycle.js';
 import { BillingDraft, BillingEvent, BillingMandate, BillingNotification, BillingPayment, BillingSubscription, BillingUpgrade } from '../src/billing-models.js';
 import { authDetails, mandateId, paymentId, verifiedWebhook } from '../src/cashfree.js';
-import { databaseModels, supportsTransactions } from '../src/database.js';
+import { databaseModels } from '../src/database.js';
 import { Company, User } from '../src/models.js';
 
 const accountPassword = 'trial-test-password-only';
@@ -23,7 +23,6 @@ const dbName = 'burnrate_billing_test_' + randomUUID().replaceAll('-', '');
 let server;
 let closeDatabase;
 let origin;
-let canTransact;
 
 function gatewayFixture(url, options) {
   const path = url.pathname;
@@ -71,7 +70,6 @@ before(async () => {
   delete process.env.APP_URL;
   closeDatabase = await openTestDatabase(dbName);
   await Promise.all(databaseModels.map((model) => model.init()));
-  canTransact = await supportsTransactions();
   server = createApp().listen(0, '127.0.0.1');
   await once(server, 'listening');
   origin = `http://127.0.0.1:${server.address().port}`;
@@ -167,7 +165,6 @@ test('Cashfree signatures use the exact raw bytes and renewals clamp month-end d
 });
 
 test('verified trial onboarding, renewal, cancellation, ownership and plan limits', async (t) => {
-  if (!canTransact) return t.skip('Billing activation requires a replica set.');
   assert.equal(billingConfig().mode, 'sandbox');
   const trials = {};
   for (const plan of ['starter', 'growth', 'team']) {
@@ -335,7 +332,6 @@ test('verified trial onboarding, renewal, cancellation, ownership and plan limit
 });
 
 test('payment review quotes a plan and onboarding can be saved while authorization is unavailable', async (t) => {
-  if (!canTransact) return t.skip('Trial signup requires a replica set.');
   const previousNodeEnv = process.env.NODE_ENV;
   const previousMode = process.env.BILLING_MODE;
   const previousProvider = process.env.BILLING_PROVIDER;
@@ -402,7 +398,6 @@ test('live Payment Links can run while Razorpay AutoPay is awaiting approval', (
 });
 
 test('Razorpay bills an immediate trial once and unlocks purchased workspaces after settlement', async (t) => {
-  if (!canTransact) return t.skip('Billing activation requires a replica set.');
   const signingSecret = 'razorpay-test-webhook-secret';
   const options = { BILLING_PROVIDER: 'razorpay', RAZORPAY_KEY_ID: 'rzp_test_fixture',
     RAZORPAY_KEY_SECRET: 'razorpay-api-test-fixture', RAZORPAY_WEBHOOK_SECRET: signingSecret };
@@ -610,7 +605,6 @@ test('Razorpay bills an immediate trial once and unlocks purchased workspaces af
 });
 
 test('hosted Razorpay upgrades take effect once a full payment is verified', async (t) => {
-  if (!canTransact) return t.skip('Billing requires a replica set.');
   const secret = 'upgrade-test-api-secret';
   const webhookSecret = 'upgrade-test-webhook-secret';
   const settings = { BILLING_PROVIDER: 'razorpay', BILLING_TAX_BPS: '1800', RAZORPAY_KEY_ID: 'rzp_test_upgrade',
@@ -850,7 +844,6 @@ test('hosted Razorpay upgrades take effect once a full payment is verified', asy
 });
 
 test('Razorpay promo quotes price and settle percentage and fixed discounts on the server', async (t) => {
-  if (!canTransact) return t.skip('Billing requires a replica set.');
   const secret = 'promo-api-test-secret';
   const settings = {
     BILLING_PROVIDER: 'razorpay', BILLING_TAX_BPS: '1800', RAZORPAY_KEY_ID: 'rzp_test_promo', RAZORPAY_KEY_SECRET: secret,
@@ -950,7 +943,6 @@ test('Razorpay promo quotes price and settle percentage and fixed discounts on t
 });
 
 test('hosted payment retries replace unpaid links only after validating edited orders', async (t) => {
-  if (!canTransact) return t.skip('Billing requires a replica set.');
   const settings = {
     BILLING_PROVIDER: 'razorpay', BILLING_TAX_BPS: '1800', RAZORPAY_KEY_ID: 'rzp_test_review', RAZORPAY_KEY_SECRET: 'review-test-secret',
     BILLING_PROMO_CODES: '{"SAVE250":{"amountPaise":25000}}',

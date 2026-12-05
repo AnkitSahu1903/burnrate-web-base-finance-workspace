@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import mongoose from 'mongoose';
 import pg from 'pg';
@@ -104,7 +103,6 @@ export async function migrateMongoToPostgres(source, sql, { apply = false } = {}
 async function main() {
   const args = process.argv.slice(2);
   if (args.length > 1 || (args.length === 1 && args[0] !== '--apply')) throw new Error('Usage: npm run db:migrate [-- --apply]');
-  if (existsSync('.env')) process.loadEnvFile('.env');
   const { MIGRATION_MONGODB_URI, MIGRATION_DATABASE_URL } = process.env;
   if (!MIGRATION_MONGODB_URI || !MIGRATION_DATABASE_URL) {
     throw new Error('Set MIGRATION_MONGODB_URI and MIGRATION_DATABASE_URL for the migration.');

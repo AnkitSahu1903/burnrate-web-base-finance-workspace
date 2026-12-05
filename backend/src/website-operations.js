@@ -101,7 +101,7 @@ export async function updateLead(req, res, audit) {
     await record.save({ session });
     await audit(req, next ? 'lead.status-changed' : 'lead.note-added', record._id, { status: before }, { status: record.status, noteAdded: Boolean(memo) }, session);
     return { status: record.status };
-  }, { required: true });
+  });
   res.json(updated);
 }
 

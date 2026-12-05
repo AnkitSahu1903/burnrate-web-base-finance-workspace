@@ -61,7 +61,7 @@ async function editWebsite(req, callback) {
     saved.revision += 1;
     await saved.save({ session });
     return output;
-  }, { required: true });
+  });
 }
 
 export async function saveWebsiteDraft(req, res, audit) {

@@ -38,7 +38,7 @@ export async function revokeSession(req, res, audit) {
     const changed = await StaffSession.deleteOne({ _id: req.params.id, staff: req.staff._id }, { session });
     if (!changed.deletedCount) throw new HttpError(404, 'Session not found.');
     await audit(req, 'staff.session-revoked', req.params.id, null, null, session);
-  }, { required: true });
+  });
   res.sendStatus(204);
 }
 
@@ -48,7 +48,7 @@ export async function renewRecovery(req, res, audit) {
   await withRegistrationTransaction(async (session) => {
     await Staff.updateOne({ _id: staff._id, enabled: true }, { $set: { recoveryHashes: codes.map(digest) } }, { session });
     await audit(req, 'staff.recovery-codes-renewed', staff._id, null, { count: codes.length }, session);
-  }, { required: true });
+  });
   res.json({ codes });
 }
 
@@ -62,7 +62,7 @@ export async function changeStaffPassword(req, res, audit) {
     if (!saved.matchedCount) throw new HttpError(409, 'Your credentials changed. Try again.');
     await StaffSession.deleteMany({ staff: staff._id, _id: { $ne: req.staffSessionId } }, { session });
     await audit(req, 'staff.password-changed', staff._id, null, { otherSessionsRevoked: true }, session);
-  }, { required: true });
+  });
   res.sendStatus(204);
 }
 
@@ -93,6 +93,6 @@ export async function finishStaffMfa(req, res, audit) {
     await StaffSession.deleteMany({ staff: staff._id, _id: { $ne: req.staffSessionId } }, { session });
     await StaffSession.updateOne({ _id: req.staffSessionId }, { $unset: { mfaPending: '', mfaPendingUntil: '', mfaCurrent: '' } }, { session });
     await audit(req, 'staff.mfa-replaced', staff._id, null, { otherSessionsRevoked: true }, session);
-  }, { required: true });
+  });
   res.sendStatus(204);
 }

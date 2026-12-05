@@ -30,7 +30,7 @@ export async function api(path, options) {
   const response = await apiResponse(path, options);
   if (response.status === 204) return;
   if (!response.headers.get('content-type')?.includes('application/json')) {
-    throw new Error('The finance API is unavailable. Check that the server and MongoDB are running.');
+    throw new Error('The finance API is unavailable. Check that the server and PostgreSQL are running.');
   }
   const data = await response.json();
   if (response.ok) return data;

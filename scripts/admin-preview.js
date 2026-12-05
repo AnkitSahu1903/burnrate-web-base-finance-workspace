@@ -1,15 +1,10 @@
 import { startWebsitePublishing } from '../backend/src/site-publishing.js';
-import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
-import mongoose from 'mongoose';
+import { existsSync } from 'node:fs';
 import { priceTerms } from '../shared/billing.js';
 import { createApp } from '../backend/src/app.js';
-import { connectDatabase, databaseModels } from '../backend/src/database.js';
+import { databaseModels } from '../backend/src/database.js';
+import { openTestDatabase } from '../backend/testing/database.js';
 import { Staff, PromoCampaign, ProductActivity, ServiceHeartbeat } from '../backend/src/admin-models.js';
 import { Company, User, EmailDelivery, PendingSignup } from '../backend/src/models.js';
 import { BillingEvent, BillingSubscription, BillingUpgrade } from '../backend/src/billing-models.js';
@@ -17,18 +12,22 @@ import { hashPassword } from '../backend/src/auth.js';
 import { seal } from '../backend/src/integration-credentials.js';
 import { captureIncident } from '../backend/src/admin-telemetry.js';
 
+if (existsSync('.env')) process.loadEnvFile('.env');
 if (process.env.NODE_ENV === 'production') throw new Error('Run the preview in a development environment.');
+const testDatabase = URL.parse(process.env.TEST_DATABASE_URL ?? '');
+if (!testDatabase || !['localhost', '127.0.0.1', '[::1]'].includes(testDatabase.hostname)) {
+  throw new Error('Set TEST_DATABASE_URL to a local PostgreSQL server that can create preview databases.');
+}
 const port = Number(process.env.BURNRATE_PREVIEW_PORT ?? 4173);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Choose a local TCP port between 1024 and 65535.');
 Object.assign(process.env, { NODE_ENV: 'development', APP_URL: `http://127.0.0.1:${port}`, ADMIN_PORTAL_ENABLED: 'true',
   ADMIN_PREVIEW: 'true', ADMIN_SINGLE_MASTER: 'true', BILLING_MODE: 'disabled', BILLING_PROVIDER: 'razorpay', RESEND_API_KEY: '', MAIL_FROM: '',
   GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '', DEMO_MODE: 'false',
   INTEGRATION_ENCRYPTION_KEY: randomBytes(32).toString('hex'), ADMIN_PREVIEW_PASSWORD: randomBytes(24).toString('hex') });
-const root = await mkdtemp(join(tmpdir(), 'burnrate-admin-preview-'));
+const database = openTestDatabase(`burnrate_admin_preview_test_${randomUUID().replaceAll('-', '')}`);
 const day = 86_400_000;
 const today = Date.now();
 const age = (days) => new Date(today - days * day);
-let mongod;
 let server;
 let stopped = false;
 
@@ -37,44 +36,10 @@ async function stop() {
   stopped = true;
   server?.close();
   server?.closeAllConnections();
-  await mongoose.disconnect();
-  if (mongod && mongod.exitCode === null && mongod.signalCode === null && mongod.pid) {
-    await new Promise((resolve) => { mongod.once('exit', resolve); mongod.kill(); });
-  }
-  await rm(root, { recursive: true, force: true });
+  await database.then((close) => close(), () => {});
 }
 
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void stop(); });
-
-async function startMongo() {
-  const candidate = createServer();
-  await new Promise((resolve, reject) => candidate.once('error', reject).listen(0, '127.0.0.1', resolve));
-  const mongoPort = candidate.address().port;
-  await new Promise((resolve) => candidate.close(resolve));
-  mongod = spawn(process.env.BURNRATE_MONGOD || 'mongod', ['--bind_ip', '127.0.0.1', '--port', String(mongoPort), '--dbpath', root,
-    '--replSet', 'burnratePreview', '--wiredTigerCacheSizeGB', '0.25', '--logpath', join(root, 'mongodb.log')], { stdio: 'ignore' });
-  let startupError;
-  mongod.once('error', (error) => { startupError = error; });
-  const uri = `mongodb://127.0.0.1:${mongoPort}/burnrate_admin_preview?directConnection=true`;
-  const client = new mongoose.mongo.MongoClient(uri, { serverSelectionTimeoutMS: 700 });
-  try {
-    for (let i = 0; i < 15; i++) {
-      if (startupError) throw startupError;
-      if (mongod.exitCode !== null) throw new Error('The isolated preview MongoDB process exited.');
-      try { await client.connect(); break; } catch (error) { if (i === 14) throw error; await sleep(200); }
-    }
-    await client.db('admin').command({ replSetInitiate: {
-      _id: 'burnratePreview', members: [{ _id: 0, host: `127.0.0.1:${mongoPort}` }],
-    } });
-    for (let i = 0; i < 60; i++) {
-      if ((await client.db('admin').command({ hello: 1 })).isWritablePrimary) return uri;
-      await sleep(200);
-    }
-    throw new Error('The preview MongoDB replica did not become writable.');
-  } finally {
-    await client.close();
-  }
-}
 
 const brands = [
   ['Cedarline Studio', 'Ananya Shah', 'growth', 'active'], ['Harbortrail Logistics', 'Dev Mehta', 'team', 'active'],
@@ -164,17 +129,18 @@ async function fixtures() {
 }
 
 try {
-  const uri = await startMongo();
-  await connectDatabase(uri);
-  await Promise.all(databaseModels.map((model) => model.init()));
-  await fixtures();
-  server = createApp().listen(port, '127.0.0.1');
-  await new Promise((resolve, reject) => {
-    server.once('listening', resolve);
-    server.once('error', reject);
-  });
-  startWebsitePublishing();
-  console.log(`BurnRate Admin local preview: http://127.0.0.1:${port}/admin`);
+  await database;
+  if (!stopped) {
+    await Promise.all(databaseModels.map((model) => model.init()));
+    await fixtures();
+    server = createApp().listen(port, '127.0.0.1');
+    await new Promise((resolve, reject) => {
+      server.once('listening', resolve);
+      server.once('error', reject);
+    });
+    startWebsitePublishing();
+    console.log(`BurnRate Admin local preview: http://127.0.0.1:${port}/admin`);
+  }
 } catch (error) {
   console.error(error);
   await stop();

@@ -20,7 +20,7 @@ services:
         value: 'true'
       - key: APP_URL
         sync: false
-      - key: MONGODB_URI
+      - key: DATABASE_URL
         sync: false
       - key: RESEND_API_KEY
         sync: false

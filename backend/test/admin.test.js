@@ -4,7 +4,7 @@ import mongoose from 'mongoose';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { openTestDatabase } from '../testing/database.js';
 import { createApp } from '../src/app.js';
-import { databaseModels, supportsTransactions, withRegistrationTransaction } from '../src/database.js';
+import { databaseModels, withRegistrationTransaction } from '../src/database.js';
 import { Staff, StaffAudit, StaffInvite, PromoCampaign, ProductActivity } from '../src/admin-models.js';
 import { captureIncident } from '../src/admin-telemetry.js';
 import { totp } from '../src/admin-auth.js';
@@ -21,7 +21,6 @@ test('BurnRate staff permissions, promotions, support, and approval workflows', 
   Object.assign(process.env, env);
   const closeDatabase = await openTestDatabase(`burnrate_admin_test_${randomUUID().replaceAll('-', '')}`);
   t.after(closeDatabase);
-  if (!await supportsTransactions()) return t.skip('Requires a MongoDB replica set for admin writes.');
   await Promise.all(databaseModels.map((model) => model.init()));
   const server = createApp().listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
@@ -81,7 +80,7 @@ test('BurnRate staff permissions, promotions, support, and approval workflows', 
     const { terms, promo } = await promoCheckoutTerms(input.selection, input.code, config, { company, reserve: true, session });
     return BillingUpgrade.create([{ company, subscription: new mongoose.Types.ObjectId(), promo, terms, mode: 'sandbox', status: 'open',
       expiresAt: new Date(Date.now() + 60_000) }], { session });
-  }, { required: true });
+  });
   const reservations = await Promise.allSettled([reserve(org._id), reserve(new mongoose.Types.ObjectId())]);
   assert.equal(reservations.filter(({ status }) => status === 'fulfilled').length, 1);
   assert.equal(reservations.find(({ status }) => status === 'rejected').reason.code, 'PROMO_LIMIT');
@@ -121,7 +120,6 @@ test('staff invitation enrollment, profile editing and MFA-protected site publis
   Object.assign(process.env, env, { ADMIN_SINGLE_MASTER: 'true', RESEND_API_KEY: 'local-test', MAIL_FROM: 'staff@example.test' });
   const closeDatabase = await openTestDatabase(`burnrate_admin_staff_test_${randomUUID().replaceAll('-', '')}`);
   t.after(closeDatabase);
-  if (!await supportsTransactions()) return t.skip('Requires a MongoDB replica set for admin writes.');
   await Promise.all(databaseModels.map((model) => model.init()));
   const server = createApp().listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));

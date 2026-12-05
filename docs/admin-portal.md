@@ -2,7 +2,7 @@
 
 ## Run locally
 
-With Node.js 22.13 or later, the repository dependencies, and MongoDB binaries installed, run `npm run admin:preview` and open [BurnRate Admin](http://127.0.0.1:4173/admin). Select **Open local preview** to use the seeded Master Super Admin. The launcher binds to loopback and creates an isolated MongoDB replica set with example customer records. The preview database is temporary. Public analytics starts empty and populates when a preview visitor chooses **Allow analytics**.
+With Node.js 22.13 or later and the repository dependencies installed, set `TEST_DATABASE_URL` to a local PostgreSQL server using a role with permission to create databases. Run `npm run admin:preview` and open [BurnRate Admin](http://127.0.0.1:4173/admin). Select **Open local preview** to use the seeded Master Super Admin. The launcher binds to loopback and creates a temporary PostgreSQL database with example customer records. Public analytics starts empty and populates when a preview visitor chooses **Allow analytics**.
 
 Use the avatar to edit the master profile. Use **Search** for modules and secondary screens such as Subscriptions, Payments, Enquiry inbox, Users & workspaces, Feature flags, and Service health. The public website button opens the published site in a separate tab.
 
@@ -35,8 +35,8 @@ Use the avatar to edit the master profile. Use **Search** for modules and second
 
 ## Provision and deploy
 
-1. Back up the target MongoDB replica set with the existing approved backup workflow. Confirm you can restore it to an isolated replica before a production change. Use staging for gateway integration and email delivery checks.
-2. Set an HTTPS `APP_URL`, `MONGODB_URI`, `INTEGRATION_ENCRYPTION_KEY`, `RESEND_API_KEY`, and `MAIL_FROM` through the deployment secret manager. Set `ADMIN_PORTAL_ENABLED=true` and `ADMIN_SINGLE_MASTER=true`. In this mode, production accepts the designated master and staff who have completed invitation enrollment. `ADMIN_LOGIN_NOTIFICATIONS=true` sends successful staff sign-in notifications through the configured mail provider.
+1. Back up the BurnRate PostgreSQL database and verify that the backup restores to an isolated database. Use staging for gateway integration and email delivery checks.
+2. Set an HTTPS `APP_URL`, PostgreSQL `DATABASE_URL`, `INTEGRATION_ENCRYPTION_KEY`, `RESEND_API_KEY`, and `MAIL_FROM` through the deployment secret manager. Set `ADMIN_PORTAL_ENABLED=true` and `ADMIN_SINGLE_MASTER=true`. In this mode, production accepts the designated master and staff who have completed invitation enrollment. `ADMIN_LOGIN_NOTIFICATIONS=true` sends successful staff sign-in notifications through the configured mail provider.
 3. Run `npm ci` and `npm run build`, then start the existing Express entry point with `npm start`. The public CMS uses the same origin as the API. The web service checks the publishing queue every 30 seconds, and public reads also activate due releases.
 4. If this is a fresh staff database, run `node scripts/manage-admin-staff.js invite EMAIL` from a trusted terminal connected to it. For services without shell access, set `ADMIN_BOOTSTRAP_EMAIL` in the service environment and deploy. Production sends one invitation and skips repeat deployments after it is sent. Remove the variable after delivery. The bootstrap invitation expires in 24 hours and the recipient chooses their password and enrolls an authenticator. If an existing enrolled super admin is the approved master, use `node scripts/manage-admin-staff.js adopt EMAIL`. This reserves the master slot and revokes other staff sessions. The command refuses to replace an existing master.
 5. From **Admin security**, generate recovery codes and store them in a company password manager. Confirm that the master can sign in, can open each authorised module, and can use a fresh code for publication and technical changes.
@@ -48,13 +48,13 @@ Staff accounts use scrypt password hashing and separately encrypted TOTP secrets
 
 ## Database migration and recovery
 
-The installed database is MongoDB, with schemas and indexes managed by Mongoose. Startup registers the additional CMS asset, contact, consent, traffic, and staff indexes. Website records created before the CMS fields existed load merged defaults. Existing order and subscription records keep their stored terms. Publish or restore creates a new version. There is no database replacement, wholesale backfill, or destructive schema migration in this change.
+The private `burnrate` PostgreSQL schema holds the CMS, staff, and billing tables. Its migration defines the tables and indexes. Website records created before the CMS fields existed load merged defaults. Existing order and subscription records keep their stored terms. Publish or restore creates a new version.
 
-For a website content rollback, open Version history, select a published version, and verify the restore with the master password and authenticator. For infrastructure recovery, use the existing approved MongoDB restore procedure in an isolated environment first and validate indexes, media, payment state, and protected routes before changing the live endpoint. CMS JSON exports contain structured settings and references, so retain the corresponding media collection and immutable versions in the database backup. Handle contact data exports and backups as privileged data.
+For a website content rollback, open Version history, select a published version, and verify the restore with the master password and authenticator. For infrastructure recovery, restore the PostgreSQL backup to an isolated database first and validate indexes, media, payment state, and protected routes before changing the live endpoint. CMS JSON exports contain structured settings and references, so retain the corresponding media and immutable versions in the database backup. Handle contact data exports and backups as privileged data.
 
 ## Verification
 
-With `TEST_MONGODB_URI` set to a local replica set, run `npm test` and `npm run build`. The suite uses disposable test databases. Built-in cases cover the master account gate, visitor draft denial, media scoping, scheduled activation, published checkout pricing, safe URL validation, enquiry deduplication, CSV handling, consented analytics, and recovery-code replay protection. Existing billing tests use provider fixtures.
+With `TEST_DATABASE_URL` set to a disposable PostgreSQL server, run `npm test` and `npm run build`. The suite creates temporary test databases. Built-in cases cover the master account gate, visitor draft denial, media scoping, scheduled activation, published checkout pricing, safe URL validation, enquiry deduplication, CSV handling, consented analytics, and recovery-code replay protection. Existing billing tests use provider fixtures.
 
 ## Main source files
 

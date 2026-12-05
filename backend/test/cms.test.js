@@ -10,7 +10,7 @@ import { defaultCms } from '../../shared/cms.js';
 import { defaultWebsite } from '../../shared/website.js';
 import { hashPassword } from '../src/auth.js';
 import { totp } from '../src/admin-auth.js';
-import { databaseModels, supportsTransactions } from '../src/database.js';
+import { databaseModels } from '../src/database.js';
 import { cmsFields, safeLink } from '../src/cms-validation.js';
 import { seal } from '../src/integration-credentials.js';
 
@@ -33,7 +33,6 @@ test('master portal publishes CMS revisions, receives enquiries, and records opt
     BILLING_MODE: 'disabled', RESEND_API_KEY: '', MAIL_FROM: '', INTEGRATION_ENCRYPTION_KEY: randomBytes(32).toString('hex') });
   const closeDatabase = await openTestDatabase(`burnrate_cms_test_${randomUUID().replaceAll('-', '')}`);
   t.after(closeDatabase);
-  if (!await supportsTransactions()) return t.skip('MongoDB replica set required');
   await Promise.all(databaseModels.map((model) => model.init()));
   const server = createApp().listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
