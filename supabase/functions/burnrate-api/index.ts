@@ -1,14 +1,11 @@
 import './compat.ts';
-import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { gunzipSync } from 'node:zlib';
 import express from 'express';
 import pg from 'pg';
-import { createApp } from './source/backend/src/app.js';
 import { connectDatabase, databaseModels } from './source/backend/src/database.js';
 import { billingConfig } from './source/backend/src/billing-config.js';
+import { mailState } from './source/backend/src/auth.js';
 import { runScheduledWork } from './source/backend/src/scheduled-jobs.js';
-import packedReportFont from './report-font.js';
 
 interface EdgeResponse {
   status(code: number): this;
@@ -40,7 +37,10 @@ function initialize() {
       connectionTimeoutMillis: 5000,
       idleTimeoutMillis: 5000,
     });
-    billingConfig();
+    const billing = billingConfig();
+    if (billing.mode === 'production' && (!billing.paymentLinksEnabled || !mailState().mail)) {
+      throw new Error('The live billing and mail configuration is required.');
+    }
     await connectDatabase(connection.href, { postgresPool: pool });
     await Promise.all(databaseModels.map((model) => model.init()));
     return pool;
@@ -95,14 +95,11 @@ app.post(cronPaths, parseTicketBody, (request: { get(name: string): string | und
   });
 });
 
-const burnrate = createApp({ serveWeb: false, reportFont: gunzipSync(Uint8Array.from(Buffer.from(packedReportFont, 'base64'))) });
-app.use(mounts, (_request: unknown, response: EdgeResponse, next: () => void) => {
-  const unavailable = () => response.status(503).set('Cache-Control', 'no-store').json({ status: 'unavailable' });
-  if (Deno.env.get('BURNRATE_EDGE_ENABLE') !== 'true') {
-    unavailable();
-    return;
-  }
-  initialize().then(() => next(), unavailable);
-}, burnrate);
+app.get(mounts.map((mount) => mount + '/api/health'), (_request: unknown, response: EdgeResponse) => {
+  response.set('Cache-Control', 'no-store');
+  const unavailable = () => response.status(503).json({ status: 'unavailable' });
+  if (Deno.env.get('BURNRATE_EDGE_ENABLE') !== 'true') return unavailable();
+  void initialize().then(() => response.status(200).json({ status: 'ok' }), unavailable);
+});
 app.use((_request: unknown, response: EdgeResponse) => response.sendStatus(404));
 app.listen(8000, '0.0.0.0');
