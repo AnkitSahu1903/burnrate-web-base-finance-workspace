@@ -3,12 +3,12 @@ import { createHash, generateKeyPairSync, randomUUID, scryptSync, sign } from 'n
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { once } from 'node:events';
 import ExcelJS from 'exceljs';
-import mongoose from 'mongoose';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { openTestDatabase } from '../testing/database.js';
 import { createApp } from '../src/app.js';
 import { buildSuggestions, prioritizeSuggestions } from '../../frontend/src/insight-suggestions.js';
 import { monthStart, project, summarize } from '../src/analytics.js';
-import { databaseModels } from '../src/database.js';
+import { databaseModels, supportsTransactions } from '../src/database.js';
 import { Company, EmailDelivery, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from '../src/models.js';
 import { digest, hashPassword, token } from '../src/auth.js';
 import { checkRunwayEmail } from '../src/notifications.js';
@@ -19,6 +19,7 @@ const password = 'test-only-password';
 const now = new Date();
 const date = now.toISOString().slice(0, 10);
 let server;
+let closeDatabase;
 let origin;
 
 before(async () => {
@@ -26,7 +27,7 @@ before(async () => {
   delete process.env.APP_URL;
   delete process.env.RESEND_API_KEY;
   delete process.env.MAIL_FROM;
-  await mongoose.connect(process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017', { dbName, serverSelectionTimeoutMS: 4000 });
+  closeDatabase = await openTestDatabase(dbName);
   await Promise.all(databaseModels.map((model) => model.init()));
 });
 
@@ -42,8 +43,7 @@ afterEach(async () => {
 });
 
 after(async () => {
-  if (mongoose.connection.readyState === 1 && mongoose.connection.name === dbName) await mongoose.connection.dropDatabase();
-  await mongoose.disconnect();
+  await closeDatabase?.();
 });
 
 class Client {
@@ -580,10 +580,7 @@ test('a signup sets its password once at verification and can sign in again from
 });
 
 test('failed registration rolls back the workspace and preserves the verification link on a replica set', async (t) => {
-  const topology = await mongoose.connection.db.admin().command({ hello: 1 });
-  if (!topology.setName && topology.msg !== 'isdbgrid' && !topology.serviceId) {
-    return t.skip('Multi-document transactions require a replica set or sharded cluster.');
-  }
+  if (!await supportsTransactions()) return t.skip('Requires multi-document database transactions.');
   const email = 'retry-signup@example.test';
   const company = 'Retry signup workspace';
   const client = new Client();

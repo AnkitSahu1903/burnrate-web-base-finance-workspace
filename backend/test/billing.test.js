@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { after, before, test } from 'node:test';
-import mongoose from 'mongoose';
 import Razorpay from 'razorpay';
 import { trialDuration } from '../../shared/billing.js';
+import { openTestDatabase } from '../testing/database.js';
 import { createApp } from '../src/app.js';
 import { hasSubscriptionAccess } from '../src/billing-access.js';
 import { billingConfig, currentTerms } from '../src/billing-config.js';
@@ -21,6 +21,7 @@ const remoteMandates = new Map();
 const remotePayments = new Map();
 const dbName = 'burnrate_billing_test_' + randomUUID().replaceAll('-', '');
 let server;
+let closeDatabase;
 let origin;
 let canTransact;
 
@@ -68,7 +69,7 @@ before(async () => {
   delete process.env.RESEND_API_KEY;
   delete process.env.MAIL_FROM;
   delete process.env.APP_URL;
-  await mongoose.connect(process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017', { dbName, serverSelectionTimeoutMS: 4000 });
+  closeDatabase = await openTestDatabase(dbName);
   await Promise.all(databaseModels.map((model) => model.init()));
   canTransact = await supportsTransactions();
   server = createApp().listen(0, '127.0.0.1');
@@ -83,8 +84,7 @@ before(async () => {
 after(async () => {
   globalThis.fetch = networkFetch;
   if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-  if (mongoose.connection.readyState === 1 && mongoose.connection.name === dbName) await mongoose.connection.dropDatabase();
-  await mongoose.disconnect();
+  await closeDatabase?.();
 });
 
 class Browser {

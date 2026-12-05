@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import mongoose from 'mongoose';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { openTestDatabase } from '../testing/database.js';
 import { createApp } from '../src/app.js';
 import { databaseModels, supportsTransactions, withRegistrationTransaction } from '../src/database.js';
 import { Staff, StaffAudit, StaffInvite, PromoCampaign, ProductActivity } from '../src/admin-models.js';
@@ -14,16 +15,12 @@ import { Company, User } from '../src/models.js';
 import { BillingUpgrade } from '../src/billing-models.js';
 import { billingConfig, promoCheckoutTerms } from '../src/billing-config.js';
 
-const host = process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017';
 const env = { ADMIN_PORTAL_ENABLED: 'true', ADMIN_PREVIEW: 'false', BILLING_MODE: 'disabled', INTEGRATION_ENCRYPTION_KEY: randomBytes(32).toString('hex') };
 
 test('BurnRate staff permissions, promotions, support, and approval workflows', async (t) => {
   Object.assign(process.env, env);
-  await mongoose.connect(host, { dbName: `burnrate_admin_test_${randomUUID().replaceAll('-', '')}`, serverSelectionTimeoutMS: 4000 });
-  t.after(async () => {
-    await mongoose.connection.dropDatabase();
-    await mongoose.disconnect();
-  });
+  const closeDatabase = await openTestDatabase(`burnrate_admin_test_${randomUUID().replaceAll('-', '')}`);
+  t.after(closeDatabase);
   if (!await supportsTransactions()) return t.skip('Requires a MongoDB replica set for admin writes.');
   await Promise.all(databaseModels.map((model) => model.init()));
   const server = createApp().listen(0, '127.0.0.1');
@@ -122,11 +119,8 @@ test('BurnRate staff permissions, promotions, support, and approval workflows', 
 
 test('staff invitation enrollment, profile editing and MFA-protected site publishing', async (t) => {
   Object.assign(process.env, env, { ADMIN_SINGLE_MASTER: 'true', RESEND_API_KEY: 'local-test', MAIL_FROM: 'staff@example.test' });
-  await mongoose.connect(host, { dbName: `burnrate_admin_staff_test_${randomUUID().replaceAll('-', '')}`, serverSelectionTimeoutMS: 4000 });
-  t.after(async () => {
-    await mongoose.connection.dropDatabase();
-    await mongoose.disconnect();
-  });
+  const closeDatabase = await openTestDatabase(`burnrate_admin_staff_test_${randomUUID().replaceAll('-', '')}`);
+  t.after(closeDatabase);
   if (!await supportsTransactions()) return t.skip('Requires a MongoDB replica set for admin writes.');
   await Promise.all(databaseModels.map((model) => model.init()));
   const server = createApp().listen(0, '127.0.0.1');
@@ -154,6 +148,8 @@ test('staff invitation enrollment, profile editing and MFA-protected site publis
     };
   };
   const password = 'Fixture-only BurnRate staff password';
+  const testTime = Date.now();
+  t.mock.method(Date, 'now', () => testTime);
   const currentStep = () => Math.floor(Date.now() / 30_000);
   const secret = randomBytes(20).toString('hex');
   const superEmail = 'superadmin@example.test';

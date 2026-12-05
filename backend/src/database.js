@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import mongoose from 'mongoose';
+import { PostgresConnection, PostgresCollection } from './postgres-driver.js';
 import { cmsModels } from './cms-models.js';
 import { adminModels } from './admin-models.js';
 import { billingModels } from './billing-models.js';
@@ -7,22 +8,35 @@ import { BankReview, ForecastSnapshot, PlannedPayment, SavedScenario, Company, E
 
 export const databaseModels = [Company, User, PendingSignup, Session, Entry, EmailDelivery, GoogleFlow, Integration, BankReview, PlannedPayment, SavedScenario, ForecastSnapshot, ...billingModels, ...adminModels, ...cmsModels];
 const transactionsByDatabase = new WeakMap();
+const postgresDriver = { Connection: PostgresConnection, Collection: PostgresCollection };
+const mongoDriver = mongoose.driver.get();
 
 export function databaseUri() {
   if (existsSync('.env')) process.loadEnvFile('.env');
-  const { MONGODB_URI, NODE_ENV } = process.env;
-  if (NODE_ENV === 'production' && !MONGODB_URI) throw new Error('Production requires MONGODB_URI.');
+  const { DATABASE_URL, MONGODB_URI, NODE_ENV } = process.env;
+  if (DATABASE_URL) return DATABASE_URL;
+  if (NODE_ENV === 'production' && !MONGODB_URI) throw new Error('Production requires DATABASE_URL or MONGODB_URI.');
   return MONGODB_URI || 'mongodb://127.0.0.1:27017/burnrate';
 }
 
-export async function connectDatabase(uri) {
-  await mongoose.connect(uri, {
+export async function connectDatabase(uri, { postgresPool } = {}) {
+  const postgres = /^postgres(?:ql)?:\/\//.test(uri);
+  if ((mongoose.connection instanceof PostgresConnection) !== postgres) {
+    mongoose.setDriver(postgres ? postgresDriver : mongoDriver);
+    for (const model of databaseModels) delete model.$init;
+  }
+  await mongoose.connect(uri, postgres ? { postgresPool } : {
     serverSelectionTimeoutMS: 5500, w: 'majority', journal: true,
   });
   return mongoose.connection.db;
 }
 
+export function startDatabaseMaintenance() {
+  if (mongoose.connection instanceof PostgresConnection) mongoose.connection.startExpiry();
+}
+
 export async function supportsTransactions() {
+  if (mongoose.connection instanceof PostgresConnection) return true;
   const db = mongoose.connection.db;
   if (!transactionsByDatabase.has(db)) {
     const topology = await db.admin().command({ hello: 1 });

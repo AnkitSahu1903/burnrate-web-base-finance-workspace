@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import mongoose from 'mongoose';
+import { openTestDatabase } from '../testing/database.js';
 import { createApp } from '../src/app.js';
 import { Staff, StaffAudit, Website, WebsiteVersion } from '../src/admin-models.js';
 import { ContactLead, WebsiteTraffic } from '../src/cms-models.js';
@@ -31,12 +31,8 @@ test('structured CMS validation rejects protected links, low contrast and redire
 test('master portal publishes CMS revisions, receives enquiries, and records opted-in analytics', async (t) => {
   Object.assign(process.env, { ADMIN_PORTAL_ENABLED: 'true', ADMIN_SINGLE_MASTER: 'true', ADMIN_PREVIEW: 'false',
     BILLING_MODE: 'disabled', RESEND_API_KEY: '', MAIL_FROM: '', INTEGRATION_ENCRYPTION_KEY: randomBytes(32).toString('hex') });
-  const uri = process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017';
-  await mongoose.connect(uri, { dbName: `burnrate_cms_test_${randomUUID().replaceAll('-', '')}`, serverSelectionTimeoutMS: 4000 });
-  t.after(async () => {
-    await mongoose.connection.dropDatabase();
-    await mongoose.disconnect();
-  });
+  const closeDatabase = await openTestDatabase(`burnrate_cms_test_${randomUUID().replaceAll('-', '')}`);
+  t.after(closeDatabase);
   if (!await supportsTransactions()) return t.skip('MongoDB replica set required');
   await Promise.all(databaseModels.map((model) => model.init()));
   const server = createApp().listen(0, '127.0.0.1');
@@ -60,6 +56,8 @@ test('master portal publishes CMS revisions, receives enquiries, and records opt
   const visitor = client();
   const password = 'Local master test password 389';
   const secret = randomBytes(20).toString('hex');
+  const testTime = Date.now();
+  t.mock.method(Date, 'now', () => testTime);
   const currentStep = () => Math.floor(Date.now() / 30_000);
   const [primary, legacy, uninvited] = await Promise.all([
     Staff.create({ name: 'Master', email: 'master@example.test', role: 'superadmin', masterSlot: 'primary',
