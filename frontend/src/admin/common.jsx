@@ -1,9 +1,15 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, CircleCheck, LoaderCircle } from 'lucide-react';
-import { api, money, useData } from '../api.js';
+import { api, money } from '../api.js';
 import { Empty, ErrorBox, Modal } from '../ui.jsx';
+import { useAdminCache, useAdminData } from './data.jsx';
 
 export const adminPath = (path = '') => path ? `/admin#${path}` : '/admin';
+export function AdminLink({ to, request, children, ...props }) {
+  const cache = useAdminCache();
+  const prepare = () => { if (request) void cache.load(request).catch(() => {}); };
+  return <a {...props} href={adminPath(to)} onFocus={prepare} onPointerDown={prepare}>{children}</a>;
+}
 export const cash = (value) => money(value ?? 0, 'INR');
 export const number = (value) => value == null ? '—' : new Intl.NumberFormat('en-IN').format(value);
 export const date = (value) => value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value)) : '—';
@@ -20,7 +26,7 @@ export function auditLabel(action) {
 export function State({ value, label }) {
   const tone = ['active', 'enabled', 'paid', 'resolved', 'completed', 'accepted', 'verified', 'healthy'].includes(value) ? 'good' :
     ['past_due', 'restricted', 'failed', 'rejected', 'high', 'unavailable'].includes(value) ? 'issue' :
-      ['open', 'scheduled', 'pending', 'queued', 'trialing', 'acknowledged', 'paused', 'medium', 'submitting'].includes(value) ? 'attention' : 'neutral';
+      ['new', 'open', 'scheduled', 'pending', 'queued', 'trialing', 'acknowledged', 'paused', 'medium', 'submitting'].includes(value) ? 'attention' : 'neutral';
   return <span className={`ops-state ${tone}`}><i />{label ?? titleCase(value)}</span>;
 }
 
@@ -96,11 +102,13 @@ export function useAdminPage(path) {
   const [revision, setRevision] = useState(0);
   const [action, setAction] = useState(null);
   const [message, setMessage] = useState('');
-  const status = useData(path, revision);
-  const refresh = () => setRevision((current) => current + 1);
+  const status = useAdminData(path, revision);
+  const cache = useAdminCache();
+  const refresh = () => { if (path) cache.invalidate(path); setRevision((current) => current + 1); };
   return { ...status, refresh, action, setAction, message, note: setMessage, completed: (value) => {
     setAction(null);
     setMessage(value);
+    cache.invalidate();
     refresh();
   } };
 }
@@ -108,7 +116,7 @@ export function useAdminPage(path) {
 export function PageBody({ page, children }) {
   return <>
     <Success>{page.message}</Success>
-    {page.error && <ErrorBox>{page.error}</ErrorBox>}
+    {page.error && <div className="ops-row-actions"><ErrorBox>{page.error}</ErrorBox><button type="button" className="button secondary" onClick={page.refresh}>Retry</button></div>}
     {page.loading && !page.data ? <Wait /> : page.data ? children(page.data) : null}
     {page.action && <ReasonModal key={page.action.title} action={page.action} close={() => page.setAction(null)} completed={page.completed} />}
   </>;

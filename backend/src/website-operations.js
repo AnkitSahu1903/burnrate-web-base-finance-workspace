@@ -63,21 +63,35 @@ export async function submitLead(req, res) {
   res.status(saved ? 201 : 200).json({ message: contact.success, created: saved });
 }
 
-function leadFilter(query) {
-  const q = typeof query.q === 'string' ? query.q.trim().slice(0, 90) : '';
-  const state = leadStates.includes(query.state) ? { status: query.state } : {};
-  const regex = q ? new RegExp(escapeRegex(q), 'i') : null;
-  return { ...state, ...(regex && { $or: [{ email: regex }, { name: regex }, { company: regex }, { subject: regex }] }) };
+function leadCriteria(query) {
+  const days = Number(query.days);
+  return {
+    search: typeof query.q === 'string' ? query.q.trim().slice(0, 90) : '',
+    status: leadStates.includes(query.state) ? query.state : null,
+    from: [7, 30, 90, 365].includes(days) ? new Date(Date.now() - day * days) : null,
+  };
 }
 
 export async function listLeads(req, res) {
-  const filters = leadFilter(req.query);
+  const { search, status, from } = leadCriteria(req.query);
   const page = queryPage(req.query.page);
-  const [items, total] = await Promise.all([
-    ContactLead.find(filters).select('-message -dedupe -consent -history').sort({ createdAt: req.query.sort === 'oldest' ? 1 : -1 })
-      .skip((page - 1) * 20).limit(20).lean(),
-    ContactLead.countDocuments(filters),
-  ]);
+  const direction = req.query.sort === 'oldest' ? 'asc nulls first' : 'desc nulls last';
+  const { rows: [{ items, total }] } = await mongoose.connection.pool.query(`
+    with matching as not materialized (
+      select id, name, email, company, subject, message, category, status, created_at
+      from burnrate.contact_leads
+      where (expires_at is null or expires_at > statement_timestamp())
+        and ($1::text is null or status = $1)
+        and ($2::timestamptz is null or created_at >= $2)
+        and ($3::text = '' or strpos(lower(name), lower($3)) > 0 or strpos(lower(email), lower($3)) > 0
+          or strpos(lower(company), lower($3)) > 0 or strpos(lower(subject), lower($3)) > 0)
+    )
+    select (select count(*)::int from matching) as total,
+      coalesce(json_agg(inbox order by "createdAt" ${direction}, "_id" ${direction}), '[]'::json) as items
+    from (
+      select id as "_id", name, email, company, subject, left(message, 180) as preview, category, status, created_at as "createdAt"
+      from matching order by created_at ${direction}, id ${direction} limit 20 offset $4
+    ) as inbox`, [status, from, search, (page - 1) * 20]);
   res.json({ items, total, page, size: 20 });
 }
 
@@ -88,14 +102,16 @@ export async function leadDetail(req, res) {
 }
 
 export async function updateLead(req, res, audit) {
-  const { status, note } = req.body ?? {};
+  const { status, note, expectedStatus } = req.body ?? {};
   if (status == null && !note) throw new HttpError(400, 'Choose a status or add an internal note.');
   const next = status == null ? undefined : choice(status, leadStates, 'lead status');
   const memo = note == null ? undefined : string(note, 'Internal note', 1000);
+  const expected = expectedStatus == null ? undefined : choice(expectedStatus, leadStates, 'expected enquiry status');
   const updated = await withRegistrationTransaction(async (session) => {
     const record = await ContactLead.findById(id(req.params.id)).session(session);
     if (!record) throw missing();
     const before = record.status;
+    if (expected && before !== expected) throw new HttpError(409, 'The enquiry status changed. Review the latest status before updating.');
     record.status = next ?? before;
     record.history.push({ action: next ?? 'note', at: new Date(), actor: req.staff.name, note: memo });
     await record.save({ session });
@@ -109,7 +125,13 @@ const csvCell = (value) => typeof value === 'string' && (/^[=+@-]/.test(value.tr
 const csv = (rows, columns) => [columns, ...rows.map((row) => columns.map((key) => row[key]))]
   .map((row) => row.map((value) => `"${String(csvCell(value)).replaceAll('"', '""')}"`).join(',')).join('\r\n') + '\r\n';
 export async function exportLeads(req, res, audit) {
-  const rows = await ContactLead.find(leadFilter(req.query)).sort({ createdAt: -1 }).limit(2000).select('name email company category subject status createdAt').lean();
+  const { search, status, from } = leadCriteria(req.query);
+  const regex = search ? new RegExp(escapeRegex(search), 'i') : null;
+  const filters = { ...(status && { status }), ...(from && { createdAt: { $gte: from } }),
+    ...(regex && { $or: [{ email: regex }, { name: regex }, { company: regex }, { subject: regex }] }) };
+  const direction = req.query.sort === 'oldest' ? 1 : -1;
+  const rows = await ContactLead.find(filters).sort({ createdAt: direction, _id: direction }).limit(2000)
+    .select('name email company category subject status createdAt').lean();
   await audit(req, 'lead.exported', 'contact', null, { records: rows.length });
   const columns = ['name', 'email', 'company', 'category', 'subject', 'status', 'createdAt'];
   const formatted = rows.map((row) => Object.fromEntries(columns.map((key) =>
@@ -214,7 +236,10 @@ export async function uploadAsset(req, res, audit) {
 }
 
 export async function listAssets(_req, res) {
-  res.json(await CmsAsset.find().select('filename mime bytes createdAt').sort({ createdAt: -1 }).limit(150).lean());
+  const { rows } = await mongoose.connection.pool.query(`
+    select id as "_id", filename, mime, bytes, created_at as "createdAt"
+    from burnrate.cms_assets order by created_at desc nulls last, id desc limit 150`);
+  res.json(rows);
 }
 export async function serveAsset(req, res) {
   const key = id(req.params.id);

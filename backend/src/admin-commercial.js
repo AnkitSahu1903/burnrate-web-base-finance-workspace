@@ -12,7 +12,10 @@ export async function subscriptionDirectory(req, res) {
   const query = textSearch(req.query.q);
   const page = Math.min(2000, Math.max(1, Number.parseInt(req.query.page, 10) || 1));
   const plan = ['starter', 'growth', 'team'].includes(req.query.plan) ? { 'terms.plan': req.query.plan } : {};
-  const status = ['trialing', 'active', 'past_due', 'cancelled'].includes(req.query.status) ? { status: req.query.status } : {};
+  const now = new Date();
+  const status = req.query.access === 'trial' ? { status: 'trialing', trialEnd: { $gt: now } } :
+    req.query.access === 'paid' ? { paidThrough: { $gt: now } } :
+      ['trialing', 'active', 'past_due', 'cancelled'].includes(req.query.status) ? { status: req.query.status } : {};
   const matches = query ? await Company.find({ name: new RegExp(query, 'i'), demo: { $ne: true } }).limit(500).select('_id').lean() : [];
   const filters = { ...billingScope(), ...plan, ...status, ...(query && { company: { $in: matches.map(({ _id }) => _id) } }) };
   const [rows, total] = await Promise.all([

@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { Staff, Website, WebsiteVersion } from './admin-models.js';
 import { allowed, previewEnabled } from './admin-auth.js';
 import { reauthenticate } from './admin-security.js';
@@ -15,9 +16,9 @@ const stale = () => new HttpError(409, 'The website draft changed. Reload the la
 
 export async function getWebsite(_req, res) {
   await activateDueSite();
-  const [saved, history] = await Promise.all([
+  const [saved, { rows: history }] = await Promise.all([
     Website.findById(siteId).lean(),
-    WebsiteVersion.find().sort({ version: -1 }).limit(40).select('version actor reason at restores').lean(),
+    mongoose.connection.pool.query('select version, actor, reason, at, restores from burnrate.platform_website_versions order by version desc limit 40'),
   ]);
   res.json({
     live: { ...(saved?.live ?? defaultWebsite), cms: mergeCms(saved?.live?.cms) }, draft: saved?.draft ? { ...saved.draft, cms: mergeCms(saved.draft.cms) } : null, revision: saved?.revision ?? 0,

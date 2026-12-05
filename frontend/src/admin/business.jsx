@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { Download } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Download, Mail } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { leadStates } from '../../../shared/cms.js';
 import { api } from '../api.js';
 import { ErrorBox, Empty, PageTitle } from '../ui.jsx';
-import { adminPath, cash, date, DirectoryLink, number, PageBody, Pagination, Panel, Select, State, Table, time, titleCase, useAdminPage } from './common.jsx';
+import { AdminLink, adminPath, cash, date, DirectoryLink, number, PageBody, Pagination, Panel, Select, State, Table, time, titleCase, useAdminPage } from './common.jsx';
 import { VerifyAction } from './security.jsx';
 
 function SearchForm({ label, query, commit }) {
@@ -15,72 +15,137 @@ function SearchForm({ label, query, commit }) {
   </form>;
 }
 
-export function Leads({ id }) {
-  return id ? <LeadDetail id={id} /> : <LeadInbox />;
+const reportingDays = ['7', '30', '90', '365'];
+const receivedAt = (value) => value ? new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—';
+const leadTitle = (item) => item.subject || (item.name ? `Enquiry from ${item.name}` : 'Contact enquiry');
+
+export function Leads({ id, query, staff }) {
+  const params = new URLSearchParams();
+  for (const key of ['q', 'state', 'sort', 'days', 'page']) {
+    if (query.get(key)) params.set(key, query.get(key));
+  }
+  const suffix = params.size ? `?${params}` : '';
+  return id ? <LeadDetail id={id} inbox={`leads${suffix}`} /> : <LeadInbox staff={staff} params={params} suffix={suffix} />;
 }
 
-function LeadInbox() {
-  const [query, setQuery] = useState('');
-  const [state, setState] = useState('');
-  const [sort, setSort] = useState('');
-  const [index, setIndex] = useState(1);
-  const params = new URLSearchParams({ q: query, state, sort, page: index });
-  const page = useAdminPage(`/admin/leads?${params}`);
+function LeadInbox({ staff, params, suffix }) {
+  const page = useAdminPage(`/admin/leads${suffix}`);
+  const state = params.get('state') ?? '';
+  const sort = params.get('sort') ?? '';
+  const days = params.get('days') ?? '';
+  function filter(key, value) {
+    const next = new URLSearchParams(params);
+    if (key !== 'page') next.delete('page');
+    if (value) next.set(key, value);
+    else next.delete(key);
+    window.location.hash = next.size ? `leads?${next}` : 'leads';
+  }
   return <>
     <PageTitle title="Enquiry inbox" description="Read and follow up on submissions from the public contact form.">
-      <a className="button secondary" href={adminPath('contact')}>Form settings</a>
-      <a className="button secondary" href={`/api/admin/leads/export?${params}`}><Download size={16} />Export CSV</a>
+      {staff.permissions.includes('website') && <a className="button secondary" href={adminPath('contact')}>Form settings</a>}
+      <a className="button secondary" href={`/api/admin/leads/export${suffix}`}><Download size={16} />Export CSV</a>
     </PageTitle>
-    <PageBody page={page}>{(data) => <Panel title="Contact enquiries" subtitle={`${number(data.total)} matching enquiries`}>
-      <div className="ops-directory-toolbar"><SearchForm label="Name, email, or company" query={query} commit={(value) => { setQuery(value); setIndex(1); }} />
-        <Select label="Enquiry status" value={state} onChange={(value) => { setState(value); setIndex(1); }}><option value="">All statuses</option>{leadStates.map((key) => <option value={key} key={key}>{titleCase(key)}</option>)}</Select>
-        <Select label="Sort enquiries" value={sort} onChange={(value) => { setSort(value); setIndex(1); }}><option value="">Newest first</option><option value="oldest">Oldest first</option></Select></div>
-      <Table headers={['Contact', 'Category', 'Status', 'Submitted']} empty="No enquiries match these filters.">{data.items.map((item) => <tr key={item._id}>
-        <td><a className="ops-table-link" href={adminPath(`leads/${item._id}`)}>{item.name}</a><small>{item.email}{item.company && ` · ${item.company}`}</small></td>
-        <td>{item.category}</td><td><State value={item.status} /></td><td>{time(item.createdAt)}</td>
-      </tr>)}</Table><Pagination data={data} setPage={setIndex} />
-    </Panel>}</PageBody>
+    <Panel title="Contact enquiries" subtitle={page.data ? `${number(page.data.total)} matching enquiries` : undefined}>
+      <div className="ops-directory-toolbar">
+        <SearchForm label="Name, email, company, or subject" query={params.get('q') ?? ''} commit={(value) => filter('q', value)} />
+        <Select label="Enquiry status" value={state} onChange={(value) => filter('state', value)}><option value="">All statuses</option>{leadStates.map((key) => <option value={key} key={key}>{titleCase(key)}</option>)}</Select>
+        <Select label="Enquiry period" value={days} onChange={(value) => filter('days', value)}><option value="">All dates</option>{reportingDays.map((key) => <option value={key} key={key}>Last {key} days</option>)}</Select>
+        <Select label="Sort enquiries" value={sort} onChange={(value) => filter('sort', value)}><option value="">Newest first</option><option value="oldest">Oldest first</option></Select>
+      </div>
+      <PageBody page={page}>{(data) => <>
+        {data.items.length ? <ul className="ops-enquiry-list">{data.items.map((item) => <li key={item._id}>
+          <AdminLink className="ops-enquiry-link" to={`leads/${item._id}${suffix}`} request={`/admin/leads/${item._id}`}>
+            <div className="ops-enquiry-summary">
+              <strong>{leadTitle(item)}</strong>
+              <span>{[item.name, item.email, item.company].filter(Boolean).join(' · ')}</span>
+              {item.preview && <p>{item.preview}</p>}
+            </div>
+            <div className="ops-enquiry-meta"><State value={item.status} /><span>{item.category}</span><time dateTime={item.createdAt}>{receivedAt(item.createdAt)}</time></div>
+            <ChevronRight size={17} aria-hidden="true" />
+          </AdminLink>
+        </li>)}</ul> : <Empty title="No enquiries match these filters" />}
+        <Pagination data={data} setPage={(next) => filter('page', next === 1 ? '' : String(next))} />
+      </>}</PageBody>
+    </Panel>
   </>;
 }
 
-function LeadDetail({ id }) {
+function LeadDetail({ id, inbox }) {
   const page = useAdminPage(`/admin/leads/${id}`);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  async function save(event, item) {
-    event.preventDefault();
+  async function save(update) {
     setError('');
     setBusy(true);
-    const form = event.currentTarget;
-    const { status, note } = Object.fromEntries(new FormData(form));
     try {
-      await api(`/admin/leads/${id}`, { method: 'POST', body: { ...(status !== item.status && { status }), ...(note.trim() && { note }) } });
+      await api(`/admin/leads/${id}`, { method: 'POST', body: update });
       page.completed('Enquiry updated.');
-      form.reset();
-    } catch (failure) { setError(failure.message); }
+      return true;
+    } catch (failure) {
+      setError(failure.message);
+      if (failure.status === 409) page.refresh();
+      return false;
+    }
     finally { setBusy(false); }
   }
   return <>
-    <a className="ops-back" href={adminPath('leads')}>Back to enquiries</a>
+    <a className="ops-back" href={adminPath(inbox)}><ArrowLeft size={16} aria-hidden="true" /> Back to enquiries</a>
     <PageBody page={page}>{(item) => <>
-      <PageTitle title={item.subject || `Enquiry from ${item.name}`} description={`${item.category} · ${time(item.createdAt)}`} />
+      <PageTitle title={leadTitle(item)} description={`Received ${receivedAt(item.createdAt)}`}>
+        {item.email && <a className="button secondary" href={`mailto:${encodeURIComponent(item.email).replace('%40', '@')}?subject=${encodeURIComponent(`Re: ${leadTitle(item)}`)}`}><Mail size={16} />Reply by email</a>}
+        {item.status === 'new' && <button type="button" className="button secondary" disabled={busy || page.loading} onClick={() => save({ status: 'read', expectedStatus: 'new' })}>Mark as read</button>}
+      </PageTitle>
       <div className="ops-detail-grid">
-        <Panel title="Message" action={<State value={item.status} />}>
-          <div className="ops-panel-form"><p className="ops-lead-message">{item.message}</p></div>
-          <dl className="ops-details"><dt>Contact</dt><dd>{item.name}</dd><dt>Email</dt><dd><a href={`mailto:${item.email}`}>{item.email}</a></dd>
-            {item.company && <><dt>Company</dt><dd>{item.company}</dd></>}
-            {item.phone && <><dt>Phone</dt><dd>{item.phone}</dd></>}<dt>Origin</dt><dd>{item.source}</dd><dt>Consent</dt><dd>{item.consent}</dd></dl>
-        </Panel>
-        <Panel title="Update enquiry"><form className="ops-form ops-panel-form" onSubmit={(event) => save(event, item)} key={item.updatedAt}>
-          <label>Status<select name="status" defaultValue={item.status}>{leadStates.map((state) => <option key={state} value={state}>{titleCase(state)}</option>)}</select></label>
-          <label>Internal note<textarea name="note" rows={4} maxLength={1000} /></label>{error && <ErrorBox>{error}</ErrorBox>}
-          <button className="button primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save update'}</button>
-        </form></Panel>
+        <div className="ops-enquiry-column">
+          <Panel title="Submitted message" subtitle={item.category} action={<State value={item.status} />}>
+            <div className="ops-panel-form"><p className="ops-lead-message">{item.message || 'No message was submitted.'}</p></div>
+          </Panel>
+          <Panel title="Enquiry history">
+            {item.history?.length ? <ol className="ops-enquiry-history">{item.history.toReversed().map((entry, index) => <li key={index}>
+              <div><strong>{titleCase(entry.action)}</strong><span>{entry.actor || 'Website'} · {receivedAt(entry.at)}</span></div>
+              {entry.note && <p>{entry.note}</p>}
+            </li>)}</ol> : <Empty title="No updates recorded" />}
+          </Panel>
+        </div>
+        <div className="ops-enquiry-column">
+          <Panel title="Contact details">
+            <dl className="ops-details">
+              {item.name && <><dt>Name</dt><dd>{item.name}</dd></>}
+              {item.email && <><dt>Email</dt><dd>{item.email}</dd></>}
+              {item.company && <><dt>Company</dt><dd>{item.company}</dd></>}
+              {item.phone && <><dt>Phone</dt><dd><a href={`tel:${item.phone.replace(/[^\d+]/g, '')}`}>{item.phone}</a></dd></>}
+              <dt>Source</dt><dd>{item.source || '—'}</dd><dt>Consent recorded</dt><dd>{receivedAt(item.consentAt)}</dd>
+            </dl>
+            {item.consent && <details className="ops-enquiry-consent"><summary>View consent text</summary><p>{item.consent}</p></details>}
+          </Panel>
+          <Panel title="Follow-up">
+            <EnquiryUpdate status={item.status} save={save} busy={busy} refreshing={page.loading} error={error} />
+          </Panel>
+        </div>
       </div>
-      <Panel title="Enquiry history"><Table headers={['Action', 'Note', 'By', 'Time']}>{item.history.toReversed().map((entry, index) => <tr key={index}>
-        <td>{titleCase(entry.action)}</td><td>{entry.note || '—'}</td><td>{entry.actor || 'Website'}</td><td>{time(entry.at)}</td></tr>)}</Table></Panel>
     </>}</PageBody>
   </>;
+}
+
+function EnquiryUpdate({ status, save, busy, refreshing, error }) {
+  const [selected, setStatus] = useState(null);
+  const [note, setNote] = useState('');
+  const nextStatus = selected ?? status;
+  const statusChanged = nextStatus !== status;
+  const memo = note.trim();
+  const disabled = busy || refreshing || (!statusChanged && !memo);
+  return <form className="ops-form ops-panel-form" onSubmit={async (event) => {
+    event.preventDefault();
+    if (!disabled && await save({ ...(statusChanged && { status: nextStatus, expectedStatus: status }), ...(memo && { note: memo }) })) {
+      setStatus(null);
+      setNote('');
+    }
+  }}>
+    <label>Status<select value={nextStatus} onChange={(event) => setStatus(event.target.value)}>{leadStates.map((state) => <option key={state} value={state}>{titleCase(state)}</option>)}</select></label>
+    <label>Internal note<textarea value={note} onChange={(event) => setNote(event.target.value)} rows={4} maxLength={1000} /></label>
+    {error && <ErrorBox>{error}</ErrorBox>}
+    <button className="button primary" type="submit" disabled={disabled}>{busy ? 'Saving…' : 'Save update'}</button>
+  </form>;
 }
 
 const PeriodSelect = ({ value, change }) => <Select label="Chart grouping" value={value} onChange={change}>
@@ -90,8 +155,8 @@ function Metric({ label, value, context }) {
   return <div className="panel ops-metric"><span>{label}</span><strong>{value}</strong><small>{context}</small></div>;
 }
 
-export function WebsiteAnalytics() {
-  const [range, setRange] = useState({ days: '30', period: 'day' });
+export function WebsiteAnalytics({ days }) {
+  const [range, setRange] = useState({ days: reportingDays.includes(days) ? days : '30', period: 'day' });
   const params = new URLSearchParams(range);
   const page = useAdminPage(`/admin/website/analytics?${params}`);
   const title = (value) => new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium' }).format(new Date(value));
@@ -144,24 +209,26 @@ export function WebsiteAnalytics() {
   </>;
 }
 
-export function Subscriptions({ id, staff }) {
-  return id ? <SubscriptionDetail id={id} staff={staff} /> : <SubscriptionList />;
+export function Subscriptions({ id, staff, query }) {
+  return id ? <SubscriptionDetail id={id} staff={staff} /> : <SubscriptionList query={query} />;
 }
 
-function SubscriptionList() {
+function SubscriptionList({ query }) {
   const [q, setQuery] = useState('');
   const [status, setStatus] = useState('');
-  const [plan, setPlan] = useState('');
+  const [plan, setPlan] = useState(query.get('plan') ?? '');
+  const [access, setAccess] = useState(['trial', 'paid'].includes(query.get('access')) ? query.get('access') : '');
   const [index, setIndex] = useState(1);
-  const page = useAdminPage(`/admin/subscriptions?${new URLSearchParams({ q, status, plan, page: index })}`);
+  const page = useAdminPage(`/admin/subscriptions?${new URLSearchParams({ q, status, plan, page: index, ...(access && { access }) })}`);
   return <>
     <PageTitle title="Subscriptions" description="Review trial access, term dates, and subscription status.">
       <a className="button secondary" href={adminPath('billing')}>Payment records</a><a className="button secondary" href={adminPath('pricing')}>Plan pricing</a>
     </PageTitle>
     <PageBody page={page}>{(data) => <Panel title="Subscription records" subtitle={`${number(data.total)} matching organizations`}>
       <div className="ops-directory-toolbar"><SearchForm label="Workspace name" query={q} commit={(value) => { setQuery(value); setIndex(1); }} />
-        <Select label="Status" value={status} onChange={(value) => { setStatus(value); setIndex(1); }}><option value="">All statuses</option>
+        <Select label="Status" value={status} onChange={(value) => { setStatus(value); setAccess(''); setIndex(1); }}><option value="">All statuses</option>
           {['trialing', 'active', 'past_due', 'cancelled'].map((item) => <option value={item} key={item}>{titleCase(item)}</option>)}</Select>
+        <Select label="Current access" value={access} onChange={(value) => { setAccess(value); setStatus(''); setIndex(1); }}><option value="">Any access</option><option value="trial">Active trials</option><option value="paid">In a paid period</option></Select>
         <Select label="Plan" value={plan} onChange={(value) => { setPlan(value); setIndex(1); }}><option value="">All plans</option>
           {['starter', 'growth', 'team'].map((item) => <option value={item} key={item}>{titleCase(item)}</option>)}</Select></div>
       <Table headers={['Organization', 'Plan', 'Status', 'Next access date', 'Billing']}>{data.rows.map((item) =>

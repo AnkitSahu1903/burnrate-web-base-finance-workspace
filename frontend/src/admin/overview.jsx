@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { ArrowUpRight, CircleAlert, CircleCheck, CreditCard, Mail, TicketPercent, Users } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Empty, PageTitle } from '../ui.jsx';
-import { adminPath, auditLabel, cash, date, number, PageBody, Panel, Select, State, time, useAdminPage } from './common.jsx';
+import { AdminLink, adminPath, auditLabel, cash, date, number, PageBody, Panel, Select, State, time, useAdminPage } from './common.jsx';
 
-function Metric({ label, value, hint }) {
-  return <div className="panel ops-metric"><span className="ops-metric-top">{label}</span>
-    <strong>{value}</strong><small>{hint}</small></div>;
+function Metric({ label, value, hint, to, request }) {
+  return <AdminLink className="panel ops-metric ops-metric-link" to={to} request={request}>
+    <span className="ops-metric-top">{label}<ArrowUpRight size={16} aria-hidden="true" /></span>
+    <strong>{value}</strong><small>{hint}</small></AdminLink>;
 }
 
 const shorten = (value) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(value));
@@ -23,6 +24,7 @@ export default function Overview({ staff }) {
   const [plan, setPlan] = useState('');
   const page = useAdminPage(`/admin/overview?${new URLSearchParams({ days, plan })}`);
   const can = (permission) => staff.permissions.includes(permission);
+  const subscriptionFilter = plan ? `&plan=${plan}` : '';
   return <>
     <PageTitle title="Operations dashboard" description="Website performance, customer activity, and service health in one place.">
       {can('billing') && <Select label="Billing plan" value={plan} onChange={setPlan}><option value="">All plans</option><option value="starter">Starter</option><option value="growth">Growth</option><option value="team">Team</option></Select>}
@@ -42,15 +44,22 @@ export default function Overview({ staff }) {
           {can('promotions') && <a className="button secondary" href={adminPath('promotions/new')}><TicketPercent size={17} /> Create promotion</a>}</div>
         </section>
         <div className="ops-metrics">
-          {can('website-analytics') && <Metric label="Public page views" value={number(site.views)} hint={`${number(site.visitors)} opted-in visitors`} />}
-          {can('leads') && <Metric label="Contact enquiries" value={number(site.enquiries)} hint={`${number(site.unread)} unread`} />}
-          {can('directory') && <Metric label="Verified users" value={number(data.users)} hint={can('activity') ? `${number(data.active7)} active over 7 days` : 'Confirmed email accounts'} />}
-          {can('directory') && <Metric label="Organizations" value={number(data.organizations)} hint={`${number(data.workspaces)} workspaces`} />}
-          {can('directory') && <Metric label="Active trials" value={number(data.trials)} hint={data.conversion == null ? 'Current trial access' : `${data.conversion}% of period trials converted`} />}
-          {can('directory') && <Metric label="Paid organizations" value={number(data.paid)} hint="Within a paid period" />}
-          {can('billing') && <Metric label="Confirmed payments" value={cash(data.payments?.amount)} hint={`${number(data.payments?.count)} payments in period`} />}
-          {!can('directory') && can('activity') && <Metric label="Active users" value={number(data.active30)} hint={`${number(data.active7)} active over 7 days`} />}
-          {!can('directory') && can('incidents') && <Metric label="Open incidents" value={number(data.openErrors)} hint="Across monitored services" />}
+          {can('website-analytics') && <Metric label="Public page views" value={number(site.views)} hint={`${number(site.visitors)} opted-in visitors`}
+            to={`analytics?days=${days}`} request={`/admin/website/analytics?days=${days}&period=day`} />}
+          {can('leads') && <Metric label="Contact enquiries" value={number(site.enquiries)} hint={`${number(site.unread)} unread across all dates`}
+            to={`leads?days=${days}`} request={`/admin/leads?days=${days}`} />}
+          {can('directory') && <Metric label="Verified users" value={number(data.users)} hint={can('activity') ? `${number(data.active7)} active over 7 days` : 'Confirmed email accounts'}
+            to="customers?view=users" request="/admin/directory?q=&page=1&view=users" />}
+          {can('directory') && <Metric label="Organizations" value={number(data.organizations)} hint={`${number(data.workspaces)} workspaces`}
+            to="customers?view=organizations" request="/admin/directory?q=&page=1&view=organizations" />}
+          {can('directory') && <Metric label="Active trials" value={number(data.trials)} hint={data.conversion == null ? 'Current trial access' : `${data.conversion}% of period trials converted`}
+            to={can('billing') ? `subscriptions?access=trial${subscriptionFilter}` : 'customers'} />}
+          {can('directory') && <Metric label="Paid organizations" value={number(data.paid)} hint="Within a paid period"
+            to={can('billing') ? `subscriptions?access=paid${subscriptionFilter}` : 'customers?view=organizations'} />}
+          {can('billing') && <Metric label="Confirmed payments" value={cash(data.payments?.amount)} hint={`${number(data.payments?.count)} payments in period`}
+            to={`billing?state=paid&days=${days}${subscriptionFilter}`} />}
+          {!can('directory') && can('activity') && <Metric label="Active users" value={number(data.active30)} hint={`${number(data.active7)} active over 7 days`} to="activity" />}
+          {!can('directory') && can('incidents') && <Metric label="Open incidents" value={number(data.openErrors)} hint="Across monitored services" to="health" />}
         </div>
         <div className="ops-quick-links" role="group" aria-label="Operations shortcuts">
           {can('directory') && <a href={adminPath('customers')}><Users size={16} strokeWidth={1.7} aria-hidden="true" />Users & workspaces<ArrowUpRight className="ops-shortcut-arrow" size={14} aria-hidden="true" /></a>}
@@ -80,8 +89,9 @@ export default function Overview({ staff }) {
             {data.alerts.length ? <div className="ops-list">{data.alerts.map((item) => <a href={adminPath(`health/${item._id}`)} key={item._id}><span><strong>{item.title}</strong><small>{item.area} · {number(item.count)} occurrences</small></span><State value={item.status} /></a>)}</div> : <Empty title="No unresolved incidents" />}
           </Panel>}
           {can('website') && <Panel title="Website publishing" action={<a className="ops-inline-link" href={adminPath('website')}>Open pages</a>}>
-            <div className="ops-list"><div><span>Published pages</span><strong>{number(site.publishedPages)}</strong></div>
-              <div><span>Draft pages</span><strong>{number(site.draftPages)}</strong></div><div><span>Active announcements</span><strong>{number(site.announcements)}</strong></div></div>
+            <div className="ops-list"><AdminLink to="website" request="/admin/website"><span>Published pages</span><strong>{number(site.publishedPages)}</strong></AdminLink>
+              <AdminLink to="website" request="/admin/website"><span>Draft pages</span><strong>{number(site.draftPages)}</strong></AdminLink>
+              <AdminLink to="announcements" request="/admin/website"><span>Active announcements</span><strong>{number(site.announcements)}</strong></AdminLink></div>
           </Panel>}
           {can('billing') && <Panel title="Recurring revenue" subtitle="Active mandate-backed contracts, before GST">
             <div className="ops-list"><div><span>Monthly recurring revenue</span><strong>{cash(site.mrr)}</strong></div>

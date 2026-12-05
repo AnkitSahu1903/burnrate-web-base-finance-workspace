@@ -119,17 +119,22 @@ test('master portal publishes CMS revisions, receives enquiries, and records opt
   assert.equal(await WebsiteVersion.countDocuments(), 1);
 
   const contact = { name: '=Demo sample', email: 'lead@example.test', subject: 'Billing question',
-    message: 'This is an isolated test enquiry.', category: 'Billing', consent: true };
+    message: `This is an isolated test enquiry.\n\n${'Second paragraph with follow-up details. '.repeat(8).trim()}`, category: 'Billing', consent: true };
   await visitor('/website/contact', { status: 400, body: { ...contact, consent: false } });
   await visitor('/website/contact', { status: 201, body: contact });
   await visitor('/website/contact', { body: contact });
   assert.equal(await ContactLead.countDocuments(), 1);
-  const list = await admin('/admin/leads?q=lead%40example.test');
+  const list = await admin('/admin/leads?q=Billing%20QUESTION&days=7&state=new');
   assert.equal(list.total, 1);
   const lead = list.items[0]._id;
+  assert.equal(list.items[0].preview, contact.message.slice(0, 180));
+  assert.equal(list.items[0].message, undefined);
   await visitor(`/admin/leads/${lead}`, { status: 401 });
-  await admin(`/admin/leads/${lead}`, { body: { status: 'qualified', note: 'Review from test' } });
+  assert.equal((await admin(`/admin/leads/${lead}`)).message, contact.message);
+  await admin(`/admin/leads/${lead}`, { body: { status: 'qualified', expectedStatus: 'new', note: 'Review from test' } });
+  await admin(`/admin/leads/${lead}`, { body: { status: 'read', expectedStatus: 'new' }, status: 409 });
   assert.equal((await admin(`/admin/leads/${lead}`)).history[1].note, 'Review from test');
+  assert.equal((await admin('/admin/leads?state=new')).total, 0);
   assert.match(await admin('/admin/leads/export', { raw: true }), /'=Demo sample/);
 
   const event = { type: 'view', visitor: randomUUID(), visit: randomUUID(), page: '/pricing', device: 'Desktop' };

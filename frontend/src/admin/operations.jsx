@@ -5,16 +5,19 @@ import { PageTitle } from '../ui.jsx';
 import { adminPath, auditLabel, cash, date, DirectoryLink, number, PageBody, Pagination, Panel, Select, State, Table, time, titleCase, useAdminPage } from './common.jsx';
 
 export function Billing({ query }) {
-  const [state, setState] = useState('');
+  const [state, setState] = useState(query.get('state') ?? '');
   const company = query.get('company') ?? '';
-  const page = useAdminPage(`/admin/billing?${new URLSearchParams({ state, company })}`);
+  const days = query.get('days') ?? '';
+  const plan = query.get('plan') ?? '';
+  const page = useAdminPage(`/admin/billing?${new URLSearchParams({ state, company, days, plan })}`);
   return <>
     <PageTitle title="Billing & payments" description="Inspect checkout, renewal, and gateway reconciliation records.">
-      {company && <a href={adminPath('billing')} className="button secondary">All customers</a>}
+      {(company || days || plan) && <a href={adminPath('billing')} className="button secondary">Clear dashboard filters</a>}
       <Select label="Payment status" value={state} onChange={setState}>
         <option value="">All statuses</option>{['open', 'pending', 'paid', 'failed', 'expired', 'cancelled'].map((status) => <option value={status} key={status}>{titleCase(status)}</option>)}
       </Select>
     </PageTitle>
+    {(days || plan) && <p className="muted">{[days && `Last ${days} days`, plan && titleCase(plan)].filter(Boolean).join(' · ')}</p>}
     <PageBody page={page}>{({ checkouts, renewals, companies, overdue }) => <>
       <div className="ops-callout"><AlertTriangle size={18} /><div><strong>{number(overdue)} older open checkouts across BurnRate</strong><p>Review open checkouts started more than 45 minutes ago.</p></div></div>
       {[['checkout', 'Package checkouts', checkouts], ['renewal', 'Recurring renewals', renewals]].map(([kind, title, rows]) => <Panel title={title} key={kind}>

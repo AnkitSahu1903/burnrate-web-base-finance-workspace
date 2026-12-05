@@ -106,6 +106,7 @@ export function registerAdminRoutes(api, { wrap, limit, origin, accountAuth }) {
   api.post('/website/legal/consent', accountAuth, limit(60_000, 20), wrap(changeLegalConsent));
   const admin = express.Router();
   api.use('/admin', admin);
+  admin.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
   admin.use((_req, _res, next) => adminEnabled() ? next() : next(missing()));
   const authLimit = limit(15 * 60_000, 12);
   const credentialLimit = limit(15 * 60_000, 8);

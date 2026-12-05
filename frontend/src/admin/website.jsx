@@ -171,7 +171,7 @@ function WebsiteEditor({ data, staff, page, mode, settings }) {
   </>;
 }
 
-export function WebsiteEditorPage({ staff, mode = 'pages' }) {
+export default function WebsiteEditorPage({ staff, mode = 'pages' }) {
   const page = useAdminPage('/admin/website');
   const settings = modes[mode];
   return <>

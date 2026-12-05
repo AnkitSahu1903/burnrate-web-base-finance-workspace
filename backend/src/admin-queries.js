@@ -25,6 +25,21 @@ function paymentScope(from) {
   return { status: 'paid', settledAt: { $gte: from } };
 }
 
+async function overviewPayments(from, plan, mode, includeAmount) {
+  const match = { ...paymentScope(from), ...plan };
+  const summary = { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$terms.amountCents' } } };
+  const [oneTime, recurring] = await Promise.all([
+    BillingUpgrade.aggregate([{ $match: { ...match, ...mode } }, summary]),
+    BillingPayment.aggregate([
+      { $match: match },
+      { $lookup: { from: BillingMandate.collection.name, localField: 'mandate', foreignField: '_id', as: 'mandate' } },
+      { $match: mode.mode ? { 'mandate.mode': mode.mode } : {} }, summary,
+    ]),
+  ]);
+  return { count: (oneTime[0]?.count ?? 0) + (recurring[0]?.count ?? 0),
+    ...(includeAmount && { amount: (oneTime[0]?.amount ?? 0) + (recurring[0]?.amount ?? 0) }) };
+}
+
 export async function adminOverview(req) {
   const days = windowDays(req.query.days);
   const from = dateFrom(days);
@@ -33,14 +48,11 @@ export async function adminOverview(req) {
   const timeline = {
     $dateToString: { date: '$at', format: '%Y-%m-%d', timezone: reportingZone() },
   };
-  const siteMetrics = await managementMetrics(req.staff, from, billingScope());
+  const mode = billingScope();
   const byRole = {
     directory: allowed(req.staff, 'directory'), activity: allowed(req.staff, 'activity'),
     billing: allowed(req.staff, 'billing'), incidents: allowed(req.staff, 'incidents'),
   };
-  const recentActivity = byRole.activity ? await ProductActivity.aggregate([
-    { $match: { at: { $gte: from } } }, { $group: { _id: timeline, actions: { $sum: 1 } } }, { $sort: { _id: 1 } },
-  ]) : [];
   const active = async (range) => {
     const results = await ProductActivity.aggregate([
       { $match: { at: { $gte: dateFrom(range) }, user: { $type: 'objectId' },
@@ -49,40 +61,32 @@ export async function adminOverview(req) {
     ]);
     return results[0]?.count ?? 0;
   };
-  const [users, organizations, workspaces, detached, results, funnel, byWeek, alerts, openErrors, first, setup] = await Promise.all([
+  const [siteMetrics, [activity], users, organizations, workspaces, detached, results, byWeek, alerts, openErrors, first, setup, payments] = await Promise.all([
+    managementMetrics(req.staff, from, mode),
+    byRole.activity ? ProductActivity.aggregate([
+      { $match: { at: { $gte: from } } }, { $facet: {
+        series: [{ $group: { _id: timeline, actions: { $sum: 1 } } }, { $sort: { _id: 1 } }],
+        funnel: [{ $group: groupCount('$type') }],
+      } },
+    ]) : [],
     byRole.directory ? User.countDocuments({ verified: true, expiresAt: null }) : null,
     byRole.directory ? Company.countDocuments({ ...scope, billingRoot: null }) : null,
     byRole.directory ? Company.countDocuments(scope) : null,
     byRole.directory ? User.countDocuments({ verified: true, trialAccount: true, company: null }) : null,
     byRole.directory ? BillingSubscription.aggregate([
-      { $match: { ...billingScope(), ...planQuery } }, { $project: { trialing: { $and: [{ $gt: ['$trialEnd', now] }, { $eq: ['$status', 'trialing'] }] },
+      { $match: { ...mode, ...planQuery } }, { $project: { trialing: { $and: [{ $gt: ['$trialEnd', now] }, { $eq: ['$status', 'trialing'] }] },
         paid: { $gt: ['$paidThrough', now] }, cohort: { $gte: ['$trialStart', from] }, converted: { $ne: [{ $ifNull: ['$paidThrough', null] }, null] } } },
       { $group: { _id: null, trials: { $sum: { $toInt: '$trialing' } }, paid: { $sum: { $toInt: '$paid' } },
         cohort: { $sum: { $toInt: '$cohort' } }, converted: { $sum: { $toInt: { $and: ['$cohort', '$converted'] } } } } },
     ]) : [],
-    byRole.activity ? ProductActivity.aggregate([{ $match: { at: { $gte: from } } }, { $group: groupCount('$type') }]) : [],
     byRole.activity ? Promise.all([active(7), active(30)]) : [],
     byRole.incidents ? Incident.find({ status: { $ne: 'resolved' } }).sort({ lastAt: -1 }).limit(4).select('title area status count lastAt severity').lean() : [],
     byRole.incidents ? Incident.countDocuments({ status: { $ne: 'resolved' } }) : null,
     byRole.activity ? ProductActivity.findOne().sort({ at: 1 }).select('at').lean() : null,
     byRole.directory ? PendingSignup.distinct('email', { expiresAt: { $gt: now } }) : [],
+    byRole.billing || byRole.activity ? overviewPayments(from, planQuery, mode, byRole.billing) : null,
   ]);
-  let payments = null;
-  if (byRole.billing || byRole.activity) {
-    const aggregate = (model, filters) => model.aggregate([{ $match: { ...paymentScope(from), ...planQuery, ...filters } },
-      { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$terms.amountCents' } } }]);
-    const [oneTime, recurring] = await Promise.all([
-      aggregate(BillingUpgrade, billingScope()),
-      BillingPayment.aggregate([
-        { $match: { ...paymentScope(from), ...planQuery } },
-        { $lookup: { from: BillingMandate.collection.name, localField: 'mandate', foreignField: '_id', as: 'mandate' } },
-        { $match: billingScope().mode ? { 'mandate.mode': billingScope().mode } : {} },
-        { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$terms.amountCents' } } },
-      ]),
-    ]);
-    payments = { count: (oneTime[0]?.count ?? 0) + (recurring[0]?.count ?? 0), amount: (oneTime[0]?.amount ?? 0) + (recurring[0]?.amount ?? 0) };
-    if (!byRole.billing) delete payments.amount;
-  }
+  const { funnel = [], series = [] } = activity ?? {};
   const activityCount = Object.fromEntries(funnel.map(({ _id, count }) => [_id, count]));
   const counts = results[0] ?? { trials: 0, paid: 0, converted: 0, cohort: 0 };
   return { days, siteMetrics, users, organizations, workspaces, incomplete: detached, pendingVerification: setup.length,
@@ -90,7 +94,7 @@ export async function adminOverview(req) {
     conversion: byRole.directory && counts.cohort ? Math.round(100 * counts.converted / counts.cohort) : null,
     active7: byWeek[0], active30: byWeek[1], payments, alerts, openErrors, first: first?.at,
     today: new Intl.DateTimeFormat('en-CA', { timeZone: reportingZone(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(now),
-    series: recentActivity.map(({ _id, actions }) => ({ date: _id, actions })),
+    series: series.map(({ _id, actions }) => ({ date: _id, actions })),
     flow: [
       { label: 'Signup requests', value: activityCount['Signup requested'] ?? 0 },
       { label: 'Emails verified', value: activityCount['Email verified'] ?? 0 },
@@ -106,15 +110,28 @@ export async function adminDirectory(query) {
   const page = pages(query.page);
   const match = search ? new RegExp(search, 'i') : null;
   const objectId = /^[a-f0-9]{24}$/i.test(query.q?.trim?.() || '') ? query.q.trim() : null;
+  if (query.view === 'users') {
+    const filter = { verified: true, expiresAt: null, ...(match && { $or: [{ email: match }, { name: match }, ...(objectId ? [{ _id: objectId }] : [])] }) };
+    const [users, total] = await Promise.all([
+      User.find(filter).select(roleFields).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * size).limit(size).lean(),
+      User.countDocuments(filter),
+    ]);
+    const ids = users.flatMap(({ company }) => company ? [company] : []);
+    const companies = ids.length ? await Company.find({ _id: { $in: ids } }).select('name').lean() : [];
+    const names = new Map(companies.map(({ _id, name }) => [String(_id), name]));
+    return { items: users.map((user) => ({ ...user, workspace: names.get(String(user.company)) })), total, page, size };
+  }
   const team = match ? await User.find({ expiresAt: null, $or: [{ email: match }, { name: match }, ...(objectId ? [{ _id: objectId }] : [])] })
     .limit(500).select(roleFields).lean() : [];
-  const filters = { ...scope, ...(match && { $or: [{ name: match }, { _id: { $in: team.flatMap(({ company }) => company ? [company] : []) } }, ...(objectId ? [{ _id: objectId }] : [])] }) };
+  const filters = { ...scope, ...(query.view === 'organizations' && { billingRoot: null }),
+    ...(match && { $or: [{ name: match }, { _id: { $in: team.flatMap(({ company }) => company ? [company] : []) } }, ...(objectId ? [{ _id: objectId }] : [])] }) };
   const [companies, total, incomplete, pending] = await Promise.all([
     Company.find(filters).select(companyFields).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * size).limit(size).lean(),
     Company.countDocuments(filters),
     User.find({ verified: true, trialAccount: true, company: null, ...(match && { $or: [{ email: match }, { name: match }, ...(objectId ? [{ _id: objectId }] : [])] }) }).select(roleFields).sort({ createdAt: -1 }).limit(10).lean(),
     PendingSignup.find({ expiresAt: { $gt: new Date() }, ...(match && { $or: [{ email: match }, { name: match }] }) }).select('email name createdAt').sort({ createdAt: -1 }).limit(10).lean(),
   ]);
+  if (!companies.length) return { items: [], total, page, size, incomplete, pending };
   const roots = companies.map(({ billingRoot, _id }) => billingRoot ?? _id);
   const companyIds = companies.map(({ _id }) => _id);
   const [subscriptions, owners, members, activity, restrictions] = await Promise.all([
@@ -158,6 +175,11 @@ export async function adminWorkspace(company, staff) {
 export async function adminBilling(query) {
   const checkoutFilter = { ...billingScope(), ...(['open', 'paid', 'expired', 'cancelled'].includes(query.state) ? { status: query.state } : {}) };
   const renewalFilter = ['queued', 'submitting', 'pending', 'paid', 'failed', 'cancelled'].includes(query.state) ? { status: query.state } : {};
+  if (['starter', 'growth', 'team'].includes(query.plan)) checkoutFilter['terms.plan'] = renewalFilter['terms.plan'] = query.plan;
+  if ([7, 30, 90, 365].includes(Number(query.days))) {
+    const field = query.state === 'paid' ? 'settledAt' : 'createdAt';
+    checkoutFilter[field] = renewalFilter[field] = { $gte: dateFrom(Number(query.days)) };
+  }
   if (query.company && /^[a-f0-9]{24}$/i.test(query.company)) {
     checkoutFilter.company = query.company;
     renewalFilter.company = query.company;

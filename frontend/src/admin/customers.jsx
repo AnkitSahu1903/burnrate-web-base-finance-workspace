@@ -9,32 +9,44 @@ function resend(page, id, type) {
     description: 'Send a new verification or invitation email to this recipient.', confirm: 'Resend email' });
 }
 
-export function Directory({ staff }) {
+export function Directory({ staff, view }) {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(1);
-  const page = useAdminPage(`/admin/directory?${new URLSearchParams({ q: query, page: index })}`);
+  const users = view === 'users';
+  const organizations = view === 'organizations';
+  const page = useAdminPage(`/admin/directory?${new URLSearchParams({ q: query, page: index, ...((users || organizations) && { view }) })}`);
   const canSupport = staff.permissions.includes('support');
   const memberAction = (id, status, label, description) => page.setAction({
     path: `/admin/users/${id}/access`, title: label, description, body: { status }, confirm: label, danger: status === 'suspend',
   });
   return <>
     <PageTitle title="Users & workspaces" description="Find a customer, check their plan, or resolve an access issue." />
+    <nav className="ops-directory-views" aria-label="Directory view">
+      {[['', 'All workspaces'], ['organizations', 'Organizations'], ['users', 'Verified users']].map(([key, label]) =>
+        <a key={key} href={adminPath(key ? `customers?view=${key}` : 'customers')} aria-current={(users || organizations ? view : '') === key ? 'page' : undefined}>{label}</a>)}
+    </nav>
     <PageBody page={page}>{(data) => <>
-      <Panel title="Workspace directory" subtitle={`${number(data.total)} matching workspaces`} action={
+      <Panel title={users ? 'Verified users' : organizations ? 'Organizations' : 'Workspace directory'} subtitle={`${number(data.total)} matching ${users ? 'users' : organizations ? 'organizations' : 'workspaces'}`} action={
         <form className="ops-search" onSubmit={(event) => { event.preventDefault(); setQuery(search.trim()); setIndex(1); }}>
-          <label><Search size={16} /><span className="sr-only">Search workspaces</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, email, or ID" /></label>
+          <label><Search size={16} /><span className="sr-only">{users ? 'Search verified users' : 'Search workspaces'}</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, email, or ID" /></label>
           <button className="button secondary" type="submit">Search</button>
         </form>
       }>
-        <Table headers={['Workspace', 'Owner', 'Plan', 'Access', 'Members', 'Last activity']}>{data.items.map((item) =>
+        {users ? <Table headers={['Account', 'Workspace', 'Role', 'Access', ...(canSupport ? ['Action'] : [])]}>{data.items.map((item) =>
+          <tr key={item._id}><td><strong>{item.name}</strong><small>{item.email}</small></td>
+            <td>{item.workspace ? <DirectoryLink id={item.company}>{item.workspace}</DirectoryLink> : '—'}</td><td>{titleCase(item.role)}</td>
+            <td><State value={item.adminSuspendedAt ? 'restricted' : 'enabled'} /></td>{canSupport && <td>
+              <button className="button secondary" type="button" onClick={() => memberAction(item._id, item.adminSuspendedAt ? 'restore' : 'suspend', item.adminSuspendedAt ? 'Restore' : 'Suspend', 'Change whether this account can sign in.')}>{item.adminSuspendedAt ? 'Restore' : 'Suspend'}</button>
+            </td>}</tr>,
+        )}</Table> : <Table headers={['Workspace', 'Owner', 'Plan', 'Access', 'Members', 'Last activity']}>{data.items.map((item) =>
           <tr key={item._id}><td><DirectoryLink id={item._id}>{item.name}</DirectoryLink><small>{item.billingRoot ? 'Additional workspace' : 'Primary workspace'}</small></td>
             <td>{item.owner?.name ?? '—'}<small>{item.owner?.email}</small></td>
             <td>{titleCase(item.subscription?.terms?.plan ?? 'legacy')}</td><td><State value={item.access} /></td><td>{number(item.members)}</td><td>{time(item.lastActive)}</td></tr>,
-        )}</Table>
+        )}</Table>}
         <Pagination data={data} setPage={setIndex} />
       </Panel>
-      <div className="ops-section-grid">
+      {!users && <div className="ops-section-grid">
         <Panel title="Pending verification" subtitle="Recent signups with an active verification request">
           <Table headers={['Account', 'Requested', ...(canSupport ? ['Action'] : [])]} empty="No pending verification requests.">{data.pending.map((item) =>
             <tr key={item._id}><td>{item.name}<small>{item.email}</small></td><td>{date(item.createdAt)}</td>
@@ -45,7 +57,7 @@ export function Directory({ staff }) {
             <tr key={item._id}><td>{item.name}<small>{item.email}</small></td><td>{date(item.createdAt)}</td>
               {canSupport && <td><button className="button secondary" type="button" onClick={() => memberAction(item._id, item.adminSuspendedAt ? 'restore' : 'suspend', item.adminSuspendedAt ? 'Restore' : 'Suspend', 'Change whether this account can sign in.')}>{item.adminSuspendedAt ? 'Restore' : 'Suspend'}</button></td>}</tr>)}</Table>
         </Panel>
-      </div>
+      </div>}
     </>}</PageBody>
   </>;
 }

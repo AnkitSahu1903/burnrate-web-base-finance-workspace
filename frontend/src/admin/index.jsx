@@ -1,18 +1,20 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Activity, Bell, ChevronRight, CircleAlert, CreditCard, FileText, Globe2, House, LayoutDashboard, Link2, LockKeyhole, LogOut, Mail, Megaphone, Menu, Package, PanelLeftClose, PanelLeftOpen, Palette, Search, ScrollText, Settings2, ShieldCheck, Tags, UserRoundPlus, Users, X } from 'lucide-react';
-import { api, useData } from '../api.js';
+import { api } from '../api.js';
 import { Avatar, Brand, ErrorBox, Modal } from '../ui.jsx';
-import { adminPath, Wait } from './common.jsx';
+import { AdminLink, adminPath, Wait } from './common.jsx';
+import { AdminDataProvider, useAdminData } from './data.jsx';
 import Overview from './overview.jsx';
 import { Directory, WorkspaceDetails } from './customers.jsx';
 import { NewPromotion, Promotions } from './promotions.jsx';
 import { ActivityPage, Audit, Billing, IncidentDetails, PaymentDetails, ServiceHealth, Settings } from './operations.jsx';
 import { InviteEnrollment, StaffAccess, StaffProfile, staffPhotoUrl, staffRole } from './staff.jsx';
-import { WebsiteEditorPage } from './website.jsx';
 import { Leads, Subscriptions, WebsiteAnalytics } from './business.jsx';
 import { AdminSecurity } from './security.jsx';
 import { LoginArtwork } from './login-art.jsx';
 import './admin.css';
+
+const WebsiteEditorPage = lazy(() => import('./website.jsx'));
 
 const groups = [
   { label: 'Overview', items: [
@@ -66,11 +68,11 @@ function NavigationSearch({ items, close }) {
 }
 
 function Notifications({ close }) {
-  const { data, loading, error } = useData('/admin/overview?days=7');
+  const { data, loading, error } = useAdminData('/admin/overview?days=7&plan=');
   return <Modal title="Operations notifications" close={close} className="ops-search-modal">
     {loading && <p role="status">Loading notifications…</p>}{error && <ErrorBox>{error}</ErrorBox>}
     {data && <div className="ops-search-results">
-      {!!data.siteMetrics?.unread && <a href={adminPath('leads')} onClick={close} className="nav-link"><Mail size={17} />{data.siteMetrics.unread} unread enquiries</a>}
+      {!!data.siteMetrics?.unread && <a href={adminPath('leads?state=new')} onClick={close} className="nav-link"><Mail size={17} />{data.siteMetrics.unread} unread enquiries</a>}
       {data.siteMetrics?.scheduled && <a href={adminPath('website')} onClick={close} className="nav-link"><FileText size={17} />Website publication scheduled</a>}
       {data.alerts.map((item) => <a href={adminPath(`health/${item._id}`)} onClick={close} className="nav-link" key={item._id}><CircleAlert size={17} />{item.title}</a>)}
       {!data.siteMetrics?.unread && !data.siteMetrics?.scheduled && !data.alerts.length && <p>No notifications requiring attention.</p>}
@@ -131,18 +133,18 @@ function Login({ preview, disabled, onLogin, initialError, singleMaster }) {
 function Content({ route, staff, navigation, updateStaff }) {
   const { section, first, second, query } = route;
   const selected = navigation.find(({ key }) => key === section);
-  if (selected?.mode) return <WebsiteEditorPage staff={staff} mode={selected.mode} />;
+  if (selected?.mode) return <Suspense fallback={<Wait message="Opening website editor…" />}><WebsiteEditorPage staff={staff} mode={selected.mode} /></Suspense>;
   if (section !== 'profile' && !selected) return <div className="panel ops-panel ops-missing"><h1>Page unavailable</h1><a className="button secondary" href={adminPath()}>Back to overview</a></div>;
   switch (section) {
-    case 'customers': return first ? <WorkspaceDetails id={first} staff={staff} /> : <Directory staff={staff} />;
+    case 'customers': return first ? <WorkspaceDetails id={first} staff={staff} /> : <Directory staff={staff} view={query.get('view')} />;
     case 'activity': return <ActivityPage staff={staff} />;
     case 'promotions': return first ? <NewPromotion id={first === 'new' ? null : first} /> : <Promotions />;
     case 'billing': return first && second ? <PaymentDetails kind={first} id={second} staff={staff} /> : <Billing query={query} />;
     case 'health': return first ? <IncidentDetails id={first} /> : <ServiceHealth />;
     case 'invitations': return <StaffAccess />;
-    case 'leads': return <Leads id={first} />;
-    case 'analytics': return <WebsiteAnalytics />;
-    case 'subscriptions': return <Subscriptions id={first} staff={staff} />;
+    case 'leads': return <Leads id={first} query={query} staff={staff} />;
+    case 'analytics': return <WebsiteAnalytics days={query.get('days')} />;
+    case 'subscriptions': return <Subscriptions id={first} staff={staff} query={query} />;
     case 'security': return <AdminSecurity staff={staff} />;
     case 'profile': return <StaffProfile staff={staff} updateStaff={updateStaff} />;
     case 'settings': return <Settings staff={staff} />;
@@ -167,8 +169,10 @@ export default function AdminApp() {
     window.addEventListener('burnrate-staff-expired', expired);
     async function boot() {
       try {
-        const result = await api('/admin/options');
-        const session = await api('/admin/session').catch((failure) => { if (failure.status !== 401) throw failure; return null; });
+        const [result, session] = await Promise.all([
+          api('/admin/options'),
+          api('/admin/session').catch((failure) => { if (![401, 404].includes(failure.status)) throw failure; return null; }),
+        ]);
         setStaff(session);
         setOptions(result);
       } catch (failure) {
@@ -196,16 +200,16 @@ export default function AdminApp() {
   const sideGroups = groups.map(({ label, items }) => ({ label, items: items.filter(visible) })).filter(({ items }) => items.length);
   const navigation = [...sideGroups.flatMap(({ items }) => items), ...shortcuts.filter(visible)];
   const active = navigation.find(({ key }) => route.section === key);
-  return <div className={`app-shell ops-shell ${collapsed ? 'ops-sidebar-collapsed' : ''}`}>
+  return <AdminDataProvider key={staff.email}><div className={`app-shell ops-shell ${collapsed ? 'ops-sidebar-collapsed' : ''}`}>
     {menu && <button className="mobile-overlay" aria-label="Close navigation" type="button" onClick={() => setMenu(false)} />}
     <aside className={`sidebar ops-sidebar ${menu ? 'sidebar-open' : ''}`}>
       <div className="side-head"><a href={adminPath()} onClick={() => setMenu(false)} aria-label="BurnRate admin dashboard"><Brand /></a>
         <button type="button" className="icon-button ops-mobile-toggle" onClick={() => setMenu(false)} aria-label="Close navigation"><X size={20} /></button></div>
       <div className="ops-workspace"><span><ShieldCheck size={17} /></span><div><strong>Admin portal</strong><small>{staff.preview ? 'Local preview' : 'Management workspace'}</small></div></div>
       <nav aria-label="Admin navigation">{sideGroups.map(({ label, items }) => <div className="ops-nav-group" key={label}>
-        <p>{label}</p>{items.map(({ key, label: itemLabel, Icon }) => <a href={adminPath(key)} title={itemLabel}
+        <p>{label}</p>{items.map(({ key, label: itemLabel, Icon, mode }) => <AdminLink to={key} request={mode ? '/admin/website' : undefined} title={itemLabel}
           className={`nav-link ${route.section === key ? 'active' : ''}`} onClick={() => setMenu(false)}
-          key={key} aria-current={route.section === key ? 'page' : undefined}><Icon size={17} strokeWidth={1.7} aria-hidden="true" /><span>{itemLabel}</span></a>)}
+          key={key} aria-current={route.section === key ? 'page' : undefined}><Icon size={17} strokeWidth={1.7} aria-hidden="true" /><span>{itemLabel}</span></AdminLink>)}
       </div>)}</nav>
       <div className="ops-sidebar-footer">
         <button type="button" className="nav-link" title="Sign out" onClick={logout}><LogOut size={17} /><span>Sign out</span></button>
@@ -232,5 +236,5 @@ export default function AdminApp() {
     </div>
     {dialog === 'search' && <NavigationSearch items={navigation} close={() => setDialog('')} />}
     {dialog === 'notifications' && <Notifications close={() => setDialog('')} />}
-  </div>;
+  </div></AdminDataProvider>;
 }
