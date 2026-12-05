@@ -109,12 +109,11 @@ function Login({ preview, disabled, onLogin, initialError, singleMaster }) {
     <main className="ops-login-main">
       <div className="ops-login-form">
         <LockKeyhole className="ops-login-icon" size={21} />
-        <h2>Sign in to BurnRate Admin</h2><p>Use your BurnRate Admin credentials and authenticator code.</p>
+        <h2>Sign in to BurnRate Admin</h2><p>Enter your admin email address and password.</p>
         {error && <ErrorBox>{error}</ErrorBox>}
         {!disabled && <form className="ops-form" onSubmit={submit}>
           <label>Email address<input type="email" name="email" autoComplete="username" placeholder="name@burnrate.in" required /></label>
           <label>Password<input type="password" name="password" autoComplete="current-password" required /></label>
-          <label>Authenticator or recovery code<input name="code" autoComplete="one-time-code" minLength={6} maxLength={16} placeholder="Code from your authenticator" required /></label>
           <button className="button primary" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         </form>}
         {preview && <div className="ops-preview-login"><strong>Local preview</strong><p>Explore with synthetic customer records.</p>

@@ -1,7 +1,7 @@
 import express from 'express';
 import { randomBytes } from 'node:crypto';
 import { staffCancelSubscription, subscriptionDetails, subscriptionDirectory } from './admin-commercial.js';
-import { beginStaffMfa, changeStaffPassword, finishStaffMfa, reauthenticate, renewRecovery, revokeSession, securityOverview } from './admin-security.js';
+import { changeStaffPassword, reauthenticate, revokeSession, securityOverview } from './admin-security.js';
 import { collectTraffic, submitLead, listLeads, leadDetail, updateLead, exportLeads, websiteAnalytics, listAssets, serveAsset, uploadAsset, legalConsentState, changeLegalConsent } from './website-operations.js';
 import { Website } from './admin-models.js';
 import { publicSite, siteId } from './site-content.js';
@@ -131,10 +131,7 @@ export function registerAdminRoutes(api, { wrap, limit, origin, accountAuth }) {
   admin.get('/profile/photo', wrap(staffPhoto));
   get('/security', 'security', securityOverview);
   admin.post('/security/session/:id/revoke', permitStaff('security'), credentialLimit, wrap((req, res) => revokeSession(req, res, audit)));
-  admin.post('/security/recovery', permitStaff('security'), credentialLimit, wrap((req, res) => renewRecovery(req, res, audit)));
   admin.post('/security/password', permitStaff('security'), credentialLimit, wrap((req, res) => changeStaffPassword(req, res, audit)));
-  admin.post('/security/mfa/start', permitStaff('security'), credentialLimit, wrap(beginStaffMfa));
-  admin.post('/security/mfa/confirm', permitStaff('security'), credentialLimit, wrap((req, res) => finishStaffMfa(req, res, audit)));
   get('/staff', 'invitations', listStaffInvites);
   post('/staff/invitations', 'invitations', async (req, res) => {
     req.reason = 'Access invitation issued';

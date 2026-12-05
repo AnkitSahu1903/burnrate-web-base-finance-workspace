@@ -7,16 +7,19 @@ export const staffRoles = ['superadmin', 'administrator', 'support', 'billing', 
 const staff = new Schema({
   name: { type: String, required: true }, email: { type: String, required: true, unique: true },
   role: { type: String, enum: staffRoles, required: true }, enabled: { type: Boolean, default: true },
-  password: { type: String, select: false }, totpSecret: { type: String, select: false },
+  password: { type: String, select: false },
+  // Keep legacy security fields mapped so updates preserve existing records.
+  totpSecret: { type: String, select: false },
   lastTotpStep: Number,
   masterSlot: { type: String, unique: true, sparse: true },
   enrolledFromInvite: id,
-  recoveryHashes: { type: [String], select: false },
+  recoveryHashes: { type: [String], select: false, default: undefined },
   photo: { type: Buffer, select: false },
   photoUpdatedAt: Date,
 }, { timestamps: true });
 const session = new Schema({ staff: { type: id, required: true, index: true }, digest: { type: String, unique: true }, expiresAt,
-  device: String, mfaPending: { type: String, select: false }, mfaCurrent: { type: String, select: false }, mfaPendingUntil: Date,
+  device: String,
+  mfaPending: { type: String, select: false }, mfaCurrent: { type: String, select: false }, mfaPendingUntil: Date,
 }, { timestamps: true });
 const campaign = new Schema({
   code: { type: String, required: true }, mode: { type: String, required: true },

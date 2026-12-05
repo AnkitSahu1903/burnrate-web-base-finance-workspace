@@ -9,7 +9,6 @@ import { Staff, PromoCampaign, ProductActivity, ServiceHeartbeat } from '../back
 import { Company, User, EmailDelivery, PendingSignup } from '../backend/src/models.js';
 import { BillingEvent, BillingSubscription, BillingUpgrade } from '../backend/src/billing-models.js';
 import { hashPassword } from '../backend/src/auth.js';
-import { seal } from '../backend/src/integration-credentials.js';
 import { captureIncident } from '../backend/src/admin-telemetry.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
@@ -54,8 +53,7 @@ const workflow = ['Transaction added', 'Transactions imported', 'Bank import com
 async function fixtures() {
   const superEmail = 'preview.superadmin@burnrate.invalid';
   await Staff.create({ email: superEmail, role: 'superadmin', masterSlot: 'primary', name: 'Master Super Admin',
-    password: await hashPassword(process.env.ADMIN_PREVIEW_PASSWORD),
-    totpSecret: seal(randomBytes(20).toString('hex'), `admin-totp:${superEmail}`) });
+    password: await hashPassword(process.env.ADMIN_PREVIEW_PASSWORD) });
   const promo = await PromoCampaign.create({ mode: 'disabled', code: 'WELCOME15', percent: 15, status: 'active', startsAt: age(8),
     endsAt: age(-16), plans: ['starter', 'growth'], totalLimit: 60, organizationLimit: 1 });
   await PromoCampaign.insertMany([

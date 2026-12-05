@@ -1,20 +1,12 @@
-import { randomBytes } from 'node:crypto';
 import mongoose from 'mongoose';
 import { PlatformSetting, Staff, StaffAudit, StaffInvite, staffRoles } from './admin-models.js';
-import { matchingTotpStep, previewEnabled, singleMaster, staffView } from './admin-auth.js';
+import { previewEnabled, singleMaster, staffView } from './admin-auth.js';
 import { digest, hashPassword, mailState, sendMail, token, tokenExpiry } from './auth.js';
 import { withRegistrationTransaction } from './database.js';
-import { seal, unseal } from './integration-credentials.js';
 import { HttpError, choice, emailAddress, profilePhoto, string } from './validation.js';
 
 const unavailable = () => new HttpError(404, 'This invitation is invalid, expired, or has already been used.');
 const conflict = (message) => new HttpError(409, message);
-
-export function base32(bytes) {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  const bits = [...bytes].map((value) => value.toString(2).padStart(8, '0')).join('');
-  return bits.match(/.{1,5}/g).map((chunk) => alphabet[parseInt(chunk.padEnd(5, '0'), 2)]).join('');
-}
 
 export async function editStaffProfile(req, res) {
   const input = req.body ?? {};
@@ -70,8 +62,6 @@ export async function sendStaffInvite(req, res, origin, audit, { bootstrap = fal
   const value = token();
   const tokenHash = digest(value);
   const expiresAt = tokenExpiry();
-  const secret = randomBytes(20).toString('hex');
-  const enrollmentSecret = seal(secret, `staff-invite:${tokenHash}`);
   const target = await withRegistrationTransaction(async (session) => {
     if (bootstrap) {
       await PlatformSetting.findOneAndUpdate({ _id: 'staff-bootstrap' }, { $set: { updatedAt: new Date() } }, { upsert: true, session });
@@ -83,7 +73,7 @@ export async function sendStaffInvite(req, res, origin, audit, { bootstrap = fal
         throw conflict('An active or invited super admin already exists. Use the admin portal for additional invitations.');
       }
     }
-    if (await Staff.exists({ email }).session(session)) throw conflict('This email already belongs to a admin account.');
+    if (await Staff.exists({ email }).session(session)) throw conflict('This email already belongs to an admin account.');
     const previous = await StaffInvite.findOne({ email }).session(session);
     if (bootstrap && once && previous && previous.delivery !== 'failed') return null;
     if (previous && previous.delivery !== 'failed' && !previous.revokedAt && previous.expiresAt > new Date()) {
@@ -91,8 +81,8 @@ export async function sendStaffInvite(req, res, origin, audit, { bootstrap = fal
       if (Date.now() - +previous.updatedAt < 30_000) throw conflict('Wait 30 seconds before resending this invitation.');
     }
     const saved = await StaffInvite.findOneAndUpdate({ email }, {
-      $set: { role, tokenHash, enrollmentSecret, expiresAt, invitedBy: req.staff.name, delivery: local ? 'sent' : 'sending', ...(local && { sentAt: new Date() }) },
-      $unset: { revokedAt: '', acceptedAt: '', ...(!local && { sentAt: '' }) },
+      $set: { role, tokenHash, expiresAt, invitedBy: req.staff.name, delivery: local ? 'sent' : 'sending', ...(local && { sentAt: new Date() }) },
+      $unset: { revokedAt: '', acceptedAt: '', enrollmentSecret: '', ...(!local && { sentAt: '' }) },
     }, { upsert: true, new: true, session });
     await audit(req, 'staff.invitation-created', saved._id, previous ? { role: previous.role, status: inviteState(previous) } : null, { email, role }, session);
     return saved;
@@ -102,7 +92,7 @@ export async function sendStaffInvite(req, res, origin, audit, { bootstrap = fal
   link.hash = `invite/${value}`;
   if (local) return res.status(201).json({ message: 'Sample invitation created. Open the local link to test enrollment.', previewLink: link.href });
   try {
-    await sendMail(email, 'Your invitation to BurnRate Admin', `You were invited to BurnRate Admin. This one-time link expires in 24 hours. Set a password and connect your authenticator at ${link.href}`, {
+    await sendMail(email, 'Your invitation to BurnRate Admin', `You were invited to BurnRate Admin. Use this one-time link to set your admin password within 24 hours: ${link.href}`, {
       kind: 'staff-invitation', idempotencyKey: `burnrate/staff-invite/${tokenHash}`,
     });
   } catch {
@@ -151,28 +141,23 @@ export async function revokeStaffInvite(req, res, audit) {
 async function findInvite(value, session = null) {
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw unavailable();
   const saved = await StaffInvite.findOne({ tokenHash: digest(value), delivery: 'sent', acceptedAt: null,
-    revokedAt: null, expiresAt: { $gt: new Date() } }).select('+tokenHash +enrollmentSecret').session(session);
-  if (!saved?.enrollmentSecret) throw unavailable();
+    revokedAt: null, expiresAt: { $gt: new Date() } }).session(session);
+  if (!saved) throw unavailable();
   return saved;
 }
 
-const inviteSecret = (saved) => unseal(saved.enrollmentSecret, `staff-invite:${saved.tokenHash}`);
-
 export async function inviteSetup(req, res) {
   const saved = await findInvite(req.body?.token);
-  res.json({ email: saved.email, role: saved.role, secret: base32(Buffer.from(inviteSecret(saved), 'hex')) });
+  res.set('Cache-Control', 'no-store').json({ email: saved.email, role: saved.role });
 }
 
 export async function acceptStaffInvite(req, res) {
-  const { token: inviteToken, code, password } = req.body ?? {};
-  const name = string(req.body?.name, 'Display name', 80);
+  const { token: inviteToken, name: displayName, password } = req.body ?? {};
   if (typeof password !== 'string' || password.length < 14 || password.length > 128) {
     throw new HttpError(400, 'Use a password between 14 and 128 characters.');
   }
   const invitation = await findInvite(inviteToken);
-  const secret = inviteSecret(invitation);
-  const step = matchingTotpStep(secret, code);
-  if (step === undefined) throw new HttpError(400, 'The authenticator code is incorrect or expired.');
+  const name = displayName === undefined ? invitation.email.split('@')[0].slice(0, 80) : string(displayName, 'Display name', 80);
   const passwordHash = await hashPassword(password);
   await withRegistrationTransaction(async (session) => {
     const item = await findInvite(inviteToken, session);
@@ -182,12 +167,8 @@ export async function acceptStaffInvite(req, res) {
     const [staff] = await Staff.create([{
       name, email: item.email, role: item.role, password: passwordHash,
       ...(isMaster && { masterSlot: 'primary' }), enrolledFromInvite: item._id,
-      totpSecret: seal(secret, `admin-totp:${item.email}`), lastTotpStep: step,
     }], { session });
-    item.acceptedAt = new Date();
-    item.tokenHash = undefined;
-    item.enrollmentSecret = undefined;
-    await item.save({ session });
+    await StaffInvite.updateOne({ _id: item._id }, { $set: { acceptedAt: new Date() }, $unset: { tokenHash: '', enrollmentSecret: '' } }, { session });
     await StaffAudit.create([{ staff: staff._id, actor: name, action: 'staff.invitation-accepted', target: String(item._id),
       after: { role: staff.role }, at: new Date() }], { session });
   });

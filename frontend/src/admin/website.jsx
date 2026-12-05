@@ -10,7 +10,6 @@ import { adminPath, date, PageBody, time, useAdminPage } from './common.jsx';
 function PublishModal({ revision, action, preview, cancel, done }) {
   const [scheduled, setScheduled] = useState('');
   const [password, setPassword] = useState('');
-  const [code, setCode] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -19,7 +18,6 @@ function PublishModal({ revision, action, preview, cancel, done }) {
     try {
       const fields = await api('/admin/website/preview-auth');
       setPassword(fields.password);
-      setCode(fields.code);
     } catch (failure) { setError(failure.message); }
   }
   async function publish(event) {
@@ -28,7 +26,7 @@ function PublishModal({ revision, action, preview, cancel, done }) {
     setError('');
     try {
       const result = await api('/admin/website/publish', { method: 'POST', body: {
-        revision, password, code, reason, ...(action.restoreVersion !== undefined && { restoreVersion: action.restoreVersion }),
+        revision, password, reason, ...(action.restoreVersion !== undefined && { restoreVersion: action.restoreVersion }),
         ...(scheduled && { publishAt: new Date(scheduled).toISOString() }), ...(action.cancelSchedule && { cancelSchedule: true }),
       } });
       done(action.cancelSchedule ? 'Scheduled publication cancelled.' : result.scheduledAt ?
@@ -36,13 +34,11 @@ function PublishModal({ revision, action, preview, cancel, done }) {
     } catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
   }
-  return <Modal title={action.title} description="Confirm your password and a fresh authenticator code to change the live website and new checkout quotes."
+  return <Modal title={action.title} description="Confirm your password to change the live website and new checkout quotes."
     close={() => { if (!busy) cancel(); }} className="ops-modal">
     <form className="ops-form" onSubmit={publish}>
       {preview && <button className="button secondary" type="button" onClick={sample}>Fill local preview credentials</button>}
       <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
-      <label>Authenticator code<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
-        value={code} onChange={(event) => setCode(event.target.value)} required /></label>
       {action.schedule && <label>Publish on<input type="datetime-local" value={scheduled} onChange={(event) => setScheduled(event.target.value)} required /></label>}
       <label>Publishing reason<textarea rows={2} value={reason} onChange={(event) => setReason(event.target.value)} minLength={4} maxLength={480} required /></label>
       {error && <ErrorBox>{error}</ErrorBox>}

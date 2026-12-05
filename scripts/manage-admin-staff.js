@@ -21,8 +21,8 @@ try {
       const current = await Staff.findOne({ masterSlot: 'primary' }).session(session);
       if (current?.email === email) return;
       if (current) throw new Error('The master account is already designated.');
-      const existing = await Staff.findOne({ email, role: 'superadmin', enabled: true }).select('+totpSecret +password').session(session);
-      if (!existing?.totpSecret || !existing.password) throw new Error('This email has no active, enrolled super administrator account.');
+      const existing = await Staff.findOne({ email, role: 'superadmin', enabled: true }).select('+password').session(session);
+      if (!existing?.password) throw new Error('This email has no active super administrator account with a password.');
       existing.masterSlot = 'primary';
       await existing.save({ session });
       await StaffSession.deleteMany({ staff: { $ne: existing._id } }, { session });

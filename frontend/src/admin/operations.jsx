@@ -138,7 +138,7 @@ export function Settings({ staff }) {
       body: { action, ...(action === 'request' && { enabled: !item.enabled }) } });
   }
   return <>
-    <PageTitle title="Platform settings" description={staff.singleMaster ? 'Change supported operational flags with password and authenticator verification.' : 'Request operational changes and review pending approvals.'} />
+    <PageTitle title="Platform settings" description={staff.singleMaster ? 'Confirm your password to change operational settings.' : 'Request operational changes and review pending approvals.'} />
     <PageBody page={page}>{(settings) => <div className="ops-section-grid">{settings.map((item) =>
       <Panel title={item.label} subtitle={item.description} key={item.key} action={<State value={item.enabled ? 'enabled' : 'paused'} />}>
         {!staff.singleMaster && item.pending?.staff && <div className="ops-callout ops-pending"><ScrollText size={18} /><div><strong>{item.pending.enabled ? 'Enable requested' : 'Pause requested'}</strong><p>{item.pending.name} · {item.pending.reason}</p></div></div>}

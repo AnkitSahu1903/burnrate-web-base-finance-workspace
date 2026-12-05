@@ -1,8 +1,6 @@
 import mongoose from 'mongoose';
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Staff, StaffAudit, StaffSession } from './admin-models.js';
 import { digest, mailState, matchPassword, sendMail, token } from './auth.js';
-import { unseal } from './integration-credentials.js';
 import { HttpError, emailAddress } from './validation.js';
 
 const cookieName = 'burnrate_staff';
@@ -54,52 +52,19 @@ export function staffView(staff) {
   return { name: staff.name, email: staff.email, role: staff.role, photoUpdatedAt: staff.photoUpdatedAt ?? null, permissions: (permissions[staff.role] ?? []).filter((capability) => allowed(staff, capability)), singleMaster: singleMaster() };
 }
 
-export function totp(secret, step) {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(step));
-  const hash = createHmac('sha1', Buffer.from(secret, 'hex')).update(counter).digest();
-  const offset = hash[hash.length - 1] & 15;
-  return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
-}
-
-export function matchingTotpStep(secret, code) {
-  if (typeof code !== 'string' || !/^\d{6}$/.test(code)) return undefined;
-  const step = Math.floor(Date.now() / 30_000);
-  return [step - 1, step, step + 1].find((candidate) =>
-    timingSafeEqual(Buffer.from(totp(secret, candidate)), Buffer.from(code)));
-}
-
-export async function verifyStaffCredentials(email, credentials, { allowRecovery = false } = {}) {
-  const password = typeof credentials?.password === 'string' ? credentials.password : '';
-  const code = credentials?.code;
-  const recovery = allowRecovery && typeof code === 'string' && /^[A-Za-z0-9_-]{16}$/.test(code);
-  if (!password.length || password.length > 128 || typeof code !== 'string' || (!/^\d{6}$/.test(code) && !recovery)) {
-    throw new HttpError(400, 'Enter your password and six-digit authenticator code.');
+export async function verifyStaffPassword(email, password) {
+  if (typeof password !== 'string' || !password.length || password.length > 128) {
+    throw new HttpError(400, 'Enter your admin password.');
   }
-  const staff = await Staff.findOne({ email, ...activeStaff() }).select('+password +totpSecret').lean();
-  const denied = () => new HttpError(401, 'Check your admin credentials and use a fresh authenticator code.');
-  if (!(await matchPassword(password, staff?.password)) || !staff?.totpSecret) throw denied();
-  if (recovery) {
-    const value = digest(code);
-    const use = await Staff.updateOne({ _id: staff._id, ...activeStaff(), password: staff.password, recoveryHashes: value },
-      { $pull: { recoveryHashes: value } });
-    if (!use.modifiedCount) throw denied();
-    return { ...staff, usedRecovery: true };
-  }
-  const matched = matchingTotpStep(unseal(staff.totpSecret, `admin-totp:${email}`), code);
-  if (matched === undefined) throw denied();
-  const use = await Staff.updateOne({
-    _id: staff._id, ...activeStaff(), password: staff.password, totpSecret: staff.totpSecret,
-    $and: [{ $or: [{ lastTotpStep: null }, { lastTotpStep: { $lt: matched } }] }],
-  }, { $set: { lastTotpStep: matched } });
-  if (!use.modifiedCount) throw denied();
+  const staff = await Staff.findOne({ email, ...activeStaff() }).select('+password').lean();
+  if (!(await matchPassword(password, staff?.password))) throw new HttpError(401, 'Check your admin email address and password.');
   return staff;
 }
 
 export async function staffLogin(req, res) {
   let staff;
   try {
-    staff = await verifyStaffCredentials(emailAddress(req.body?.email), req.body, { allowRecovery: true });
+    staff = await verifyStaffPassword(emailAddress(req.body?.email), req.body?.password);
   } catch (error) {
     if ([400, 401].includes(error.status)) await StaffAudit.create({ action: 'staff.sign-in-denied', actor: 'Admin sign-in',
       requestId: req.requestId, after: { device: staffDevice(req) }, at: new Date() });
@@ -121,11 +86,14 @@ function staffDevice(req) {
   return `${device} · ${browser}`;
 }
 export async function startStaffSession(req, res, staff) {
-  if (!await Staff.exists({ _id: staff._id, ...activeStaff() })) throw new HttpError(403, 'This account does not have portal access.');
+  const currentCredentials = staff.password ? { password: staff.password } : {};
+  if (!await Staff.exists({ _id: staff._id, ...activeStaff(), ...currentCredentials })) {
+    throw new HttpError(403, 'This account does not have portal access.');
+  }
   const value = token();
   const previous = sessionDigest(req);
   if (previous) await StaffSession.deleteOne({ digest: previous });
-  await StaffAudit.create({ staff: staff._id, actor: staff.name, action: staff.usedRecovery ? 'staff.recovery-code-used' : 'staff.sign-in', requestId: req.requestId, after: { device: staffDevice(req) }, at: new Date() });
+  await StaffAudit.create({ staff: staff._id, actor: staff.name, action: 'staff.sign-in', requestId: req.requestId, after: { device: staffDevice(req) }, at: new Date() });
   await StaffSession.create({ staff: staff._id, digest: digest(value), device: staffDevice(req), expiresAt: new Date(Date.now() + maxAge) });
   res.cookie(cookieName, value, { ...cookie(), maxAge });
   return res.json(staffView(staff));

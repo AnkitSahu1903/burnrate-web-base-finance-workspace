@@ -97,7 +97,7 @@ export function StaffAccess() {
   return <>
     <PageTitle title="Invitations" description="Invite teammates to BurnRate Admin and track who has activated their account." />
     <PageBody page={page}>{({ invites, staff, roles }) => <>
-      <Panel title="Send an invitation" subtitle="The single-use link expires in 24 hours. Invitees set a password and connect an authenticator during enrollment." className="ops-invite-panel">
+      <Panel title="Send an invitation" subtitle="Invitees have 24 hours to use the single-use link and set their password." className="ops-invite-panel">
         <form className="ops-form ops-panel-form" onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
@@ -145,12 +145,12 @@ export function InviteEnrollment({ token }) {
   }, [token]);
   async function submit(event) {
     event.preventDefault();
-    const { name, password, confirmation, code } = Object.fromEntries(new FormData(event.currentTarget));
+    const { password, confirmation } = Object.fromEntries(new FormData(event.currentTarget));
     if (password !== confirmation) return setError('The passwords do not match.');
     setBusy(true);
     setError('');
     try {
-      await api('/admin/invite/accept', { method: 'POST', body: { token, name, password, code } });
+      await api('/admin/invite/accept', { method: 'POST', body: { token, password } });
       window.history.replaceState(null, '', '/admin#invited');
       setAccepted(true);
     } catch (failure) { setError(failure.message); }
@@ -162,16 +162,12 @@ export function InviteEnrollment({ token }) {
       <ShieldCheck className="ops-login-icon" size={22} />
       <h2>{accepted ? 'Your account is ready' : 'Accept invitation'}</h2>
       {error && <ErrorBox>{error}</ErrorBox>}
-      {accepted ? <><p>Use the next code from your authenticator when you sign in.</p><a className="button primary" href="/admin">Go to sign in</a></> :
-        setup ? <><p>{setup.email} · {staffRole(setup.role)}</p>
+      {accepted ? <><p>Sign in with your email address and the password you just set.</p><a className="button primary" href="/admin">Go to sign in</a></> :
+        setup ? <><p>{staffRole(setup.role)}</p>
           <form className="ops-form" onSubmit={submit}>
-            <label>Display name<input name="name" autoComplete="name" required maxLength={80} /></label>
+            <label>Email address<input type="email" name="email" value={setup.email} autoComplete="username" readOnly /></label>
             <label>Password<input type="password" name="password" autoComplete="new-password" required minLength={14} maxLength={128} /></label>
             <label>Confirm password<input type="password" name="confirmation" autoComplete="new-password" required minLength={14} maxLength={128} /></label>
-            <div className="ops-callout ops-invite-key"><div><strong>Connect an authenticator</strong>
-              <p>Add a time-based account called BurnRate Admin. Use this setup key, then enter the six-digit code it generates.</p>
-              <code>{setup.secret}</code></div></div>
-            <label>Authenticator code<input name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required /></label>
             <button className="button primary" type="submit" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}</button>
           </form></> : !error && <Wait message="Checking your invitation…" />}
       {!accepted && <a className="ops-inline-link" href="/admin">Back to sign in</a>}

@@ -1,7 +1,7 @@
 import { Staff, Website, WebsiteVersion } from './admin-models.js';
-import { allowed, previewEnabled, totp, verifyStaffCredentials } from './admin-auth.js';
+import { allowed, previewEnabled } from './admin-auth.js';
+import { reauthenticate } from './admin-security.js';
 import { withRegistrationTransaction } from './database.js';
-import { unseal } from './integration-credentials.js';
 import { plans } from '../../shared/billing.js';
 import { defaultWebsite, websiteSections } from '../../shared/website.js';
 import { siteId, websiteFields } from './site-content.js';
@@ -87,13 +87,8 @@ export async function saveWebsiteDraft(req, res, audit) {
 }
 
 export async function publishWebsite(req, res, audit) {
-  try {
-    const staff = await verifyStaffCredentials(req.staff.email, req.body);
-    if (!allowed(staff, 'website')) throw new HttpError(403, 'Only a super admin can publish website changes.');
-  } catch (failure) {
-    if (failure.status === 401) throw new HttpError(403, failure.message, 'STAFF_REAUTH_REQUIRED');
-    throw failure;
-  }
+  const staff = await reauthenticate(req);
+  if (!allowed(staff, 'website')) throw new HttpError(403, 'Only a super admin can publish website changes.');
   const restore = req.body?.restoreVersion;
   if (restore !== undefined && (!Number.isSafeInteger(restore) || restore < 0)) {
     throw new HttpError(400, 'Choose a published version to restore.');
@@ -139,10 +134,7 @@ export async function websiteDraftPreview(_req, res) {
   res.json({ ...snapshot, cms: mergeCms(snapshot.cms), version: website?.version ?? 0 });
 }
 
-export async function websitePreviewCredentials(req, res) {
+export function websitePreviewCredentials(req, res) {
   if (!previewEnabled() || req.staff.email !== 'preview.superadmin@burnrate.invalid') throw new HttpError(404, 'Preview credentials are unavailable.');
-  const account = await Staff.findById(req.staff._id).select('+totpSecret lastTotpStep').lean();
-  const step = Math.floor(Date.now() / 30_000);
-  if (account.lastTotpStep >= step) throw new HttpError(409, 'Wait for the next authenticator code before publishing another version.');
-  res.json({ password: process.env.ADMIN_PREVIEW_PASSWORD, code: totp(unseal(account.totpSecret, `admin-totp:${req.staff.email}`), step) });
+  res.set('Cache-Control', 'no-store').json({ password: process.env.ADMIN_PREVIEW_PASSWORD });
 }

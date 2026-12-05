@@ -9,10 +9,8 @@ import { ContactLead, WebsiteTraffic } from '../src/cms-models.js';
 import { defaultCms } from '../../shared/cms.js';
 import { defaultWebsite } from '../../shared/website.js';
 import { hashPassword } from '../src/auth.js';
-import { totp } from '../src/admin-auth.js';
 import { databaseModels } from '../src/database.js';
 import { cmsFields, safeLink } from '../src/cms-validation.js';
-import { seal } from '../src/integration-credentials.js';
 
 test('structured CMS validation rejects protected links, low contrast and redirect loops', () => {
   for (const value of ['javascript:alert(1)', '//example.test', '/api/auth', '/admin', '/p/../checkout']) {
@@ -54,23 +52,19 @@ test('master portal publishes CMS revisions, receives enquiries, and records opt
   const admin = client();
   const visitor = client();
   const password = 'Local master test password 389';
-  const secret = randomBytes(20).toString('hex');
-  const testTime = Date.now();
-  t.mock.method(Date, 'now', () => testTime);
-  const currentStep = () => Math.floor(Date.now() / 30_000);
   const [primary, legacy, uninvited] = await Promise.all([
     Staff.create({ name: 'Master', email: 'master@example.test', role: 'superadmin', masterSlot: 'primary',
-      password: await hashPassword(password), totpSecret: seal(secret, 'admin-totp:master@example.test') }),
+      password: await hashPassword(password), totpSecret: 'legacy-authenticator-secret' }),
     Staff.create({ name: 'Old admin', email: 'oldadmin@example.test', role: 'superadmin',
-      password: await hashPassword(password), totpSecret: seal(secret, 'admin-totp:oldadmin@example.test') }),
+      password: await hashPassword(password) }),
     Staff.create({ name: 'Uninvited admin', email: 'uninvited@example.test', role: 'administrator',
-      password: await hashPassword(password), totpSecret: seal(secret, 'admin-totp:uninvited@example.test') }),
+      password: await hashPassword(password) }),
   ]);
   assert.ok(primary._id && legacy._id);
   await visitor('/admin/website/preview', { status: 401 });
-  await visitor('/admin/session', { status: 401, body: { email: legacy.email, password, code: totp(secret, currentStep()) } });
-  await visitor('/admin/session', { status: 401, body: { email: uninvited.email, password, code: totp(secret, currentStep()) } });
-  const signed = await admin('/admin/session', { body: { email: primary.email, password, code: totp(secret, currentStep() - 1) } });
+  await visitor('/admin/session', { status: 401, body: { email: legacy.email, password } });
+  await visitor('/admin/session', { status: 401, body: { email: uninvited.email, password } });
+  const signed = await admin('/admin/session', { body: { email: primary.email, password } });
   assert.ok(signed.singleMaster);
   assert.ok(signed.permissions.includes('invitations'));
 
@@ -106,8 +100,7 @@ test('master portal publishes CMS revisions, receives enquiries, and records opt
   assert.equal((await visitor('/website')).cms.branding.logo, '');
   assert.equal((await visitor('/billing/quote?plan=starter&billing=monthly')).terms.baseCents, 49_900);
   const schedule = new Date(Date.now() + 90_000).toISOString();
-  const cur = currentStep();
-  assert.ok((await admin('/admin/website/publish', { body: { password, code: totp(secret, cur), reason: 'Schedule the test release',
+  assert.ok((await admin('/admin/website/publish', { body: { password, reason: 'Schedule the test release',
     publishAt: schedule, revision: 1 } })).scheduledAt);
   await Website.updateOne({ _id: 'burnrate' }, { $set: { 'scheduled.at': new Date(Date.now() - 1000) } });
   const live = await visitor('/website');
@@ -146,11 +139,13 @@ test('master portal publishes CMS revisions, receives enquiries, and records opt
   assert.equal((await admin('/admin/website/analytics?days=7&period=week')).visitors[0].count, 1);
   assert.equal((await admin('/admin/overview?days=7')).siteMetrics.views, 1);
 
-  const codes = await admin('/admin/security/recovery', { body: { password, code: totp(secret, cur + 1) } });
-  assert.equal(codes.codes.length, 8);
-  const recovery = { email: primary.email, password, code: codes.codes[0] };
-  await visitor('/admin/session', { body: recovery });
-  await client()('/admin/session', { status: 401, body: recovery });
-  assert.equal((await admin('/admin/security')).recoveryCodes, 7);
+  await visitor('/admin/session', { body: { email: primary.email, password } });
+  assert.equal((await admin('/admin/security')).sessions.length, 2);
+  const replacement = 'Replacement master password 218';
+  await admin('/admin/security/password', { status: 403, body: { password: 'Wrong password', replacement } });
+  await admin('/admin/security/password', { status: 204, body: { password, replacement } });
+  await visitor('/admin/session', { status: 401 });
+  await visitor('/admin/session', { status: 401, body: { email: primary.email, password } });
+  await visitor('/admin/session', { body: { email: primary.email, password: replacement } });
   assert.equal(await StaffAudit.countDocuments({ action: 'website.published' }), 1);
 });
