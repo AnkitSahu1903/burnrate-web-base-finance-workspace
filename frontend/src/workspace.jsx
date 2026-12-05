@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, ChevronRight, CreditCard, FileText, Hourglass, LayoutGrid, LockKeyhole, LogOut, Menu, Plug, Plus, ReceiptText, Settings as SettingsIcon, Sparkles, UserRound, X } from 'lucide-react';
+import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, ChevronRight, CreditCard, FileText, Hourglass, LayoutGrid, LockKeyhole, LogOut, Menu, Plus, ReceiptText, Settings as SettingsIcon, Sparkles, UserRound, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isPlanUpgrade, planAccess, planById } from '../../shared/billing.js';
 import { paymentsHref, PlanDetails, SubscriptionBanner, SubscriptionPage } from './billing.jsx';
@@ -10,7 +10,6 @@ import { Reports } from './reports.jsx';
 import { Profile } from './profile.jsx';
 import { EntryModal, ImportModal, TransactionBreakdown, Transactions } from './transactions.jsx';
 import { BankImportModal } from './bank-review.jsx';
-import { IntegrationPage } from './integrations.jsx';
 import { AccountTabs, Avatar, Brand, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
 import { native } from './native.js';
 import { WorkspaceList, workspaceHref } from './workspaces.jsx';
@@ -25,7 +24,6 @@ const workspacePages = {
   reports: { label: 'Reports', Icon: FileText },
   settings: { label: 'Settings', Icon: SettingsIcon },
   workspaces: { label: 'Workspaces', Icon: Building2, independent: true },
-  integration: { label: 'Integrations', Icon: Plug },
   profile: { label: 'Profile', Icon: UserRound },
   billing: { label: 'Payments', Icon: CreditCard, href: paymentsHref, independent: true },
 };
@@ -64,7 +62,7 @@ function Sidebar({ company, route, mobile, setMobile, allowed, features, workspa
         <p>Workspace</p>
         <Navigation items={['overview', 'transactions', 'analytics', 'runway']} {...{ route, allowed, features }} onNavigate={close} />
         <p>Management</p>
-        <Navigation items={native || company.demo ? ['reports', 'settings'] : ['reports', 'workspaces', 'billing', 'integration', 'settings']}
+        <Navigation items={native || company.demo ? ['reports', 'settings'] : ['reports', 'workspaces', 'billing', 'settings']}
           {...{ route, allowed, features }} onNavigate={close} />
       </nav>
       {company.demo && <div className="feedback">
@@ -140,9 +138,9 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   const waitingForBilling = !accountPage && !requestedPlan && managed && billingRequest.loading && !billing;
   const route = requestedPlan ? existing ? 'overview' : 'billing' :
     (!allowed && !accountPage && !waitingForBilling) || (company.demo && requestedRoute === 'billing') ? 'profile' :
-      Object.hasOwn(workspacePages, requestedRoute) && !(native && ['workspaces', 'integration'].includes(requestedRoute)) ? requestedRoute : 'overview';
+      Object.hasOwn(workspacePages, requestedRoute) && !(native && requestedRoute === 'workspaces') ? requestedRoute : 'overview';
   const lockedRoute = allowed && growthPages.includes(route) && !features.growth;
-  const showWorkspaceData = allowed && !lockedRoute && !['billing', 'profile', 'workspaces', 'integration'].includes(route);
+  const showWorkspaceData = allowed && !lockedRoute && !['billing', 'profile', 'workspaces'].includes(route);
   const [version, changed] = useLedgerRefresh(showWorkspaceData);
   const stats = useData(showWorkspaceData ? `/analytics?months=${months}` : null, `${version}:${features.growth}`);
   const canEdit = allowed && user.role !== 'viewer';
@@ -221,7 +219,6 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     outsidePlan={Boolean(subscription?.access && !included)} requested={requestedPlan} refresh={refreshBilling} token={token}
     replace={replace} suggestedPlan={!token && isPlanUpgrade(subscription?.accessPlan, requestedPlan?.plan) ? requestedPlan.plan : null} />;
   else if (route === 'workspaces') content = <WorkspaceList {...{ company, workspaces, billing, isOwner, allowed, addWorkspace }} refresh={refreshBilling} />;
-  else if (route === 'integration') content = <IntegrationPage session={session} result={token} notice={setToast} />;
   else if (lockedRoute) content = <div className="panel panel-padding"><Empty title={workspacePages[route].label}>Included with Growth and Team.</Empty></div>;
   else if (route === 'transactions') content = <Transactions key={token ?? 'ledger'} token={token} company={company} version={version} canEdit={canEdit} open={setModal} activity={features.team} showUpgrade={showUpgrade} />;
   else if (route === 'reports') content = <Reports company={company} version={version} passwordProtection={features.team} showUpgrade={showUpgrade} />;

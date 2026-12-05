@@ -51,7 +51,6 @@ export function WorkspaceList({ company, workspaces, billing, isOwner, allowed, 
               {!item.paused && <div className="directory-actions">
                 <a className="button secondary" href={href('overview')}>{current ? 'Open overview' : 'Switch workspace'} <ArrowRight size={15} /></a>
                 <a className="text-link" href={href('settings')}>Settings</a>
-                <a className="text-link" href={href('integration')}>Integrations</a>
               </div>}
             </li>;
           })}
