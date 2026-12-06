@@ -169,8 +169,8 @@ async function databaseHealth(res) {
   res.status(503).json({ status: 'unavailable' });
 }
 
-/** @param {{ serveWeb?: boolean, streamLedger?: boolean, reportFont?: import("node:buffer").Buffer }} options */
-export function createApp({ serveWeb = true, streamLedger = true, reportFont } = {}) {
+/** @param {{ serveWeb?: boolean, streamLedger?: boolean, hostedAdmin?: boolean, hostedNative?: boolean, reportFont?: import("node:buffer").Buffer }} options */
+export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = false, hostedNative = false, reportFont } = {}) {
   const app = express();
   app.disable('x-powered-by');
   const ledgerStreams = new Map();
@@ -220,10 +220,10 @@ export function createApp({ serveWeb = true, streamLedger = true, reportFont } =
   api.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
     const supplied = req.get('origin');
-    if (process.env.BURNRATE_NATIVE_ENABLED === 'true') {
+    if (hostedNative || process.env.BURNRATE_NATIVE_ENABLED === 'true') {
       res.vary('Origin');
       if (supplied === 'capacitor://localhost' || supplied === 'https://localhost') {
-        if (isProd() && !req.secure) return next(new HttpError(403, 'Use HTTPS to connect to BurnRate.'));
+        if (isProd() && !req.secure && !hostedNative) return next(new HttpError(403, 'Use HTTPS to connect to BurnRate.'));
         req.burnrateNative = true;
         res.set({
           'Access-Control-Allow-Origin': supplied,
@@ -271,7 +271,7 @@ export function createApp({ serveWeb = true, streamLedger = true, reportFont } =
   api.post('/auth/google/setup', loginLimit, wrap(finishGoogleSetup));
   registerBillingRoutes(api, { accountAuth, wrap, limit, origin });
   registerIntegrationRoutes(api, { auth: workspaceAuth, admin, limit, origin, wrap });
-  registerAdminRoutes(api, { accountAuth, wrap, limit, origin });
+  registerAdminRoutes(api, { accountAuth, wrap, limit, origin, hostedAdmin });
   registerBankRoutes(api, { auth: workspaceAuth, editor, wrap, changed: ledgerChanged, notify: queueRunwayEmail });
   registerPlanningRoutes(api, { auth: workspaceAuth, growth: withFeature('growth'), editor, wrap, changed: ledgerChanged });
 

@@ -99,7 +99,8 @@ async function resend(req, res, origin) {
   return res.json({ message: 'Email accepted by the delivery provider.' });
 }
 
-export function registerAdminRoutes(api, { wrap, limit, origin, accountAuth }) {
+export function registerAdminRoutes(api, { wrap, limit, origin, accountAuth, hostedAdmin }) {
+  const adminAvailable = () => hostedAdmin || adminEnabled();
   api.get('/website/assets/:id', wrap(serveAsset));
   api.post('/website/events', limit(60_000, 180), wrap(collectTraffic));
   api.post('/website/contact', limit(15 * 60_000, 8), wrap(submitLead));
@@ -108,7 +109,7 @@ export function registerAdminRoutes(api, { wrap, limit, origin, accountAuth }) {
   const admin = express.Router();
   api.use('/admin', admin);
   admin.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
-  admin.use((_req, _res, next) => adminEnabled() ? next() : next(missing()));
+  admin.use((_req, _res, next) => adminAvailable() ? next() : next(missing()));
   const authLimit = limit(15 * 60_000, 12);
   const credentialLimit = limit(15 * 60_000, 8);
   const changes = limit(60_000, 45, (req) => String(req.staff?._id));
@@ -398,7 +399,7 @@ export function registerAdminRoutes(api, { wrap, limit, origin, accountAuth }) {
   });
 
   api.post('/telemetry/client', limit(60_000, 15), accountAuth, wrap(async (req, res) => {
-    if (!adminEnabled() || req.company?.demo) return res.sendStatus(204);
+    if (!adminAvailable() || req.company?.demo) return res.sendStatus(204);
     const code = req.body?.code;
     if (typeof code !== 'string' || !Object.hasOwn(clientSignals, code)) throw new HttpError(400, 'Unknown client signal.');
     const version = typeof req.body?.version === 'string' && /^[\w.-]{1,40}$/.test(req.body.version) ? req.body.version : undefined;

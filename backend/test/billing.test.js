@@ -525,10 +525,10 @@ test('Razorpay bills an immediate trial once and unlocks purchased workspaces af
 
   const edgeOrigin = 'https://burnrate-staging.supabase.co';
   const relayConfig = {
-    SUPABASE_URL: edgeOrigin, BURNRATE_WEBHOOK_ORIGIN: edgeOrigin,
+    SUPABASE_URL: edgeOrigin, BURNRATE_WEBHOOK_ORIGIN: edgeOrigin, BURNRATE_WEBHOOK_RECEIVER: 'burnrate-web-api',
     BURNRATE_WEBHOOK_PROVIDER: 'razorpay', RAZORPAY_WEBHOOK_SECRET: signingSecret,
   };
-  const edgeReceiver = '/functions/v1/burnrate-api';
+  const edgeReceiver = '/functions/v1/burnrate-web-api';
   const relay = billingWebhookRelay((key) => relayConfig[key], (destination, options) => {
     assert.equal(destination.href, edgeOrigin + edgeReceiver + '/api/billing/razorpay/webhook');
     return networkFetch(origin + destination.pathname.slice(edgeReceiver.length), options);

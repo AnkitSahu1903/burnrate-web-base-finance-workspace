@@ -30,7 +30,7 @@ try {
   if (process.env.BURNRATE_STANDBY === 'true') jobDriver = 'off';
   validateSupabaseAuth();
   if (supabaseStaffMfaEnabled()) requireCredentials();
-  validateSupabaseStorage();
+  await validateSupabaseStorage();
   const db = await connectDatabase(uri);
   billingConfig();
   await Promise.all(databaseModels.map((model) => model.init()));

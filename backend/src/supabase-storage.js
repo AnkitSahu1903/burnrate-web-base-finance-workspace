@@ -1,13 +1,32 @@
 import { createHash } from 'node:crypto';
 import { supabaseEndpoint } from './supabase-endpoint.js';
 
-export const cmsStorageEnabled = () => process.env.BURNRATE_STORAGE_CMS === 'true';
+let hostedStorage;
 
-export function validateSupabaseStorage() {
+export function configureHostedCmsStorage(projectOrigin, secretKey) {
+  hostedStorage = { origin: supabaseEndpoint(projectOrigin), secretKey };
+}
+
+const storageSecret = () => process.env.BURNRATE_SUPABASE_SECRET_KEY || hostedStorage?.secretKey;
+const storageOrigin = () => hostedStorage?.origin ?? supabaseEndpoint();
+
+export const cmsStorageEnabled = () => process.env.BURNRATE_STORAGE_CMS === 'true' ||
+  Boolean(hostedStorage && process.env.BURNRATE_STORAGE_CMS !== 'false');
+
+export async function validateSupabaseStorage({ checkBucket = false } = {}) {
   if (!cmsStorageEnabled()) return;
-  supabaseEndpoint();
-  if (!process.env.BURNRATE_SUPABASE_SECRET_KEY?.startsWith('sb_secret_')) {
+  const origin = storageOrigin();
+  const key = storageSecret();
+  if (!key?.startsWith('sb_secret_')) {
     throw new Error('Set BURNRATE_SUPABASE_SECRET_KEY in the backend runtime secret manager.');
+  }
+  if (!checkBucket) return;
+  const response = await fetch(`${origin}/storage/v1/bucket/burnrate-cms`, {
+    headers: { apikey: key }, redirect: 'error', signal: AbortSignal.timeout(4000),
+  });
+  const bucket = await response.json();
+  if (!response.ok || bucket.id !== 'burnrate-cms' || bucket.public !== false) {
+    throw new Error('BurnRate CMS requires its private Storage bucket.');
   }
 }
 
@@ -16,9 +35,9 @@ const checksum = (data) => createHash('sha256').update(data).digest('hex');
 function objectRequest(id, sha, download, options) {
   if (!/^[a-f\d]{24}$/.test(id) || !/^[a-f\d]{64}$/.test(sha)) throw new Error('Invalid CMS object identity.');
   const prefix = download ? 'object/authenticated' : 'object';
-  return fetch(`${supabaseEndpoint()}/storage/v1/${prefix}/burnrate-cms/${id}/${sha}`, {
+  return fetch(`${storageOrigin()}/storage/v1/${prefix}/burnrate-cms/${id}/${sha}`, {
     ...options, redirect: 'error', signal: AbortSignal.timeout(8_000),
-    headers: { apikey: process.env.BURNRATE_SUPABASE_SECRET_KEY, ...options?.headers },
+    headers: { apikey: storageSecret(), ...options?.headers },
   });
 }
 

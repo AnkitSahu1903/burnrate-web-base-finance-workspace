@@ -81,7 +81,8 @@ export function billingWebhookRelay(env, forward = fetch) {
         if (value) headers.set(name, value);
       }
       // The receiver verifies the same signature and owns provider deduplication.
-      const mount = origin.origin === env('SUPABASE_URL') ? '/functions/v1/burnrate-api' : '';
+      const edgeFunction = env('BURNRATE_WEBHOOK_RECEIVER') === 'burnrate-web-api' ? 'burnrate-web-api' : 'burnrate-api';
+      const mount = origin.origin === env('SUPABASE_URL') ? `/functions/v1/${edgeFunction}` : '';
       const upstream = await forward(new URL(`${mount}/api/billing/${provider}/webhook`, origin), {
         method: 'POST', headers, body: raw, redirect: 'error', signal: AbortSignal.timeout(15_000),
       });
