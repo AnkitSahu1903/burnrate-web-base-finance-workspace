@@ -1,10 +1,10 @@
 import './compat.ts';
 import { Buffer } from 'node:buffer';
 import { gunzipSync } from 'node:zlib';
-import process from 'node:process';
 import express from 'express';
 import pg from 'pg';
 import { createApp } from './source/backend/src/app.js';
+import { configuredPublicOrigin, setPublicOrigin } from './source/backend/src/app-origin.js';
 import { billingConfig } from './source/backend/src/billing-config.js';
 import { connectDatabase, databaseModels } from './source/backend/src/database.js';
 import { requireCredentials } from './source/backend/src/integration-credentials.js';
@@ -20,7 +20,7 @@ const defaultOrigins: Record<string, string> = {
     'https://burnrate-web-base-finance-workspace.vercel.app',
 };
 const publicOrigin = Deno.env.get('BURNRATE_WEB_ORIGIN') ?? defaultOrigins[projectOrigin ?? ''];
-if (publicOrigin) process.env.APP_URL = publicOrigin;
+if (publicOrigin) setPublicOrigin(publicOrigin);
 
 const app = express();
 app.disable('x-powered-by');
@@ -30,7 +30,7 @@ let initialization: Promise<unknown> | undefined;
 function initialize() {
   initialization ??= (async () => {
     const database = new URL(Deno.env.get('BURNRATE_EDGE_DATABASE_URL') ?? 'invalid:');
-    const origin = new URL(process.env.APP_URL ?? 'invalid:');
+    const origin = new URL(configuredPublicOrigin() ?? 'invalid:');
     const ca = Deno.env.get('BURNRATE_DATABASE_CA_PEM');
     if (Deno.env.get('NODE_ENV') !== 'production' || origin.protocol !== 'https:' ||
         origin.href !== origin.origin + '/' || !ca ||

@@ -1,3 +1,4 @@
+import { configuredPublicOrigin } from './app-origin.js';
 import express from 'express';
 import mongoose from 'mongoose';
 import { parse } from 'csv-parse/sync';
@@ -70,7 +71,7 @@ function limit(window, capacity, identify = (req) => req.ip) {
 }
 
 function origin(req) {
-  return new URL(process.env.APP_URL || `${req.protocol}://${req.get('host')}`).origin;
+  return new URL(configuredPublicOrigin() || `${req.protocol}://${req.get('host')}`).origin;
 }
 
 const id = (value) => {

@@ -1,3 +1,4 @@
+import { configuredPublicOrigin } from './app-origin.js';
 import { billingSelection, planById, priceTerms, validWorkspaceCount } from '../../shared/billing.js';
 import { campaignRule, invalidPromo, promoCode, quotePromo } from './admin-promotions.js';
 import { publicSite } from './site-content.js';
@@ -44,7 +45,7 @@ export function billingConfig() {
       !Number.isFinite(upiLimit) || upiLimit < 1 || !['account', 'business'].includes(trialPolicy) || methods.some((method) => !['upi', 'card', 'enach'].includes(method))) {
     throw new Error('Invalid billing configuration.');
   }
-  const liveReady = taxConfigured && process.env.APP_URL?.startsWith('https://') && process.env.BILLING_LIVE_CONFIRMED === 'true';
+  const liveReady = taxConfigured && configuredPublicOrigin()?.startsWith('https://') && process.env.BILLING_LIVE_CONFIRMED === 'true';
   const credentialsReady = Boolean(clientId && secret && (mode === 'sandbox' || liveReady));
   const paymentLinksEnabled = Boolean(razorpay && credentialsReady &&
     clientId.startsWith(mode === 'production' ? 'rzp_live_' : 'rzp_test_') && (mode === 'sandbox' || webhookSecret));

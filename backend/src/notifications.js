@@ -1,3 +1,4 @@
+import { configuredPublicOrigin } from './app-origin.js';
 import { scanCompanies } from './database.js';
 import { mailState, sendMail, token } from './auth.js';
 import { workspaceAccess } from './billing-access.js';
@@ -5,7 +6,7 @@ import { summarize } from './analytics.js';
 import { Company, User } from './models.js';
 
 const interval = 10 * 60_000;
-const canSend = () => mailState().mail && Boolean(process.env.APP_URL);
+const canSend = () => mailState().mail && Boolean(configuredPublicOrigin());
 
 export async function checkRunwayEmail(company, send = sendMail, now = new Date()) {
   if (!company?.runwayEmail || company.demo) return;
@@ -32,7 +33,7 @@ export async function checkRunwayEmail(company, send = sendMail, now = new Date(
     $or: [{ 'runwayEmailState.leaseUntil': null }, { 'runwayEmailState.leaseUntil': { $lte: now } }],
   }, { $set: { runwayEmailState: { episode, leaseUntil } } });
   if (!claimed.modifiedCount) return;
-  const link = new URL('/#runway', process.env.APP_URL || 'http://127.0.0.1:5173');
+  const link = new URL('/#runway', configuredPublicOrigin() || 'http://127.0.0.1:5173');
   if (company.billingRoot) link.searchParams.set('workspace', String(company._id));
   await send(recipient.email, 'BurnRate runway alert', `Your projected runway is below the alert threshold. Review your forecast in BurnRate.\n\n${link.href}`, {
     kind: 'runway-alert', company: company._id, idempotencyKey: `runway-${episode}-${recipient._id}`,

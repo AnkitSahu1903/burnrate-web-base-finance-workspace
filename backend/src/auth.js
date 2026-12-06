@@ -1,3 +1,4 @@
+import { configuredPublicOrigin } from './app-origin.js';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { Company, EmailDelivery, Session, User } from './models.js';
@@ -170,7 +171,7 @@ export async function sendMail(email, subject, text, { kind, company, idempotenc
 }
 
 export async function deliverLink({ email, action, value, appOrigin, company, emailStage }) {
-  const origin = process.env.APP_URL || appOrigin;
+  const origin = configuredPublicOrigin() || appOrigin;
   const link = new URL('/', origin);
   link.hash = `${action}=${value}`;
   const invitation = action === 'invite';

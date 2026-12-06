@@ -1,3 +1,4 @@
+import { configuredPublicOrigin } from './app-origin.js';
 import mongoose from 'mongoose';
 import { PlatformSetting, Staff, StaffAudit, StaffInvite, staffRoles } from './admin-models.js';
 import { previewEnabled, singleMaster, staffView } from './admin-auth.js';
@@ -106,7 +107,7 @@ export async function sendStaffInvite(req, res, origin, audit, { bootstrap = fal
 }
 
 export async function bootstrapAdminInvitation(email, { once = false } = {}) {
-  const source = process.env.APP_URL;
+  const source = configuredPublicOrigin();
   if (!source || (process.env.NODE_ENV === 'production' && !source.startsWith('https://'))) {
     throw new Error('Configure APP_URL before inviting the first super admin.');
   }

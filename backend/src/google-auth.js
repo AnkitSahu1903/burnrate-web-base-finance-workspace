@@ -1,3 +1,4 @@
+import { configuredPublicOrigin } from './app-origin.js';
 import { publicSite } from './site-content.js';
 import { requirePlatformSetting } from './admin-settings.js';
 import { createHash } from 'node:crypto';
@@ -18,9 +19,10 @@ const flowDuration = 10 * 60_000;
 const browserToken = (req) => req.headers.cookie?.match(/(?:^|;\s*)burnrate_google=([a-f0-9]{64})(?:;|$)/)?.[1];
 
 function config() {
-  const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, APP_URL } = process.env;
-  if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET || !APP_URL) return null;
-  return { clientId: GOOGLE_CLIENT_ID, secret: GOOGLE_CLIENT_SECRET, redirectUri: new URL('/api/auth/google/callback', APP_URL).href };
+  const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET } = process.env;
+  const appUrl = configuredPublicOrigin();
+  if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET || !appUrl) return null;
+  return { clientId: GOOGLE_CLIENT_ID, secret: GOOGLE_CLIENT_SECRET, redirectUri: new URL('/api/auth/google/callback', appUrl).href };
 }
 
 export const googleEnabled = () => Boolean(config());

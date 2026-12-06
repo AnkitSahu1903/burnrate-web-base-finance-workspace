@@ -1,3 +1,4 @@
+import { configuredPublicOrigin } from './app-origin.js';
 import { captureIncident, heartbeat } from './admin-telemetry.js';
 import { createHash, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
@@ -344,7 +345,7 @@ async function processNotification(id, now) {
   }
   const [subject, message] = notices[notice.type];
   const end = subscription.trialEnd ? `\nTrial ends: ${subscription.trialEnd.toISOString()} UTC.` : '';
-  await sendMail(owner.email, subject, `${message}${end}\n\n${new URL('/#profile', process.env.APP_URL).href}`,
+  await sendMail(owner.email, subject, `${message}${end}\n\n${new URL('/#profile', configuredPublicOrigin()).href}`,
     { company: company._id, kind: 'billing', idempotencyKey: `burnrate/${notice.key}` });
   await BillingNotification.updateOne({ _id: id }, { $set: { sentAt: now }, $unset: { leaseUntil: '' } });
 }
@@ -413,7 +414,7 @@ export async function runBillingCycle(now = new Date()) {
 }
 
 async function processDueNotifications(now) {
-  if (!mailState().mail || !process.env.APP_URL) return;
+  if (!mailState().mail || !configuredPublicOrigin()) return;
   const messages = await BillingNotification.find({ dueAt: { $lte: now }, sentAt: null, skippedAt: null,
     $or: [{ leaseUntil: null }, { leaseUntil: { $lte: now } }],
   }).sort({ dueAt: 1 }).limit(50).select('_id').lean();

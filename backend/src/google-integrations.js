@@ -1,3 +1,4 @@
+import { configuredPublicOrigin } from './app-origin.js';
 import { workspaceAccess } from './billing-access.js';
 import { createHash } from 'node:crypto';
 import { authenticate, digest, token } from './auth.js';
@@ -71,11 +72,12 @@ const allApps = 'all';
 const appScopes = Object.values(apps).map(({ scope }) => scopeBase + scope);
 
 function config() {
-  const { GOOGLE_WORKSPACE_CLIENT_ID, GOOGLE_WORKSPACE_CLIENT_SECRET, APP_URL } = process.env;
-  if (!GOOGLE_WORKSPACE_CLIENT_ID || !GOOGLE_WORKSPACE_CLIENT_SECRET || !APP_URL || !credentialsEnabled()) return null;
+  const { GOOGLE_WORKSPACE_CLIENT_ID, GOOGLE_WORKSPACE_CLIENT_SECRET } = process.env;
+  const appUrl = configuredPublicOrigin();
+  if (!GOOGLE_WORKSPACE_CLIENT_ID || !GOOGLE_WORKSPACE_CLIENT_SECRET || !appUrl || !credentialsEnabled()) return null;
   return {
     client: GOOGLE_WORKSPACE_CLIENT_ID, secret: GOOGLE_WORKSPACE_CLIENT_SECRET,
-    redirectUri: new URL(callbackPath, APP_URL).href,
+    redirectUri: new URL(callbackPath, appUrl).href,
   };
 }
 
