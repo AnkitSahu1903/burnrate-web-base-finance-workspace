@@ -3,6 +3,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { after, before, test } from 'node:test';
 import Razorpay from 'razorpay';
+import { billingWebhookRelay } from '../../supabase/functions/billing-webhook/relay.js';
 import { trialDuration } from '../../shared/billing.js';
 import { openTestDatabase } from '../testing/database.js';
 import { createApp } from '../src/app.js';
@@ -522,13 +523,24 @@ test('Razorpay bills an immediate trial once and unlocks purchased workspaces af
   assert.equal((await browser.request('/billing/checkout', 200, 'POST', checkoutBody)).url, checkout.url);
   assert.equal(registrationRequests, 2);
 
+  const edgeOrigin = 'https://burnrate-staging.supabase.co';
+  const relayConfig = {
+    SUPABASE_URL: edgeOrigin, BURNRATE_WEBHOOK_ORIGIN: edgeOrigin,
+    BURNRATE_WEBHOOK_PROVIDER: 'razorpay', RAZORPAY_WEBHOOK_SECRET: signingSecret,
+  };
+  const edgeReceiver = '/functions/v1/burnrate-api';
+  const relay = billingWebhookRelay((key) => relayConfig[key], (destination, options) => {
+    assert.equal(destination.href, edgeOrigin + edgeReceiver + '/api/billing/razorpay/webhook');
+    return networkFetch(origin + destination.pathname.slice(edgeReceiver.length), options);
+  });
+
   async function sendEvent(event, id, valid = true) {
     const raw = JSON.stringify(event);
     const signature = createHmac('sha256', signingSecret).update(raw).digest('hex');
-    const response = await networkFetch(origin + '/api/billing/razorpay/webhook', {
+    const response = await relay(new Request(edgeOrigin + '/functions/v1/billing-webhook/razorpay', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-razorpay-signature': signature, 'x-razorpay-event-id': id },
       body: valid ? raw : raw + ' ',
-    });
+    }));
     assert.equal(response.status, valid ? 204 : 401, await response.text());
   }
 
@@ -548,6 +560,7 @@ test('Razorpay bills an immediate trial once and unlocks purchased workspaces af
   assert.equal((await browser.request('/billing', 200)).subscription.authorized, false);
   await sendEvent(confirmed, 'evt_confirmed');
   await sendEvent(confirmed, 'evt_confirmed');
+  assert.equal(await BillingEvent.countDocuments({ key: 'razorpay:evt_confirmed' }), 1);
   assert.equal((await browser.request('/billing', 200)).subscription.paymentMethod.method, 'enach');
   const subscription = await BillingSubscription.findOne({ user: identity.user.id }).lean();
   assert.equal(subscription.provider, 'razorpay');

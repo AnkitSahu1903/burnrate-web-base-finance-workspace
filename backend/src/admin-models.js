@@ -18,7 +18,7 @@ const staff = new Schema({
   photoUpdatedAt: Date,
 }, { timestamps: true });
 const session = new Schema({ staff: { type: id, required: true, index: true }, digest: { type: String, unique: true }, expiresAt,
-  device: String,
+  device: String, supabaseAuthUser: { type: String, select: false }, supabaseFactor: { type: String, select: false },
   mfaPending: { type: String, select: false }, mfaCurrent: { type: String, select: false }, mfaPendingUntil: Date,
 }, { timestamps: true });
 const campaign = new Schema({

@@ -10,7 +10,8 @@ import { mergeCms } from '../../shared/cms.js';
 import { acceptStaffInvite, editStaffProfile, inviteSetup, listStaffInvites, revokeStaffInvite, sendStaffInvite, staffPhoto } from './admin-staff.js';
 import { getWebsite, publishWebsite, saveWebsiteDraft, websiteChanges, websitePreviewCredentials } from './admin-website.js';
 import mongoose from 'mongoose';
-import { adminEnabled, permitStaff, previewEnabled, requireStaff, staffLogin, staffLogout, staffView, singleMaster, startStaffSession } from './admin-auth.js';
+import { adminEnabled, permitStaff, previewEnabled, requireStaff, staffLogin, staffLogout, staffView, singleMaster, startStaffSession, verifyStaffAuthenticator, verifyStaffEmail } from './admin-auth.js';
+import { supabaseStaffMfaEnabled } from './supabase-auth.js';
 import { Incident, Occurrence, PlatformSetting, PromoCampaign, Staff, StaffAudit, SupportNote } from './admin-models.js';
 import { adminActivity, adminBilling, adminCampaigns, adminDirectory, adminIncidents, adminOverview, adminPaymentDetails, adminWorkspace, billingScope, companyFields, pages } from './admin-queries.js';
 import { campaignFields, campaignStatus, promoRule, quotePromo } from './admin-promotions.js';
@@ -114,8 +115,10 @@ export function registerAdminRoutes(api, { wrap, limit, origin, accountAuth }) {
   const get = (path, capability, handler) => admin.get(path, permitStaff(capability), wrap(handler));
   const post = (path, capability, handler) => admin.post(path, permitStaff(capability), changes, wrap(handler));
 
-  admin.get('/options', (req, res) => res.json({ preview: localRequest(req, origin), singleMaster: singleMaster() }));
+  admin.get('/options', (req, res) => res.json({ preview: !supabaseStaffMfaEnabled() && localRequest(req, origin), singleMaster: singleMaster() }));
   admin.post('/session', authLimit, wrap(staffLogin));
+  admin.post('/mfa/email', authLimit, wrap(verifyStaffEmail));
+  admin.post('/mfa/authenticator', authLimit, wrap(verifyStaffAuthenticator));
   admin.post('/invite/setup', limit(15 * 60_000, 30), wrap(inviteSetup));
   admin.post('/invite/accept', credentialLimit, wrap(acceptStaffInvite));
   admin.post('/preview-session', authLimit, wrap(async (req, res) => {

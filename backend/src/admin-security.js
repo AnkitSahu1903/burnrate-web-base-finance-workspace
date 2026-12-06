@@ -18,7 +18,8 @@ export async function reauthenticate(req) {
 
 export async function securityOverview(req, res) {
   const [sessions, activity] = await Promise.all([
-    StaffSession.find({ staff: req.staff._id, expiresAt: { $gt: new Date() } }).select('device createdAt expiresAt').sort({ createdAt: -1 }).limit(30).lean(),
+    StaffSession.find({ staff: req.staff._id, expiresAt: { $gt: new Date() }, mfaPendingUntil: null })
+      .select('device createdAt expiresAt').sort({ createdAt: -1 }).limit(30).lean(),
     StaffAudit.find({ $or: [{ staff: req.staff._id, action: /^staff\./ }, { action: 'staff.sign-in-denied' }] })
       .select('action at after requestId').sort({ at: -1 }).limit(35).lean(),
   ]);

@@ -9,6 +9,8 @@ import { startBillingWorker } from './billing-lifecycle.js';
 import { startForecastSnapshots } from './planning.js';
 import { startRunwayEmails } from './notifications.js';
 import { startSupabaseJobs } from './scheduled-jobs.js';
+import { supabaseStaffMfaEnabled, validateSupabaseAuth } from './supabase-auth.js';
+import { requireCredentials } from './integration-credentials.js';
 import { validateSupabaseStorage } from './supabase-storage.js';
 
 let jobDriver;
@@ -26,6 +28,8 @@ try {
     process.exit(1);
   }
   if (process.env.BURNRATE_STANDBY === 'true') jobDriver = 'off';
+  validateSupabaseAuth();
+  if (supabaseStaffMfaEnabled()) requireCredentials();
   validateSupabaseStorage();
   const db = await connectDatabase(uri);
   billingConfig();

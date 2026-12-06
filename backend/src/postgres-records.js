@@ -68,6 +68,7 @@ function columnValue(value, type) {
   if (value instanceof BSON.Int32 || value instanceof BSON.Double) value = value.value;
   if (type === 'text' && value instanceof BSON.ObjectId) return value.toHexString();
   if (type === 'text' && typeof value === 'string') return value;
+  if (type === 'uuid' && typeof value === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value)) return value;
   if (type === 'timestamp with time zone' && value instanceof Date) return value.toISOString();
   if (type === 'boolean' && typeof value === 'boolean') return value;
   if (type === 'bytea' && (value instanceof BSON.Binary || Buffer.isBuffer(value))) {

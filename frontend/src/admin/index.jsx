@@ -90,11 +90,14 @@ function Login({ preview, disabled, onLogin, initialError, singleMaster }) {
   const [error, setError] = useState(initialError ?? '');
   const [busy, setBusy] = useState(false);
   const [role, setRole] = useState('superadmin');
+  const [verification, setVerification] = useState(null);
   async function signIn(path, body) {
     setBusy(true);
     setError('');
     try {
-      onLogin(await api(path, { method: 'POST', body }));
+      const result = await api(path, { method: 'POST', body });
+      if (result.verification) setVerification(result);
+      else onLogin(result);
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -104,19 +107,33 @@ function Login({ preview, disabled, onLogin, initialError, singleMaster }) {
   function submit(event) {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(event.currentTarget));
-    void signIn('/admin/session', fields);
+    const endpoint = verification ? `/admin/mfa/${verification.verification}` : '/admin/session';
+    void signIn(endpoint, fields);
   }
   return <div className="ops-login">
     <LoginArtwork />
     <main className="ops-login-main">
       <div className="ops-login-form">
         <LockKeyhole className="ops-login-icon" size={21} />
-        <h2>Sign in to BurnRate Admin</h2><p>Enter your admin email address and password.</p>
+        <h2>Sign in to BurnRate Admin</h2>
+        <p>{verification?.verification === 'email' ? 'Enter the code sent to your admin email address.' :
+          verification ? 'Enter a code from your authenticator app.' : 'Enter your admin email address and password.'}</p>
         {error && <ErrorBox>{error}</ErrorBox>}
-        {!disabled && <form className="ops-form" onSubmit={submit}>
-          <label>Email address<input type="email" name="email" autoComplete="username" placeholder="name@burnrate.in" required /></label>
-          <label>Password<input type="password" name="password" autoComplete="current-password" required /></label>
-          <button className="button primary" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        {!disabled && <form key={verification?.verification ?? 'password'} className="ops-form" onSubmit={submit}>
+          {verification ? <>
+            {verification.setupKey && <>
+              <p>Add BurnRate Admin to your authenticator app using this setup key.</p>
+              <label>Authenticator setup key<input readOnly value={verification.setupKey} /></label>
+            </>}
+            <label>Verification code<input type="text" name="code" inputMode="numeric" autoComplete="one-time-code"
+              minLength={6} maxLength={verification.verification === 'email' ? 10 : 6} pattern="[0-9]{6,10}" required /></label>
+          </> : <>
+            <label>Email address<input type="email" name="email" autoComplete="username" placeholder="name@burnrate.in" required /></label>
+            <label>Password<input type="password" name="password" autoComplete="current-password" required /></label>
+          </>}
+          <button className="button primary" type="submit" disabled={busy}>{busy ? 'Checking…' : verification ? 'Verify code' : 'Sign in'}</button>
+          {verification && <button type="button" className="ops-inline-link" disabled={busy}
+            onClick={() => { setVerification(null); setError(''); }}>Restart sign-in</button>}
         </form>}
         {preview && <div className="ops-preview-login"><strong>Local preview</strong><p>Explore with synthetic customer records.</p>
           <label className="sr-only" htmlFor="ops-preview-role">Preview role</label><select id="ops-preview-role" value={role} onChange={(event) => setRole(event.target.value)}>

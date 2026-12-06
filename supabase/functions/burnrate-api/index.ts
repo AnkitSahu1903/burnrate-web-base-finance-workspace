@@ -101,5 +101,20 @@ app.get(mounts.map((mount) => mount + '/api/health'), (_request: unknown, respon
   if (Deno.env.get('BURNRATE_EDGE_ENABLE') !== 'true') return unavailable();
   void initialize().then(() => response.status(200).json({ status: 'ok' }), unavailable);
 });
+if (Deno.env.get('BURNRATE_EDGE_WEBHOOKS') === 'true') {
+  const webhookPaths = new Set(['/api/billing/razorpay/webhook', '/api/billing/cashfree/webhook']);
+  const { createApp } = await import('./source/backend/src/app.js');
+  const receiver = createApp({ serveWeb: false });
+  app.use(mounts, (
+    request: { method: string; path: string },
+    response: EdgeResponse,
+    next: () => void,
+  ) => {
+    response.set('Cache-Control', 'no-store');
+    if (request.method !== 'POST' || !webhookPaths.has(request.path)) return response.sendStatus(404);
+    if (Deno.env.get('BURNRATE_EDGE_ENABLE') !== 'true') return response.sendStatus(503);
+    void initialize().then(next, () => response.sendStatus(503));
+  }, receiver);
+}
 app.use((_request: unknown, response: EdgeResponse) => response.sendStatus(404));
 app.listen(8000, '0.0.0.0');

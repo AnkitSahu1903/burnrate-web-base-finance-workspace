@@ -79,6 +79,8 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
   const [passwordReset, setPasswordReset] = useState(false);
   const [unverified, setUnverified] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [emailCode, setEmailCode] = useState(false);
+  const [codeEmail, setCodeEmail] = useState('');
   const login = route === 'login';
   const register = route === 'register';
   const googleSetup = route === 'google-setup';
@@ -103,7 +105,8 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
     setBusy(true);
     try {
       const data = await api(`/auth/${action}`, { method: 'POST', body });
-      if (['login', 'verify', 'invitation', 'demo', 'google/setup'].includes(action)) onSession(data);
+      if (['login', 'verify', 'invitation', 'demo', 'google/setup', 'email-code/verify'].includes(action)) onSession(data);
+      else if (action === 'email-code/send') setCodeEmail(body.email);
       else if (action === 'reset') setPasswordReset(true);
       else if (action === 'register') setDelivery({ ...data, registration: body.trial ? null : body });
       else setDelivery(data);
@@ -125,7 +128,7 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
   }
 
   const pending = busy || opening;
-  const formAction = googleSetup ? 'google/setup' : invitation ? 'invitation' : verification ? 'verify' : route;
+  const formAction = login && emailCode ? (codeEmail ? 'email-code/verify' : 'email-code/send') : googleSetup ? 'google/setup' : invitation ? 'invitation' : verification ? 'verify' : route;
 
   const title = forgot ? 'Reset your password' : reset ? (passwordReset ? 'Password updated' : 'Choose a new password') :
     delivery || verification ? 'Verify your email' : accountSetup ? 'Create your BurnRate account' : register || googleSetup ? 'Create a workspace' : invitation ? 'Join your team' : 'Sign in to BurnRate';
@@ -184,9 +187,13 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
           }}>
             {(register || invitation || googleSetup) && <label>Full name<input name="name" defaultValue={setup.data?.name} maxLength={80} autoComplete="name" required /></label>}
             {(register || googleSetup) && !accountSetup && <div className="form-row"><label>Company name<input name="company" autoComplete="organization" maxLength={80} required /></label><label>Base currency<select name="currency" defaultValue="USD">{currencies.map((item) => <option key={item}>{item}</option>)}</select></label></div>}
-            {googleSetup ? <label>Google email<input value={setup.data.email} readOnly /></label> : !invitation && !verification && !reset && <label>Email address<input name="email" type="email" maxLength={254} autoComplete={login ? 'username' : 'email'} autoCapitalize="none" spellCheck={false} required /></label>}
+            {googleSetup ? <label>Google email<input value={setup.data.email} readOnly /></label> : !invitation && !verification && !reset && <label>Email address<input name="email" type="email" defaultValue={login && emailCode ? codeEmail : undefined} readOnly={login && emailCode && Boolean(codeEmail)} maxLength={254} autoComplete={login ? 'username' : 'email'} autoCapitalize="none" spellCheck={false} required /></label>}
             {(register || googleSetup) && <label>Phone number<input name="phone" type="tel" autoComplete="tel" maxLength={30} placeholder="+91 98765 43210" required /></label>}
-            {(!register || trialSignup) && !forgot && !googleSetup && !verifyTrial && <div className="auth-password">
+            {login && emailCode && codeEmail && <label>Email code
+              <input name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={10} pattern="[0-9]{6,10}" required />
+              <small>Enter the code sent to your email.</small>
+            </label>}
+            {(!login || !emailCode) && (!register || trialSignup) && !forgot && !googleSetup && !verifyTrial && <div className="auth-password">
               <div className="auth-password-heading"><label htmlFor="auth-password">Password</label>
                 {login && <a className="text-link" href="#forgot">Forgot password?</a>}
               </div>
@@ -197,8 +204,14 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
               {!login && <small id="password-hint">Use at least 10 characters.</small>}
             </div>}
             <button className="button primary auth-submit" type="submit" disabled={pending || registrationDisabled}>
-              {busy ? 'Please wait…' : googleSetup ? (accountSetup ? 'Continue to setup' : 'Create workspace') : verification ? submitLabels.verify : submitLabels[route]} <ArrowRight className="forward-icon" size={17} />
+              {busy ? 'Please wait…' : googleSetup ? (accountSetup ? 'Continue to setup' : 'Create workspace') : verification ? submitLabels.verify : login && emailCode && !codeEmail ? 'Send email code' : submitLabels[route]} <ArrowRight className="forward-icon" size={17} />
             </button>
+            {login && options?.supabaseOtpEnabled && <button className="text-link resend" type="button" disabled={pending} onClick={() => {
+              setEmailCode(!emailCode);
+              setCodeEmail('');
+              setError('');
+              setUnverified(false);
+            }}>{emailCode ? 'Sign in with a password' : 'Sign in with an email code'} <ArrowRight size={15} /></button>}
             {unverified && <button className="text-link resend" type="button" disabled={pending} onClick={(event) => {
               const form = event.currentTarget.form;
               if (form.reportValidity()) perform('resend', Object.fromEntries(new FormData(form)));

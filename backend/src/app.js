@@ -29,6 +29,7 @@ import { requirePlatformSetting } from './admin-settings.js';
 import { publicSite, siteForVisitors } from './site-content.js';
 import { respondToWebsite, sitemap } from './website-http.js';
 import { traceApi } from './admin-telemetry.js';
+import { sendSupabaseCode, supabaseOtpEnabled, verifySupabaseCode } from './supabase-auth.js';
 
 const wrap = (handler) => (req, res, next) => Promise.resolve().then(() => handler(req, res, next)).catch(next);
 const deny = (status, message, code) => { throw new HttpError(status, message, code); };
@@ -258,7 +259,7 @@ export function createApp({ serveWeb = true, reportFont } = {}) {
     const mail = mailState();
     res.json({ ...mail, registrationEnabled: mail.registrationEnabled && technical.registration,
       registrationMessage: technical.registration ? undefined : technical.registrationMessage, googleEnabled: googleEnabled(),
-      billingRequired: billingRequired(), trialEnrollmentEnabled: await trialEnrollmentEnabled() });
+      supabaseOtpEnabled: supabaseOtpEnabled(), billingRequired: billingRequired(), trialEnrollmentEnabled: await trialEnrollmentEnabled() });
   }));
   api.get('/auth/me', accountAuth, wrap(async (req, res) => res.json(await accountIdentity(req.company, req.user))));
   api.post('/auth/google/start', loginLimit, wrap(startGoogle));
@@ -463,6 +464,9 @@ export function createApp({ serveWeb = true, reportFont } = {}) {
     if (!company || company.demo && +company.expiresAt <= Date.now()) deny(400, 'This workspace has expired.');
     res.json(await beginSession(req, res, user, company));
   }));
+
+  api.post('/auth/email-code/send', loginLimit, deliveryLimit, wrap(sendSupabaseCode));
+  api.post('/auth/email-code/verify', loginLimit, passwordLimit, wrap(verifySupabaseCode));
 
   api.post('/auth/login', loginLimit, passwordLimit, wrap(async (req, res) => {
     const email = emailAddress(req.body.email);
