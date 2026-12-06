@@ -1,6 +1,7 @@
 import './compat.ts';
 import { Buffer } from 'node:buffer';
 import { gunzipSync } from 'node:zlib';
+import process from 'node:process';
 import express from 'express';
 import pg from 'pg';
 import { createApp } from './source/backend/src/app.js';
@@ -11,6 +12,16 @@ import { supabaseStaffMfaEnabled, validateSupabaseAuth } from './source/backend/
 import { validateSupabaseStorage } from './source/backend/src/supabase-storage.js';
 import packedReportFont from './report-font.js';
 
+const projectOrigin = Deno.env.get('SUPABASE_URL');
+const defaultOrigins: Record<string, string> = {
+  'https://idgltuhoheuxnbbynkbp.supabase.co':
+    'https://burnrate-web-base-finance-workspace-git-1c66c6-csankitsahu-1863.vercel.app',
+  'https://ynjkzoyfbbpjykurfufe.supabase.co':
+    'https://burnrate-web-base-finance-workspace.vercel.app',
+};
+const publicOrigin = Deno.env.get('BURNRATE_WEB_ORIGIN') ?? defaultOrigins[projectOrigin ?? ''];
+if (publicOrigin) process.env.APP_URL = publicOrigin;
+
 const app = express();
 app.disable('x-powered-by');
 
@@ -19,7 +30,7 @@ let initialization: Promise<unknown> | undefined;
 function initialize() {
   initialization ??= (async () => {
     const database = new URL(Deno.env.get('BURNRATE_EDGE_DATABASE_URL') ?? 'invalid:');
-    const origin = new URL(Deno.env.get('APP_URL') ?? 'invalid:');
+    const origin = new URL(process.env.APP_URL ?? 'invalid:');
     const ca = Deno.env.get('BURNRATE_DATABASE_CA_PEM');
     if (Deno.env.get('NODE_ENV') !== 'production' || origin.protocol !== 'https:' ||
         origin.href !== origin.origin + '/' || !ca ||
@@ -65,10 +76,10 @@ const mounts = ['/burnrate-web-api', '/functions/v1/burnrate-web-api'];
 
 app.use(mounts, (
   request: { path: string },
-  response: { status(code: number): { json(body: { status: string }): void }; set(name: string, value: string): void },
-  next: (route?: string) => void,
+  response: { status(code: number): { json(body: { status: string }): void }; set(name: string, value: string): void; sendStatus(code: number): void },
+  next: () => void,
 ) => {
-  if (!request.path.startsWith('/api/')) return next('router');
+  if (!request.path.startsWith('/api/')) return response.sendStatus(404);
   const unavailable = () => {
     response.set('Cache-Control', 'no-store');
     response.status(503).json({ status: 'unavailable' });
