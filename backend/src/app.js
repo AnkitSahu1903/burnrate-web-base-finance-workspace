@@ -168,8 +168,8 @@ async function databaseHealth(res) {
   res.status(503).json({ status: 'unavailable' });
 }
 
-/** @param {{ serveWeb?: boolean, reportFont?: import("node:buffer").Buffer }} options */
-export function createApp({ serveWeb = true, reportFont } = {}) {
+/** @param {{ serveWeb?: boolean, streamLedger?: boolean, reportFont?: import("node:buffer").Buffer }} options */
+export function createApp({ serveWeb = true, streamLedger = true, reportFont } = {}) {
   const app = express();
   app.disable('x-powered-by');
   const ledgerStreams = new Map();
@@ -254,6 +254,7 @@ export function createApp({ serveWeb = true, reportFont } = {}) {
 
   api.get('/health', wrap(async (_req, res) => databaseHealth(res)));
   api.get('/website', wrap(async (_req, res) => res.json(await siteForVisitors())));
+  api.get('/website/sitemap', wrap((req, res) => sitemap(req, res, origin(req))));
   api.get('/auth/options', wrap(async (_req, res) => {
     const { technical } = (await publicSite()).cms;
     const mail = mailState();
@@ -506,6 +507,7 @@ export function createApp({ serveWeb = true, reportFont } = {}) {
     if (typeof req.query.workspace === 'string') req.headers['x-burnrate-workspace'] = req.query.workspace;
     next();
   }, workspaceAuth, (req, res) => {
+    if (!streamLedger) return res.sendStatus(204);
     const company = String(req.company._id);
     const streams = ledgerStreams.get(company) ?? new Set();
     streams.add(res);

@@ -4,7 +4,10 @@ import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const path = 'supabase/functions/burnrate-api';
+const worker = 'supabase/functions/burnrate-api';
+const runtime = process.argv[3] ?? 'burnrate-api';
+if (!['burnrate-api', 'burnrate-web-api'].includes(runtime)) throw new Error('Unknown BurnRate Edge function.');
+const path = 'supabase/functions/' + runtime;
 const target = resolve(process.argv[2] ?? 'supabase-edge-build', path);
 const { dependencies } = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'));
 const packages = ['csv-parse', 'exceljs', 'express', 'mingo', 'mongoose', 'pdfkit', 'pg', 'razorpay'];
@@ -12,8 +15,9 @@ const imports = Object.fromEntries(packages.map((key) => [key, `npm:${key}@${dep
 imports['csv-parse/sync'] = imports['csv-parse'] + '/sync';
 
 await mkdir(target, { recursive: true });
-for (const file of ['index.ts', 'compat.ts', 'deno.lock']) {
-  await cp(resolve(root, path, file), resolve(target, file));
+await cp(resolve(root, path, 'index.ts'), resolve(target, 'index.ts'));
+for (const file of ['compat.ts', 'deno.lock']) {
+  await cp(resolve(root, worker, file), resolve(target, file));
 }
 for (const part of ['backend/src', 'shared']) {
   await cp(resolve(root, part), resolve(target, 'source', part), { recursive: true });
