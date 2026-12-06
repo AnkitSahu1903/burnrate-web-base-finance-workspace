@@ -2,6 +2,7 @@ import './compat.ts';
 import { createHash } from 'node:crypto';
 import express from 'express';
 import pg from 'pg';
+import { configuredPublicOrigin, setPublicOrigin } from './source/backend/src/app-origin.js';
 import { connectDatabase, databaseModels } from './source/backend/src/database.js';
 import { billingConfig } from './source/backend/src/billing-config.js';
 import { mailState } from './source/backend/src/auth.js';
@@ -14,6 +15,11 @@ interface EdgeResponse {
   sendStatus(code: number): void;
 }
 
+if (Deno.env.get('SUPABASE_URL') === 'https://ynjkzoyfbbpjykurfufe.supabase.co') {
+  const origin = Deno.env.get('BURNRATE_WEB_ORIGIN') ?? 'https://burnrate-web-base-finance-workspace.vercel.app';
+  setPublicOrigin(origin);
+}
+
 const app = express();
 app.disable('x-powered-by');
 let initialization: Promise<pg.Pool> | undefined;
@@ -23,7 +29,7 @@ function initialize() {
   initialization ??= (async () => {
 
     const connection = new URL(Deno.env.get('BURNRATE_EDGE_DATABASE_URL') ?? 'invalid:');
-    const origin = new URL(Deno.env.get('APP_URL') ?? 'invalid:');
+    const origin = new URL(configuredPublicOrigin() ?? 'invalid:');
     const ca = Deno.env.get('BURNRATE_DATABASE_CA_PEM');
     if (Deno.env.get('NODE_ENV') !== 'production' || origin.protocol !== 'https:' || origin.href !== origin.origin + '/' || !ca ||
         !['postgres:', 'postgresql:'].includes(connection.protocol) ||
