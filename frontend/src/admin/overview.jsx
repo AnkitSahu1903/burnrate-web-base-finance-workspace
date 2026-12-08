@@ -72,12 +72,11 @@ export default function Overview({ staff }) {
             {data.series.length ? <div className="ops-chart" role="img" aria-label="Area chart of tracked product actions per day">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={seriesFor(data.series, data.days, data.today)} margin={{ top: 10, right: 9, bottom: 0, left: -13 }}>
-                  <defs><linearGradient id="ops-chart-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#7962da" stopOpacity=".24" /><stop offset="100%" stopColor="#7962da" stopOpacity=".02" /></linearGradient></defs>
-                  <CartesianGrid stroke="#edeaf3" vertical={false} />
-                  <XAxis dataKey="date" tickFormatter={shorten} minTickGap={26} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#625b75' }} />
-                  <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#625b75' }} />
+                  <CartesianGrid stroke="var(--line)" vertical={false} />
+                  <XAxis dataKey="date" tickFormatter={shorten} minTickGap={26} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: 'var(--muted)' }} />
+                  <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: 'var(--muted)' }} />
                   <Tooltip labelFormatter={shorten} formatter={(value) => [number(value), 'Actions']} />
-                  <Area type="monotone" dataKey="actions" stroke="#6b50d0" strokeWidth={2.5} fill="url(#ops-chart-fill)" isAnimationActive={false} />
+                  <Area type="monotone" dataKey="actions" stroke="var(--accent)" strokeWidth={2.5} fill="var(--ops-accent-soft)" fillOpacity={0.65} isAnimationActive={false} />
                 </AreaChart>
               </ResponsiveContainer>
             </div> : <Empty title="No activity in this period">Activity appears as customers use BurnRate.</Empty>}

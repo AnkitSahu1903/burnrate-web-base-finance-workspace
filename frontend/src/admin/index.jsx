@@ -114,7 +114,6 @@ function Login({ preview, disabled, onLogin, initialError, singleMaster }) {
     <LoginArtwork />
     <main className="ops-login-main">
       <div className="ops-login-form">
-        <LockKeyhole className="ops-login-icon" size={21} />
         <h2>Sign in to BurnRate Admin</h2>
         <p>{verification?.verification === 'email' ? 'Enter the code sent to your admin email address.' :
           verification ? 'Enter a code from your authenticator app.' : 'Enter your admin email address and password.'}</p>

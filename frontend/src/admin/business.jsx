@@ -190,9 +190,11 @@ export function WebsiteAnalytics({ days }) {
         <Panel title="Website traffic" subtitle={`${date(report.start)} through ${date(report.end)}`}>
           {report.series.length > 0 ? <div className="ops-chart ops-traffic-chart" role="img" aria-label="Website page views over time"><ResponsiveContainer width="100%" height="100%">
             <LineChart data={report.series} margin={{ top: 12, right: 20, bottom: 12, left: 4 }}>
-              <CartesianGrid vertical={false} stroke="#e4e1eb" /><XAxis dataKey="_id" tickFormatter={title} minTickGap={24} fontSize={11} />
-              <YAxis allowDecimals={false} fontSize={11} /><Tooltip formatter={(value) => [number(value), 'Views']} labelFormatter={title} />
-              <Line type="monotone" dataKey="count" stroke="#5b44c4" strokeWidth={2} dot={report.series.length === 1} name="Page views" isAnimationActive={false} />
+              <CartesianGrid vertical={false} stroke="var(--line)" />
+              <XAxis dataKey="_id" tickFormatter={title} minTickGap={24} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: 'var(--muted)' }} />
+              <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: 'var(--muted)' }} />
+              <Tooltip formatter={(value) => [number(value), 'Views']} labelFormatter={title} />
+              <Line type="monotone" dataKey="count" stroke="var(--accent)" strokeWidth={2} dot={report.series.length === 1} name="Page views" isAnimationActive={false} />
             </LineChart></ResponsiveContainer></div> : <Empty title="No recorded traffic in this period">Optional website analytics starts collecting after a visitor opts in.</Empty>}
         </Panel>
         <div className="ops-section-grid">
