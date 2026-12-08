@@ -54,18 +54,24 @@
 .landing-burn-copy > h2, .landing-feature-example-inner > div > h2,
 .landing-calculator-intro > h2, .landing-faq-lead > h2, .landing-calculator-detail > div > h2,
 .landing-calculator-detail > h2, .pricing-overview h2, .pricing-comparison h2, .landing-footer-invite h2 {
-  font-family: var(--landing-display);
-  font-weight: 400;
-  letter-spacing: -.068em;
-  line-height: .97;
+  font-family: 'Manrope Variable', Manrope, sans-serif;
+  font-weight: 800;
+  letter-spacing: -.05em;
+  line-height: 1.08;
   text-wrap: balance;
 }
-.landing-hero-copy h1 { font-size: clamp(3rem, 6.4vw, 6.65rem); text-wrap: initial; }
-.landing-hero-copy h1 em { display: block; color: var(--landing-violet); }
-.landing-page-title { font-size: clamp(3rem, 7vw, 6.5rem); }
-.landing-page-title .landing-heading-accent, .landing-section-heading > h2 .landing-heading-accent,
-.landing-burn-copy > h2 .landing-heading-accent, .landing-calculator-intro > h2 .landing-heading-accent,
-.landing-faq-lead .landing-heading-accent, .pricing-overview h2 .landing-heading-accent { font-style: italic; }
+.landing-hero-copy h1 { font-size: clamp(2.35rem, 4.5vw, 5rem); }
+.landing-hero-copy h1 > em { display: block; margin-block-start: .08em; color: var(--landing-violet); }
+.landing-page-title { font-size: clamp(2.4rem, 5.5vw, 5.5rem); }
+:where(.landing-hero-copy h1, .landing-footer-invite h2) > em,
+.landing :where(h1, h2) > .landing-heading-accent:where(:not(.landing-feature *, .landing-footer-nav *, [data-design-style~="font"])) {
+  font-family: 'Playball', 'Manrope Variable', Manrope, sans-serif;
+  font-size: 1.1em;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1.1;
+  letter-spacing: 0;
+}
 .landing .landing-kicker {
   margin: 0 0 1rem;
   font-size: .875rem;
@@ -262,7 +268,7 @@
 .landing-scenario-card[data-current] { background: #ede3f4; }
 .landing-faq { background: #eee7ef; }
 .landing-faq-overview { background: transparent; }
-.landing-faq .landing-page-title { font-size: clamp(3rem, 6vw, 5.75rem); }
+.landing-faq .landing-page-title { font-size: clamp(2.4rem, 5.25vw, 5.25rem); }
 .landing-faq details { border-color: #b9a9bf; }
 .landing-faq details:first-child { border-color: #b9a9bf; }
 .landing-faq summary { min-height: 65px; }
@@ -303,7 +309,7 @@
   padding-block: clamp(2.6rem, 6vw, 5rem);
   border-bottom: 1px solid #eadcf04d;
 }
-.landing-footer-invite h2 { font-size: clamp(2.8rem, 6.65vw, 6.5rem); text-wrap: initial; }
+.landing-footer-invite h2 { font-size: clamp(2.4rem, 5.5vw, 5.5rem); }
 .landing-footer-invite h2 em { color: var(--footer-accent); }
 .landing-footer-invite p { margin-top: .8rem; color: #e4d8e9; }
 .landing-footer-invite .landing-button {
@@ -408,7 +414,7 @@
 }
 @media (max-width: 700px) {
   .landing-hero-inner { grid-template-columns: minmax(0, 1fr); gap: 1.1rem; padding-block: 3rem 1.75rem; }
-  .landing-hero-copy h1 { font-size: clamp(3rem, 10.4vw, 5rem); }
+  .landing-hero-copy h1 { font-size: clamp(2.5rem, 8.8vw, 4.5rem); }
   .runway-showcase { width: min(100%, 610px); justify-self: center; }
   .runway-showcase-stage { padding-inline: 11%; min-height: 310px; }
   .landing-capabilities { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -419,6 +425,7 @@
 }
 @media (max-width: 390px) {
   .landing-wrap { width: calc(100% - 2rem); }
+  .landing-hero-copy h1 { font-size: clamp(2.2rem, 10.7vw, 2.6rem); }
   .landing-header .brand { font-size: 1.18rem; }
   .landing-header .brand-icon { width: 30px; height: 30px; }
   .landing-header .brand-icon svg { width: 19px; height: 19px; }

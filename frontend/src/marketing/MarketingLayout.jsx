@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Menu, X } from 'lucide-react';
+import '@fontsource/playball/latin-400.css';
 import { useData } from '../api.js';
 import { assetUrl, inWindow, mergeCms, publicPagePath } from '../../../shared/cms.js';
 import { defaultWebsite } from '../../../shared/website.js';
