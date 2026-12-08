@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, CreditCard, LayoutGrid, LockKeyhole, Pencil, ReceiptText, ShieldCheck, Tag } from 'lucide-react';
 import { basePrice, discountedTerms, planById, plans, priceTerms, seatCount, trialDays, validWorkspaceCount, workspaceCount } from '../../shared/billing.js';
 import { currencies } from '../../shared/constants.js';
-import { currencyLabel, defaultCurrency } from '../../shared/finance.js';
+import { currencyOptionLabel, defaultCurrency } from '../../shared/finance.js';
 import { businessTypes, countries, industries, monthsOfYear } from '../../shared/onboarding.js';
 import { api, money, useData } from './api.js';
 import { loadRazorpay, openRazorpay } from './razorpay-checkout.js';
@@ -101,7 +101,7 @@ function CompanyStep({ draft, selection, complete }) {
     </div>
     <div className="form-row">
       <label>Country<select name="country" value={country} onChange={(event) => setCountry(event.target.value)}>{Object.entries(countries).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-      <label>Base currency<select name="currency" defaultValue={business.currency ?? defaultCurrency}>{currencies.map((currency) => <option key={currency} value={currency}>{currencyLabel(currency)}</option>)}</select></label>
+      <label>Base currency<select name="currency" defaultValue={business.currency ?? defaultCurrency}>{currencies.map((currency) => <option key={currency} value={currency}>{currencyOptionLabel(currency)}</option>)}</select></label>
     </div>
     <label>Financial year starts in<select name="financialYearStart" defaultValue={business.financialYearStart ?? 4}>
       {monthsOfYear.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}

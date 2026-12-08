@@ -7,6 +7,7 @@ export const workspaceTimeZone = (company) => company?.timeZone || (company?.cur
 export const moneyLocale = (currency) => currency === 'INR' ? 'en-IN' : 'en';
 export const defaultCurrency = 'INR';
 export const currencyLabel = (currency = defaultCurrency) => currency === 'INR' ? '₹' : currency;
+export const currencyOptionLabel = (currency) => currency === 'USD' ? 'USD — US Dollar' : currencyLabel(currency);
 
 export function moneyFormatter(currency = defaultCurrency, options) {
   return new Intl.NumberFormat(moneyLocale(currency), {

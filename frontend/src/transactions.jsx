@@ -1,7 +1,7 @@
 import { ArrowDownToLine, ChevronLeft, ChevronRight, Edit3, FileUp, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { expenseCategories, incomeCategories } from '../../shared/constants.js';
-import { currencyLabel, nonOperatingCategories } from '../../shared/finance.js';
+import { currencies, expenseCategories, incomeCategories } from '../../shared/constants.js';
+import { currencyOptionLabel, currencyLabel, nonOperatingCategories } from '../../shared/finance.js';
 import { api, cashFlowLabel, dateLabel, money, signedMoney, today, useData } from './api.js';
 import { BankAccounts } from './bank-review.jsx';
 import { CategoryIcon, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
@@ -13,7 +13,8 @@ export function Ledger({ records, currency, canEdit, open }) {
       <td><div className="table-description"><CategoryIcon category={item.category} /><span>{item.description}{item.notes && <small>{item.notes}</small>}</span></div></td>
       <td><span className="category-tag">{item.category}</span>{item.excludeFromBurn && <small className="table-note">Excluded from burn</small>}</td>
       <td className="muted nowrap">{dateLabel(item.date)}</td>
-      <td className={`numeric amount ${item.type === 'income' ? 'positive' : ''}`}>{item.type === 'income' ? '+' : '−'}{money(item.cents, currency, 2)}</td>
+      <td className={`numeric amount ${item.type === 'income' ? 'positive' : ''}`}>{item.type === 'income' ? '+' : '−'}{money(item.foreignAmount?.cents ?? item.cents, item.foreignAmount?.currency ?? currency, 2)}
+        {item.foreignAmount && <small className="table-note">{money(item.cents, currency, 2)} in workspace currency</small>}</td>
       {canEdit && <td className="table-action"><button className="icon-button" title="Edit transaction" aria-label={`Edit ${item.description}`} onClick={() => open(item)}><Edit3 size={16} /></button></td>}
     </tr>)}</tbody>
   </table></div>;
@@ -146,7 +147,7 @@ export function Transactions({ company, token, version, canEdit, open, activity 
   </>;
 }
 
-export function EntryModal({ record, company, close, complete }) {
+export function EntryModal({ record, company, multiCurrency, close, complete }) {
   const [type, setType] = useState(record?.type || 'expense');
   const [category, setCategory] = useState(record?.category || '');
   const [date, setDate] = useState(record?.date ?? today(company));
@@ -158,11 +159,30 @@ export function EntryModal({ record, company, close, complete }) {
   const automaticExclusion = nonOperatingCategories.includes(category);
   const { data: bank } = useData('/bank');
   const [account, setAccount] = useState(record?.bankAccount ?? '');
-  const closingDate = bank?.workspaceBalance === false ? bank.accounts.find(({ id }) => id === account)?.asOf :
+  const [currency, setCurrency] = useState(record?.foreignAmount?.currency ?? company.currency);
+  const [amount, setAmount] = useState(record ? ((record.foreignAmount?.cents ?? record.cents) / 100).toFixed(2) : '');
+  const [rate, setRate] = useState(record?.foreignAmount?.rate ?? '');
+  const isForeign = currency !== company.currency;
+  const currencyLocked = isForeign && !multiCurrency;
+  const selectedAccount = bank?.accounts.find(({ id }) => id === account);
+  const closingDate = bank?.workspaceBalance === false ? selectedAccount?.asOf :
     company.cashAsOf?.slice(0, 10);
   const cashImpact = closingDate && date <= closingDate ?
     `Cash on hand uses the closing balance from ${dateLabel(closingDate)}. This transaction still appears in your recorded cash movement.` :
     type === 'income' ? 'Income increases recorded cash.' : 'Expenses reduce recorded cash.';
+
+  function changeCurrency(value) {
+    if (value === currency) return;
+    setCurrency(value);
+    setAmount('');
+    setRate('');
+  }
+
+  function changeBankAccount(value) {
+    setAccount(value);
+    const selected = bank?.accounts.find(({ id }) => id === value);
+    if (selected) changeCurrency(selected.currency ?? company.currency);
+  }
 
   async function mutate(method, body) {
     setBusy(true);
@@ -179,19 +199,28 @@ export function EntryModal({ record, company, close, complete }) {
 
   return <Modal title={record ? 'Edit transaction' : 'Add transaction'} close={close}>
     {confirm ? <div className="form-stack"><p>Delete “{record.description}” from your company ledger?</p><ErrorBox>{error}</ErrorBox><div className="modal-actions"><button className="button secondary" onClick={() => setConfirm(false)}>Keep transaction</button><button className="button danger" disabled={busy} onClick={() => mutate('DELETE')}>Delete transaction</button></div></div> :
-      <form className="form-stack" onSubmit={(e) => { e.preventDefault(); mutate(record ? 'PATCH' : 'POST', { ...Object.fromEntries(new FormData(e.currentTarget)), excludeFromBurn }); }}>
+      <form className="form-stack" onSubmit={(e) => { e.preventDefault(); mutate(record ? 'PATCH' : 'POST', { ...Object.fromEntries(new FormData(e.currentTarget)), currency, excludeFromBurn }); }}>
         <div className="form-row">
           <label>Type<select name="type" value={type} onChange={(e) => { setType(e.target.value); setCategory(''); }}><option value="expense">Expense</option><option value="income">Income</option></select></label>
           <label>Category<select name="category" value={category} onChange={(e) => setCategory(e.target.value)} required><option value="">Choose category</option>{options.map((name) => <option key={name}>{name}</option>)}</select></label>
         </div>
         <label>Description<input name="description" maxLength={120} required placeholder={type === 'income' ? 'e.g. Client payment' : 'e.g. Cloud hosting'} defaultValue={record?.description} /></label>
+        {multiCurrency && <label>Currency<select value={currency} disabled={Boolean(account)} onChange={(event) => changeCurrency(event.target.value)}>
+          {currencies.map((code) => <option key={code} value={code}>{currencyOptionLabel(code)}</option>)}
+        </select>{account && <small>Uses the selected bank account’s currency.</small>}</label>}
         <div className="form-row">
-          <label>Amount ({currencyLabel(company.currency)})<input type="number" name="amount" min="0.01" max="999999999999.99" step="0.01" required placeholder="0.00" defaultValue={record ? (record.cents / 100).toFixed(2) : ''} /></label>
+          <label>Amount ({currencyLabel(currency)})<input type="number" name="amount" min="0.01" max="999999999999.99" step="0.01" required placeholder="0.00" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
           <label>Date<input type="date" name="date" min="1900-01-01" max={today(company)} value={date} onChange={(event) => setDate(event.target.value)} required /></label>
         </div>
-        {bank?.accounts.length > 0 && <label>Bank account<select name="bankAccount" value={account} onChange={(event) => setAccount(event.target.value)}>
-          <option value="">Unassigned</option>{bank.accounts.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        {bank?.accounts.length > 0 && <label>Bank account<select name="bankAccount" value={account} onChange={(event) => changeBankAccount(event.target.value)}>
+          <option value="">Unassigned</option>{bank.accounts.map(({ id, name, currency: accountCurrency = company.currency }) =>
+            <option key={id} value={id} disabled={!multiCurrency && accountCurrency !== company.currency}>{name}{accountCurrency !== company.currency ? ` (${accountCurrency})` : ''}</option>)}
         </select></label>}
+        {isForeign && <label>Exchange rate<input type="number" name="exchangeRate" min="0.00000001" max="99999999.99999999" step="0.00000001"
+          value={rate} onChange={(event) => setRate(event.target.value)} required />
+          <small>Enter how many {company.currency} equal 1 {currency} on the transaction date.</small>
+        </label>}
+        {currencyLocked && <p>Editing a foreign-currency transaction requires Team.</p>}
         {date && <p>{cashImpact}</p>}
         <label className="checkbox-label"><input type="checkbox" checked={excludeFromBurn || automaticExclusion} disabled={automaticExclusion} onChange={(event) => setExcludeFromBurn(event.target.checked)} /> Exclude from operating burn and runway</label>
         {automaticExclusion && <p>This category counts toward cash movement and is excluded from operating burn and runway.</p>}
@@ -200,13 +229,13 @@ export function EntryModal({ record, company, close, complete }) {
         <ErrorBox>{error}</ErrorBox>
         <div className="modal-actions">{record && <button className="button text-danger" type="button" onClick={() => setConfirm(true)}><Trash2 size={16} /> Delete</button>}
           <button className="button secondary" type="button" onClick={close}>Cancel</button>
-          <button className="button primary" disabled={busy}>{busy ? 'Saving…' : 'Save transaction'}</button>
+          <button className="button primary" disabled={busy || currencyLocked || Boolean(account && !bank)}>{busy ? 'Saving…' : 'Save transaction'}</button>
         </div>
       </form>}
   </Modal>;
 }
 
-export function ImportModal({ close, complete }) {
+export function ImportModal({ multiCurrency, close, complete }) {
   const [file, setFile] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -226,11 +255,11 @@ export function ImportModal({ close, complete }) {
       setBusy(false);
     }
   }
-  return <Modal title="Import transactions" description="Upload a UTF-8 CSV with up to 1,000 records in your workspace currency." close={close}>
+  return <Modal title="Import transactions" description={multiCurrency ? 'Upload a UTF-8 CSV with up to 1,000 records.' : 'Upload a UTF-8 CSV with up to 1,000 records in your workspace currency.'} close={close}>
     <form className="form-stack" onSubmit={submit}>
       <a className="button secondary template-link" href="/burnrate-template.csv" download><ArrowDownToLine size={16} /> Download CSV template</a>
       <label className="upload-field">CSV file<input type="file" accept=".csv,text/csv" onChange={(e) => setFile(e.target.files?.[0])} required /></label>
-      <p className="form-note">Use description, category, date, and amount. Optional columns are type, notes, and excludeFromBurn. Repeated rows are kept. Re-uploading the same file skips rows already imported.</p>
+      <p className="form-note">Use description, category, date, and amount. Optional columns are type, notes, and excludeFromBurn.{multiCurrency && ' Include currency and exchangeRate for amounts outside the workspace currency.'} Repeated rows are kept. Re-uploading the same file skips rows already imported.</p>
       <label className="checkbox-label"><input type="checkbox" checked={newBatch} onChange={(event) => setNewBatch(event.target.checked)} /> Import as a new batch if this file represents separate payments</label>
       <ErrorBox>{error}</ErrorBox>
       <div className="modal-actions"><button type="button" className="button secondary" onClick={close}>Cancel</button><button className="button primary" disabled={busy}>{busy ? 'Importing…' : 'Import CSV'}</button></div>

@@ -1,4 +1,4 @@
-import { expenseCategories, incomeCategories } from '../../shared/constants.js';
+import { currencies, expenseCategories, incomeCategories } from '../../shared/constants.js';
 import { businessDay, nonOperatingCategories } from '../../shared/finance.js';
 
 export class HttpError extends Error {
@@ -72,7 +72,35 @@ export function dateValue(input) {
   return date;
 }
 
-export function entryFields(input, company) {
+export function currencyAmount(amount, currencyInput, rateInput, baseCurrency, multiCurrency, options) {
+  const currency = currencyInput == null || currencyInput === '' ? baseCurrency : choice(currencyInput, currencies, 'currency');
+  if (currency !== baseCurrency && !multiCurrency) {
+    throw new HttpError(403, 'Multiple currencies require the Team plan.', 'PLAN_FEATURE_REQUIRED');
+  }
+  const originalCents = cents(amount, options);
+  if (currency === baseCurrency) {
+    if (rateInput != null && rateInput !== '') invalid('An exchange rate is only used for amounts in another currency.');
+    return { cents: originalCents };
+  }
+
+  const match = /^(\d{1,8})(?:\.(\d{1,8}))?$/.exec(String(rateInput ?? '').trim());
+  if (!match) invalid('Enter a positive exchange rate with up to eight decimal places.');
+  const whole = Number(match[1]);
+  const fraction = (match[2] ?? '').replace(/0+$/, '');
+  const scale = 10n ** BigInt(fraction.length);
+  const numerator = BigInt(whole) * scale + BigInt(fraction || '0');
+  if (numerator === 0n) invalid('Enter a positive exchange rate.');
+  const converted = Number((BigInt(Math.abs(originalCents)) * numerator * 2n + scale) / (2n * scale));
+  if (converted > 99_999_999_999_999 || (!options?.allowZero && converted === 0)) {
+    invalid('The converted amount is outside the supported range.');
+  }
+  return {
+    cents: originalCents < 0 ? -converted : converted,
+    foreignAmount: { currency, cents: originalCents, rate: fraction ? `${whole}.${fraction}` : String(whole) },
+  };
+}
+
+export function entryFields(input, company, { multiCurrency = false, bankCurrency } = {}) {
   const type = input.type || 'expense';
   if (!['income', 'expense'].includes(type)) invalid('Type must be expense or income.');
   const options = type === 'expense' ? expenseCategories : incomeCategories;
@@ -80,12 +108,15 @@ export function entryFields(input, company) {
   if (!category) invalid(`Category must be one of ${options.join(', ')}.`);
   const date = dateValue(input.date);
   if (date > businessDay(company)) invalid('Use today or an earlier date for recorded transactions.');
+  if (bankCurrency && input.currency && input.currency !== bankCurrency) {
+    invalid('The transaction currency must match the selected bank account.');
+  }
   return {
     type,
     category,
     date,
     description: string(input.description, 'Description', 120),
-    cents: cents(input.amount),
+    ...currencyAmount(input.amount, bankCurrency ?? input.currency, input.exchangeRate ?? input.exchangerate, company.currency, multiCurrency),
     notes: string(input.notes ?? '', 'Notes', 500, 0),
     excludeFromBurn: nonOperatingCategories.includes(category) || /^(true|yes|1|on)$/i.test(String(input.excludeFromBurn ?? input.excludefromburn ?? false)),
   };

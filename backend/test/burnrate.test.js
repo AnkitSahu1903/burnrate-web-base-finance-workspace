@@ -11,6 +11,7 @@ import { monthStart, project, summarize } from '../src/analytics.js';
 import { connectDatabase, databaseModels } from '../src/database.js';
 import { Company, EmailDelivery, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from '../src/models.js';
 import { digest, hashPassword, token } from '../src/auth.js';
+import { BillingSubscription } from '../src/billing-models.js';
 import { checkRunwayEmail } from '../src/notifications.js';
 import { businessDay, fundingCategory, moneyLocale, transferCategory } from '../../shared/finance.js';
 
@@ -1274,4 +1275,76 @@ test('manual payroll can be saved, reassigned and removed from a bank account', 
   assert.equal((await client.request(`/transactions?account=${payroll}`, 200)).total, 0);
   await client.request(path, 204, 'DELETE');
   assert.equal((await client.request('/transactions', 200)).total, 0);
+});
+
+
+test('Team preserves original transaction and statement currency while aggregating in the workspace currency', async () => {
+  const company = await Company.create({ name: 'Team currency workspace', currency: 'INR', timeZone: 'Asia/Kolkata', billingManaged: true });
+  const client = await clientFor(company, 'team-currency', 'admin');
+  const user = await User.findOne({ company: company._id });
+  const terms = { plan: 'team', cycle: 'monthly', seats: 3, workspaces: 1 };
+  await BillingSubscription.create({ user: user._id, company: company._id, workspace: company._id, terms,
+    mode: 'disabled', status: 'active', paidThrough: new Date(+now + 86_400_000) });
+
+  const bank = await client.request('/bank/accounts', 201, 'POST', { name: 'USD checking', currency: 'USD' });
+  assert.equal(bank.currency, 'USD');
+  const closingDate = new Date(+now - 86_400_000).toISOString().slice(0, 10);
+  const statement = {
+    account: bank.id, exchangeRate: '80.00000000', period: { start: closingDate, end: closingDate },
+    closing: { date: closingDate, amount: '120' },
+    records: [{ date: closingDate, description: 'Statement charge', type: 'expense', category: 'Bank fees', amount: '10' }],
+    evidence: [{ balance: 12000 }],
+  };
+  const preview = await client.request('/bank/preview', 200, 'POST', statement);
+  assert.equal(preview.impact.range.cashLow, 960_000);
+  await client.request('/bank/import', 200, 'POST', { ...statement, checksum: preview.checksum });
+  const { accounts } = await client.request('/bank', 200);
+  assert.deepEqual(accounts[0].foreignClosing, { currency: 'USD', rate: '80', cents: 12_000 });
+  assert.equal(accounts[0].closing, 960_000);
+  assert.equal((await client.request('/bank/preview', 200, 'POST', { ...statement, exchangeRate: '81' })).statuses[0].kind, 'duplicate');
+
+  const expense = { description: 'USD subscription', type: 'expense', category: 'Software', date, amount: '12.34', bankAccount: bank.id };
+  await client.request('/transactions', 400, 'POST', expense);
+  await client.request('/transactions', 400, 'POST', { ...expense, currency: 'EUR', exchangeRate: '82.50' });
+  const saved = await client.request('/transactions', 201, 'POST', { ...expense, currency: 'USD', exchangeRate: '82.5000' });
+  assert.deepEqual(saved.foreignAmount, { currency: 'USD', rate: '82.5', cents: 1234 });
+  assert.equal(saved.cents, 101_805);
+  assert.equal((await client.request('/analytics', 200)).cash.balance, 858_195);
+
+  const path = `/transactions/${saved.id}`;
+  const edited = await client.request(path, 200, 'PATCH', { ...expense, description: 'Updated USD subscription', amount: '1018.05' });
+  assert.deepEqual(edited.foreignAmount, saved.foreignAmount);
+  await client.request(path, 400, 'PATCH', { ...expense, amount: '25.00' });
+  const revised = await client.request(path, 200, 'PATCH', { ...expense, currency: 'USD', amount: '0.01', exchangeRate: '80.5' });
+  assert.equal(revised.cents, 81);
+  assert.equal(revised.foreignAmount.cents, 1);
+
+  const csv = `description,category,date,amount,type,currency,exchangeRate\nUSD client,Sales,${date},1,income,USD,80`;
+  assert.deepEqual(await client.request('/transactions/import', 200, 'POST', { csv }), { imported: 1, skipped: 0 });
+  assert.deepEqual(await client.request('/transactions/import', 200, 'POST', { csv: csv.replace(/80$/, '81') }), { imported: 0, skipped: 1 });
+  const report = await client.request('/reports/xlsx?months=1', 200);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(Buffer.from(await report.arrayBuffer()));
+  const transactions = workbook.getWorksheet('Transactions');
+  assert.equal(transactions.getCell('J1').value, 'Original currency');
+  assert.ok(transactions.getColumn('J').values.includes('USD'));
+
+  for (const plan of ['growth', 'starter']) {
+    await BillingSubscription.updateOne({ company: company._id }, { $set: { 'terms.plan': plan } });
+    await client.request('/bank/accounts', 403, 'POST', { name: 'Other foreign account', currency: 'EUR' });
+    await client.request('/bank/preview', 403, 'POST', statement);
+    await client.request('/transactions', 403, 'POST', { ...expense, currency: 'USD', exchangeRate: '82' });
+    await client.request('/transactions/import', 403, 'POST', { csv });
+    const base = await client.request('/transactions', 201, 'POST', { ...expense, bankAccount: '', currency: 'INR' });
+    assert.equal(base.cents, 1234);
+    assert.equal(base.foreignAmount, undefined);
+    assert.equal((await client.request('/bank', 200)).accounts[0].foreignClosing.currency, 'USD');
+  }
+
+  await client.request('/company', 400, 'PATCH', { currency: 'USD' });
+  const dollarCompany = await Company.create({ name: 'USD workspace', currency: 'USD' });
+  const dollarClient = await clientFor(dollarCompany, 'single-currency-usd', 'admin');
+  const dollarEntry = await dollarClient.request('/transactions', 201, 'POST', { ...expense, bankAccount: '', currency: 'USD' });
+  assert.equal(dollarEntry.cents, 1234);
+  assert.equal(dollarEntry.foreignAmount, undefined);
 });

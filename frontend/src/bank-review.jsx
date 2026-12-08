@@ -1,7 +1,7 @@
 import { Building2, CircleCheck, FileUp, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { expenseCategories, incomeCategories } from '../../shared/constants.js';
-import { currencyLabel } from '../../shared/finance.js';
+import { currencies, expenseCategories, incomeCategories } from '../../shared/constants.js';
+import { currencyOptionLabel, currencyLabel } from '../../shared/finance.js';
 import { api, dateLabel, money, runwayLabel, today, useData } from './api.js';
 import { ErrorBox, Modal } from './ui.jsx';
 
@@ -40,8 +40,9 @@ export function BankAccounts({ data, company, canEdit, open }) {
     </div>
     <div className="bank-account-grid">{data.accounts.map((account) => <article key={account.id} className="bank-account">
       <div className="bank-account-heading"><span className="feature-icon green"><Building2 size={17} /></span><div>
-        <h3>{account.name}</h3>
-        <p>{account.asOf ? `${money(account.closing, company.currency)} closing balance on ${dateLabel(account.asOf)}` : 'Closing balance awaiting confirmation'}</p>
+        <h3>{account.name}{account.currency && account.currency !== company.currency ? ` (${account.currency})` : ''}</h3>
+        <p>{account.asOf ? `${money(account.foreignClosing?.cents ?? account.closing, account.currency ?? company.currency)} closing balance on ${dateLabel(account.asOf)}` : 'Closing balance awaiting confirmation'}</p>
+        {account.foreignClosing && <p>{money(account.closing, company.currency)} in workspace currency</p>}
       </div></div>
       {account.coverage.length > 0 && <p>Statements cover {dateLabel(account.coverage[0].start)} through {dateLabel(account.coverage.at(-1).end)}.</p>}
       {account.gaps.length > 0 && <details><summary>{account.gaps.length} {account.gaps.length === 1 ? 'gap' : 'gaps'} in statement coverage</summary>
@@ -57,12 +58,14 @@ export function BankAccounts({ data, company, canEdit, open }) {
   </section>;
 }
 
-export function BankImportModal({ company, initialAccount, pending = null, close, complete, Breakdown }) {
+export function BankImportModal({ company, multiCurrency, initialAccount, pending = null, close, complete, Breakdown }) {
   const [bankVersion, setBankVersion] = useState(0);
   const bank = useData('/bank', bankVersion);
   const [account, setAccount] = useState(initialAccount ?? '');
   const [newAccount, setNewAccount] = useState(false);
   const [name, setName] = useState('');
+  const [newCurrency, setNewCurrency] = useState(company.currency);
+  const [rate, setRate] = useState('');
   const [file, setFile] = useState(null);
   const [password, setPassword] = useState('');
   const [needsPassword, setNeedsPassword] = useState(false);
@@ -81,6 +84,8 @@ export function BankImportModal({ company, initialAccount, pending = null, close
   const issues = validation?.issues ?? [];
   const records = pending ?? validation?.records ?? [];
   const selected = accounts.find(({ id }) => id === account);
+  const currency = selected?.currency ?? company.currency;
+  const isForeign = currency !== company.currency;
   const order = validation?.assumedDateOrder;
   const approved = records.length > 0;
   const currentDay = today(company);
@@ -88,7 +93,7 @@ export function BankImportModal({ company, initialAccount, pending = null, close
   for (const record of records) {
     const key = `${record.type}:${record.category}`;
     const group = categories.get(key) ?? { type: record.type, name: record.category, cents: 0, count: 0 };
-    group.cents += record.cents ?? Math.round(Number(record.amount) * 100);
+    group.cents += record.foreignAmount?.cents ?? record.cents ?? Math.round(Number(record.amount) * 100);
     group.count++;
     categories.set(key, group);
   }
@@ -97,10 +102,11 @@ export function BankImportModal({ company, initialAccount, pending = null, close
     if (!account && accounts.length === 1) setAccount(accounts[0].id);
   }, [account, accounts]);
 
-  const request = account && approved && (pending || (period.start && period.end)) ? JSON.stringify({
+  const request = selected && approved && (pending || (period.start && period.end && (!isForeign || rate))) ? JSON.stringify({
     account, choices,
     ...(pending ? { reviewIds: pending.map(({ id }) => id) } : {
       records, evidence: validation.evidence, period,
+      ...(isForeign && { exchangeRate: rate }),
       ...(acceptClosing && closing !== '' && { closing: { date: period.end, amount: closing } }),
     }),
   }) : '';
@@ -126,10 +132,12 @@ export function BankImportModal({ company, initialAccount, pending = null, close
     setWorking('account');
     setError('');
     try {
-      const saved = await api('/bank/accounts', { method: 'POST', body: { name } });
+      const saved = await api('/bank/accounts', { method: 'POST', body: { name, currency: newCurrency } });
       setAccount(saved.id);
       setNewAccount(false);
       setName('');
+      setNewCurrency(company.currency);
+      setRate('');
       setBankVersion((value) => value + 1);
     } catch (failure) {
       setError(failure.message);
@@ -213,19 +221,23 @@ export function BankImportModal({ company, initialAccount, pending = null, close
     <form className="form-stack bank-review-form" onSubmit={submit}>
       {!pending && <>
         <div className="bank-account-select">
-          <label>Bank account<select value={account} disabled={Boolean(working)} onChange={(event) => { setAccount(event.target.value); setChoices({}); }}>
+          <label>Bank account<select value={account} disabled={Boolean(working)} onChange={(event) => { setAccount(event.target.value); setChoices({}); setRate(''); }}>
             <option value="">{bank.loading ? 'Loading accounts…' : 'Select an account'}</option>
-            {accounts.map(({ id, name: label }) => <option key={id} value={id}>{label}</option>)}
+            {accounts.map(({ id, name: label, currency: accountCurrency = company.currency }) => <option key={id} value={id}
+              disabled={!multiCurrency && accountCurrency !== company.currency}>{label}{accountCurrency !== company.currency ? ` (${accountCurrency})` : ''}</option>)}
           </select></label>
           <button className="button secondary" type="button" onClick={() => setNewAccount(!newAccount)}><Plus size={16} /> Add account</button>
         </div>
         {newAccount && <div className="bank-account-select">
           <label>Account name<input value={name} maxLength={70} placeholder="e.g. Business checking" onChange={(event) => setName(event.target.value)} /></label>
+          {multiCurrency && <label>Account currency<select value={newCurrency} onChange={(event) => setNewCurrency(event.target.value)}>
+            {currencies.map((code) => <option key={code} value={code}>{currencyOptionLabel(code)}</option>)}
+          </select></label>}
           <button className="button primary" type="button" disabled={!!working || !name.trim()} onClick={addAccount}>{working === 'account' ? 'Creating…' : 'Create account'}</button>
         </div>}
         <label>Statement file<input aria-label="Bank file" type="file" accept=".csv,.xlsx,.pdf" disabled={Boolean(working)}
           onChange={(event) => selectFile(event.target.files?.[0] ?? null)} />
-          <small>5 MB and 1,000 transactions per file. The source file and PDF password stay in your browser.</small>
+          <small>{selected && `Use a statement in ${currency}. `}5 MB and 1,000 transactions per file. The source file and PDF password stay in your browser.</small>
         </label>
         {company.demo && <button type="button" className="button secondary bank-sample-button" disabled={Boolean(working)} onClick={loadSample}><FileUp size={16} /> Load sample statement</button>}
         {needsPassword && <label>PDF password<input type="password" autoComplete="off" required value={password}
@@ -245,10 +257,14 @@ export function BankImportModal({ company, initialAccount, pending = null, close
             <label>Statement end<input aria-label="Statement end" type="date" value={period.end} min={period.start} max={currentDay} required
               onChange={(event) => setPeriod({ ...period, end: event.target.value })} /></label>
           </div>
+          {isForeign && <label>Statement exchange rate<input type="number" min="0.00000001" max="99999999.99999999" step="0.00000001"
+            value={rate} required onChange={(event) => setRate(event.target.value)} />
+            <small>Enter how many {company.currency} equal 1 {currency}. This rate applies to new transactions and the confirmed closing balance.</small>
+          </label>}
           <div className="bank-closing">
             <label className="checkbox-label"><input type="checkbox" checked={acceptClosing}
               onChange={(event) => setAcceptClosing(event.target.checked)} /> Confirm the closing balance for this account</label>
-            {acceptClosing && <label>Closing balance ({currencyLabel(company.currency)})<input type="number" step="0.01" value={closing} required
+            {acceptClosing && <label>Closing balance ({currencyLabel(currency)})<input type="number" step="0.01" value={closing} required
               onChange={(event) => setClosing(event.target.value)} /></label>}
             {bank.data?.workspaceBalance && <p>A workspace-wide cash balance currently takes precedence for runway. The account’s closing balance is saved for reconciliation.</p>}
             {selected?.asOf && <p>Latest confirmed close for {selected.name} is {dateLabel(selected.asOf)}.</p>}
@@ -264,11 +280,11 @@ export function BankImportModal({ company, initialAccount, pending = null, close
           {Boolean(rows.length) && !checking && <p>{rows.filter(({ kind }) => kind === 'duplicate').length} already recorded · {reviewRows} pending</p>}
         </div></div>
         <ImportImpact impact={impact} currency={company.currency} reviewing={reviewRows > 0} />
-        {!pending && <Breakdown rows={[...categories.values()]} currency={company.currency}
+        {!pending && <Breakdown rows={[...categories.values()]} currency={currency}
           title="Statement totals" description="All rows in the file before overlap decisions" />}
         <div className="table-scroll bank-preview-table" tabIndex={0} role="region" aria-label="Statement review rows">
           <table><thead><tr><th>Transaction</th><th>Category</th><th className="numeric">Amount</th><th>Review</th></tr></thead>
-            <tbody>{records.map(({ date, description, type, amount, cents, category }, index) => {
+            <tbody>{records.map(({ date, description, type, amount, cents, category, foreignAmount }, index) => {
               const status = rows[index];
               const effect = effects.get(index);
               return <tr key={pending ? records[index].id : index}>
@@ -277,7 +293,7 @@ export function BankImportModal({ company, initialAccount, pending = null, close
                   onChange={(event) => setValidation({ ...validation, records: records.map((record, row) => row === index ? { ...record, category: event.target.value } : record) })}>
                   {(type === 'income' ? incomeCategories : expenseCategories).map((item) => <option key={item}>{item}</option>)}
                 </select>}</td>
-                <td className={`numeric amount ${type === 'income' ? 'positive' : ''}`}>{type === 'income' ? '+' : '−'}{money(cents ?? Math.round(Number(amount) * 100), company.currency, 2)}</td>
+                <td className={`numeric amount ${type === 'income' ? 'positive' : ''}`}>{type === 'income' ? '+' : '−'}{money(foreignAmount?.cents ?? cents ?? Math.round(Number(amount) * 100), foreignAmount?.currency ?? currency, 2)}</td>
                 <td>{status?.kind === 'review' ? <div className="bank-review-choice">
                   <select aria-label={`Review ${description}, row ${index + 1}`} value={choices[index] ?? 'pending'} disabled={!!working}
                     onChange={(event) => setChoices({ ...choices, [index]: event.target.value })}>
@@ -294,7 +310,7 @@ export function BankImportModal({ company, initialAccount, pending = null, close
           </table>
         </div>
       </>}
-      <ErrorBox>{error || previewError || bank.error}</ErrorBox>
+      <ErrorBox>{error || previewError || bank.error || (isForeign && !multiCurrency && 'Importing or reviewing foreign-currency transactions requires Team.')}</ErrorBox>
       <div className="modal-actions">
         <button type="button" className="button secondary" disabled={working === 'saving'} onClick={close}>Close</button>
         {needsPassword ? <button className="button primary" disabled={!!working || !password}>Unlock PDF</button> :

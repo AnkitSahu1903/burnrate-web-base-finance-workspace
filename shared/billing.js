@@ -36,6 +36,7 @@ export const plans = [
     highlights: [
       'Admin, finance, and read-only permissions',
       'Recent transaction activity log',
+      'Record transactions and bank balances in multiple currencies',
       'Password-protected PDF exports',
       'Workspace ownership transfer',
     ],
@@ -53,6 +54,7 @@ export const planComparison = [
     ['Import validation, suggested categories, and review before saving', [true, true, true]],
     ['Closing cash balance adjustment and cash movement by category', [true, true, true]],
     ['Month-to-date burn and baseline runway estimate', [true, true, true]],
+    ['Multiple transaction and bank account currencies per workspace', [false, false, true]],
   ]],
   ['Runway planning and reporting', [
     ['Monthly and quarterly cash-flow analytics', [false, true, true]],
@@ -117,7 +119,7 @@ export function eligiblePaymentMethods(terms, config) {
 }
 
 export function planAccess(plan) {
-  return { growth: plan !== 'starter', team: plan !== 'starter' && plan !== 'growth' };
+  return { growth: plan !== 'starter', team: plan !== 'starter' && plan !== 'growth', multiCurrency: plan === 'team' };
 }
 
 export function trialHref({ plan, cycle }) {

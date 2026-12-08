@@ -50,7 +50,7 @@ const admin = permit('admin');
 const editor = permit('admin', 'finance');
 const isProd = () => process.env.NODE_ENV === 'production';
 const requiredCsvColumns = ['description', 'category', 'date', 'amount'];
-const csvColumns = [...requiredCsvColumns, 'type', 'notes', 'excludefromburn'];
+const csvColumns = [...requiredCsvColumns, 'type', 'notes', 'excludefromburn', 'currency', 'exchangerate'];
 const mobileAccountCreation = new Set(['/auth/register', '/auth/resend', '/auth/verify', '/auth/invitation']);
 
 function limit(window, capacity, identify = (req) => req.ip) {
@@ -82,8 +82,9 @@ const id = (value) => {
 function transactionBankAccount(company, value) {
   if (value == null || value === '') return null;
   const bankAccount = new mongoose.Types.ObjectId(id(value));
-  if (!company.bankAccounts?.some(({ _id }) => bankAccount.equals(_id))) deny(400, 'Bank account not found.');
-  return bankAccount;
+  const account = company.bankAccounts?.find(({ _id }) => bankAccount.equals(_id));
+  if (!account) deny(400, 'Bank account not found.');
+  return account;
 }
 
 const monthCount = (value, minimum = 3, maximum = 12) => {
@@ -99,6 +100,7 @@ function row(entry) {
     id: String(entry._id), description: entry.description, category: entry.category,
     date: entry.date.toISOString().slice(0, 10), type: entry.type, cents: entry.cents, notes: entry.notes,
     ...(entry.bankAccount && { bankAccount: String(entry.bankAccount) }),
+    ...(entry.foreignAmount && { foreignAmount: entry.foreignAmount }),
     excludeFromBurn: !countsInBurn(entry), createdBy: entry.createdBy, updatedBy: entry.updatedBy,
   };
 }
@@ -110,7 +112,10 @@ const revisionOf = (entry) => entry.revision === undefined ? { $exists: false } 
 function changedFields(before, after) {
   return Object.fromEntries(Object.entries(after).flatMap(([field, value]) => {
     const previous = before[field] ?? (field === 'excludeFromBurn' ? false : null);
-    return JSON.stringify(previous) === JSON.stringify(value) ? [] : [[field, { before: previous, after: value }]];
+    const unchanged = field === 'foreignAmount' && previous && value
+      ? previous.currency === value.currency && previous.cents === value.cents && previous.rate === value.rate
+      : JSON.stringify(previous) === JSON.stringify(value);
+    return unchanged ? [] : [[field, { before: previous, after: value }]];
   }));
 }
 
@@ -142,7 +147,7 @@ function csvHeaders(headings) {
   const headers = headings.map((heading) => heading.toLowerCase());
   if (new Set(headers).size !== headers.length || headers.some((name) => !csvColumns.includes(name)) ||
       !requiredCsvColumns.every((name) => headers.includes(name))) {
-    deny(400, 'Use unique CSV headers: description, category, date, amount, and optional type, notes and excludeFromBurn.');
+    deny(400, 'Use unique CSV headers: description, category, date, amount, and optional type, notes, excludeFromBurn, currency and exchangeRate.');
   }
   return headers;
 }
@@ -150,7 +155,11 @@ function csvHeaders(headings) {
 async function saveImportedEntries(req, entries, { batchId = '', bank = false } = {}) {
   // Bank import identity uses the original default categories so retries and existing imports match.
   const identityEntries = bank ? entries.map((entry) => ({ ...entry, category: fallbackCategory(entry.type), excludeFromBurn: false })) : entries;
-  const batch = digest(JSON.stringify([batchId, identityEntries]));
+  const batch = digest(JSON.stringify([batchId, identityEntries.map((entry) => {
+    if (!entry.foreignAmount) return entry;
+    const { currency, cents } = entry.foreignAmount;
+    return { ...entry, cents, foreignAmount: { currency } };
+  })]));
   const importedAt = new Date();
   const result = await Entry.bulkWrite(entries.map((entry, index) => ({
     updateOne: {
@@ -581,9 +590,12 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
   }));
 
   api.post('/transactions', workspaceAuth, editor, wrap(async (req, res) => {
-    const bankAccount = transactionBankAccount(req.company, req.body.bankAccount);
+    const account = transactionBankAccount(req.company, req.body.bankAccount);
+    const fields = entryFields(req.body, req.company, {
+      multiCurrency: req.access.multiCurrency, bankCurrency: account && (account.currency ?? req.company.currency),
+    });
     const saved = await Entry.create({
-      ...entryFields(req.body, req.company), ...(bankAccount && { bankAccount }), company: req.company._id, expiresAt: req.company.expiresAt,
+      ...fields, ...(account && { bankAccount: account._id }), company: req.company._id, expiresAt: req.company.expiresAt,
       createdBy: actorOf(req.user), activity: [eventFor(req.user, 'created')], revision: 0,
     });
     ledgerChanged(req.company._id);
@@ -595,15 +607,23 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
     const scope = { _id: id(req.params.id), company: req.company._id, ...activeEntries };
     const previous = await Entry.findOne(scope).lean();
     if (!previous) deny(404, 'Transaction not found.');
-    const fields = entryFields({ ...req.body, excludeFromBurn: req.body.excludeFromBurn ?? previous.excludeFromBurn }, req.company);
-    if (req.body.bankAccount !== undefined) {
-      fields.bankAccount = transactionBankAccount(req.company, req.body.bankAccount);
+    const account = transactionBankAccount(req.company, req.body.bankAccount === undefined ? previous.bankAccount : req.body.bankAccount);
+    const input = { ...req.body, excludeFromBurn: req.body.excludeFromBurn ?? previous.excludeFromBurn };
+    if (previous.foreignAmount && input.currency === undefined && input.exchangeRate === undefined) {
+      if (cents(input.amount) !== previous.cents) deny(400, 'Choose the original currency and its exchange rate to change this amount.');
+      const { currency, rate, cents: original } = previous.foreignAmount;
+      Object.assign(input, { currency, exchangeRate: rate, amount: (original / 100).toFixed(2) });
     }
+    const fields = entryFields(input, req.company, {
+      multiCurrency: req.access.multiCurrency, bankCurrency: account && (account.currency ?? req.company.currency),
+    });
+    fields.foreignAmount ??= null;
+    if (req.body.bankAccount !== undefined) fields.bankAccount = account?._id ?? null;
     const changes = changedFields(previous, fields);
     if (!Object.keys(changes).length) return res.json(row(previous));
     const saved = await Entry.findOneAndUpdate({ ...scope, revision: revisionOf(previous) }, {
       $set: { ...fields, updatedBy: actorOf(req.user) }, $inc: { revision: 1 }, $push: { activity: eventFor(req.user, 'edited', changes) },
-      ...(['date', 'cents', 'type', 'bankAccount'].some((field) => Object.hasOwn(changes, field)) && { $unset: { bankEvidence: '' } }),
+      ...(['date', 'cents', 'type', 'bankAccount', 'foreignAmount'].some((field) => Object.hasOwn(changes, field)) && { $unset: { bankEvidence: '' } }),
     }, { new: true });
     if (!saved) deny(409, 'This transaction changed. Reload it before editing again.');
     ledgerChanged(req.company._id);
@@ -636,8 +656,9 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
     const entries = [];
     for (const [index, record] of records.entries()) {
       try {
-        entries.push(entryFields(record, req.company));
+        entries.push(entryFields(record, req.company, req.access));
       } catch (error) {
+        if (error instanceof HttpError && error.status === 403) throw error;
         deny(400, `CSV record ${index + 1}: ${error.message}`);
       }
     }
@@ -653,11 +674,11 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
     const entries = records.map((record, index) => {
       try {
         const type = choice(record?.type, ['income', 'expense'], 'transaction type');
-        const { date, description, amount, notes } = record;
+        const { date, description, amount, notes, currency, exchangeRate } = record;
         const category = record.category ?? classifyTransaction({ type, description, notes });
-        return entryFields({ date, description, amount, notes, type, category }, req.company);
+        return entryFields({ date, description, amount, notes, type, category, currency, exchangeRate }, req.company, req.access);
       } catch (error) {
-        if (!(error instanceof HttpError)) throw error;
+        if (!(error instanceof HttpError) || error.status === 403) throw error;
         deny(400, `Bank transaction ${index + 1}: ${error.message}`);
       }
     });

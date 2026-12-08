@@ -2,7 +2,7 @@ import { planById } from '../../shared/billing.js';
 import { ArrowRight, ArrowUpRight, Check, Eye, EyeOff, Hourglass, ReceiptText, Wallet } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { currencies } from '../../shared/constants.js';
-import { currencyLabel, defaultCurrency } from '../../shared/finance.js';
+import { currencyOptionLabel, defaultCurrency } from '../../shared/finance.js';
 import { api, shortMoney, useData } from './api.js';
 import { GoogleSignIn, googleMessages, useGoogleRedirect } from './google.jsx';
 import { native, nativeApiOrigin, nativeLinkHash, nativeStoreBuild } from './native.js';
@@ -187,7 +187,7 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
             perform(formAction, body);
           }}>
             {(register || invitation || googleSetup) && <label>Full name<input name="name" defaultValue={setup.data?.name} maxLength={80} autoComplete="name" required /></label>}
-            {(register || googleSetup) && !accountSetup && <div className="form-row"><label>Company name<input name="company" autoComplete="organization" maxLength={80} required /></label><label>Base currency<select name="currency" defaultValue={defaultCurrency}>{currencies.map((item) => <option key={item} value={item}>{currencyLabel(item)}</option>)}</select></label></div>}
+            {(register || googleSetup) && !accountSetup && <div className="form-row"><label>Company name<input name="company" autoComplete="organization" maxLength={80} required /></label><label>Base currency<select name="currency" defaultValue={defaultCurrency}>{currencies.map((item) => <option key={item} value={item}>{currencyOptionLabel(item)}</option>)}</select></label></div>}
             {googleSetup ? <label>Google email<input value={setup.data.email} readOnly /></label> : !invitation && !verification && !reset && <label>Email address<input name="email" type="email" defaultValue={login && emailCode ? codeEmail : undefined} readOnly={login && emailCode && Boolean(codeEmail)} maxLength={254} autoComplete={login ? 'username' : 'email'} autoCapitalize="none" spellCheck={false} required /></label>}
             {login && emailCode && codeEmail && <label>Email code
               <input name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={10} pattern="[0-9]{6,10}" required />

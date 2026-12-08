@@ -2,14 +2,15 @@ import mongoose from 'mongoose';
 import { BankReview, Company, Entry } from './models.js';
 import { activeEntries, forecastWithEntries, summarize, workspaceCashAnchor } from './analytics.js';
 import { digest, token } from './auth.js';
+import { currencies } from '../../shared/constants.js';
 import { businessDay } from '../../shared/finance.js';
 import { shiftDay } from '../../shared/planning.js';
-import { cents, choice, dateValue, entryFields, HttpError, string } from './validation.js';
+import { choice, currencyAmount, dateValue, entryFields, HttpError, string } from './validation.js';
 
 const { ObjectId } = mongoose.Types;
 const day = (date) => date?.toISOString().slice(0, 10) ?? null;
 const normalize = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-const rowKey = ({ date, type, cents }) => `${day(date)}:${type}:${cents}`;
+const rowKey = ({ date, type, cents, foreignAmount }) => `${day(date)}:${type}:${foreignAmount?.cents ?? cents}`;
 const signed = ({ type, cents }) => type === 'income' ? cents : -cents;
 const bad = (message, status = 400, code) => { throw new HttpError(status, message, code); };
 const stale = () => bad('The ledger or bank account changed. Check the statement again before saving.', 409, 'RECHECK_STATEMENT');
@@ -37,8 +38,9 @@ export function bankCoverage(periods) {
   return merged;
 }
 
-const publicAccount = ({ _id, name, cashAsOf, cashCents, coverage = [] }) => ({
-  id: String(_id), name, asOf: day(cashAsOf), closing: cashCents ?? null,
+const publicAccount = ({ _id, name, currency, foreignClosing, cashAsOf, cashCents, coverage = [] }, baseCurrency) => ({
+  id: String(_id), name, currency: currency ?? baseCurrency, asOf: day(cashAsOf), closing: cashCents ?? null,
+  ...(foreignClosing && { foreignClosing }),
   coverage: coverage.map(({ start, end }) => ({ start: day(start), end: day(end) })),
   gaps: coverage.slice(1).map(({ start }, index) => ({ start: shiftDay(coverage[index].end, 1), end: shiftDay(start, -1) })),
 });
@@ -57,12 +59,12 @@ async function withBankLease(id, change) {
   }
 }
 
-function validateRows(records, evidence, company) {
+function validateRows(records, evidence, company, bankCurrency, exchangeRate, multiCurrency) {
   if (!Array.isArray(records) || !records.length || records.length > 1000) bad('Include 1–1,000 transactions.');
   if (!Array.isArray(evidence) || evidence.length !== records.length) bad('Check the statement again before sending it.');
   return records.map((record, index) => {
     if (!record || typeof record !== 'object') bad(`Check transaction ${index + 1}.`);
-    const fields = entryFields(record, company);
+    const fields = entryFields({ ...record, exchangeRate }, company, { bankCurrency, multiCurrency });
     const reference = normalize(string(evidence[index]?.reference ?? '', 'Bank reference', 500, 0));
     const balance = evidence[index]?.balance;
     if (balance != null && (!Number.isSafeInteger(balance) || Math.abs(balance) > 99_999_999_999_999)) bad('Check the running balance.');
@@ -206,12 +208,17 @@ export function importImpact(stats, company, account, rows, statuses, choices) {
 const choicesFor = (input, statuses) => statuses.map((status, index) =>
   status.kind === 'review' ? choice(input?.[index] ?? 'pending', ['new', 'duplicate', 'pending'], 'review decision') : status.kind);
 
-async function inspect(company, request) {
+async function inspect(company, request, { multiCurrency }) {
   const account = accountOf(company, request.account);
+  const bankCurrency = account.currency ?? company.currency;
+  if (bankCurrency !== company.currency && !multiCurrency) {
+    bad('Multiple currencies require the Team plan.', 403, 'PLAN_FEATURE_REQUIRED');
+  }
   let rows;
   let keys;
   let period;
   if (request.reviewIds) {
+    if (request.closing != null || request.exchangeRate != null) bad('A pending row already has its statement amount and exchange rate.');
     if (!Array.isArray(request.reviewIds) || !request.reviewIds.length || request.reviewIds.length > 1000) bad('Choose rows to review.');
     const ids = request.reviewIds.map(scopedId);
     if (new Set(ids.map(String)).size !== ids.length) bad('Choose each review row once.');
@@ -224,39 +231,43 @@ async function inspect(company, request) {
     const days = rows.map(({ date }) => day(date)).sort();
     period = { start: dateValue(days[0]), end: dateValue(days.at(-1)) };
   } else {
-    rows = validateRows(request.records, request.evidence, company);
+    rows = validateRows(request.records, request.evidence, company, bankCurrency, request.exchangeRate, multiCurrency);
     period = validatePeriod(request.period, rows, company);
-    const identity = rows.map(({ date, type, cents, description, bankEvidence }) => [day(date), type, cents, normalize(description), bankEvidence]);
+    // Match statement amounts in the bank's currency even when a later upload uses a different exchange rate.
+    const identity = rows.map(({ date, type, cents, foreignAmount, description, bankEvidence }) =>
+      [day(date), type, foreignAmount?.cents ?? cents, normalize(description), bankEvidence]);
     const batch = digest(JSON.stringify([String(account._id), day(period.start), day(period.end), identity]));
     keys = rows.map((_, index) => `bank:${batch}:${index}`);
   }
   const existing = await Entry.find({ company: company._id, bankAccount: account._id, ...activeEntries,
-    date: { $gte: period.start, $lte: period.end } }).sort({ _id: 1 }).select('date type cents description category bankEvidence importKey revision').lean();
+    date: { $gte: period.start, $lte: period.end } }).sort({ _id: 1 }).select('date type cents foreignAmount description category bankEvidence importKey revision').lean();
   const statuses = classifyBankRows(rows, existing, keys);
   const choices = choicesFor(request.choices, statuses);
+  let closing;
   if (request.closing) {
     const closingDate = dateValue(request.closing.date);
     if (+closingDate !== +period.end) bad('Confirm the closing balance on the last day of the statement.');
     if (account.cashAsOf && closingDate < account.cashAsOf) bad('This account already has a more recent confirmed balance. Clear the closing balance to import older history.');
-    cents(request.closing.amount, { allowZero: true, allowNegative: true });
+    closing = currencyAmount(request.closing.amount, bankCurrency, request.exchangeRate, company.currency, multiCurrency,
+      { allowZero: true, allowNegative: true });
   }
   // Include every input used by the preview so edits between review and commit trigger a recheck.
   const stats = await summarize(company, 3, new Date(), false, true);
-  const projectedCompany = request.closing && !workspaceCashAnchor(company) ? {
+  const projectedCompany = closing && !workspaceCashAnchor(company) ? {
     ...company, bankAccounts: company.bankAccounts.map((item) => item._id.equals(account._id) ?
-      { ...item, cashAsOf: period.end, cashCents: cents(request.closing.amount, { allowZero: true, allowNegative: true }) } : item),
+      { ...item, cashAsOf: period.end, cashCents: closing.cents } : item),
   } : company;
   const projectedAccount = projectedCompany.bankAccounts.find((item) => item._id.equals(account._id));
   const projectedStats = projectedCompany === company ? stats : await summarize(projectedCompany, 3, new Date(), false, true);
   const impact = importImpact(projectedStats, projectedCompany, projectedAccount, rows, statuses, choices);
   const checksum = digest(JSON.stringify([keys, rows, statuses, choices, +period.start, +period.end, request.closing ?? null,
     stats.asOf, stats.cash, stats.forecastInputs, stats.current, impact]));
-  return { account, rows, keys, period, statuses, choices, impact, checksum };
+  return { account, rows, keys, period, closing, statuses, choices, impact, checksum };
 }
 
 function publicReview(review) {
   const { entry, _id } = review;
-  return { id: String(_id), description: entry.description, date: day(entry.date), cents: entry.cents, type: entry.type, category: entry.category };
+  return { id: String(_id), description: entry.description, date: day(entry.date), cents: entry.cents, foreignAmount: entry.foreignAmount, type: entry.type, category: entry.category };
 }
 
 export function registerBankRoutes(api, { auth, editor, wrap, changed, notify }) {
@@ -264,7 +275,7 @@ export function registerBankRoutes(api, { auth, editor, wrap, changed, notify })
     const pending = await BankReview.find({ company: req.company._id }).select('account entry').sort({ createdAt: -1 }).limit(1000).lean();
     res.json({
       accounts: (req.company.bankAccounts ?? []).map((account) => ({
-        ...publicAccount(account), pending: pending.filter(({ account: id }) => id.equals(account._id)).map(publicReview),
+        ...publicAccount(account, req.company.currency), pending: pending.filter(({ account: id }) => id.equals(account._id)).map(publicReview),
       })),
       workspaceBalance: Boolean(workspaceCashAnchor(req.company)),
     });
@@ -272,13 +283,17 @@ export function registerBankRoutes(api, { auth, editor, wrap, changed, notify })
 
   api.post('/bank/accounts', auth, editor, wrap(async (req, res) => {
     const name = string(req.body.name, 'Account name', 70);
+    const currency = choice(req.body.currency ?? req.company.currency, currencies, 'bank account currency');
+    if (currency !== req.company.currency && !req.access.multiCurrency) {
+      bad('Multiple currencies require the Team plan.', 403, 'PLAN_FEATURE_REQUIRED');
+    }
     const account = await withBankLease(req.company._id, async (company) => {
       const accounts = company.bankAccounts ?? [];
       if (accounts.length >= 20) bad('This workspace can track up to 20 bank accounts.');
       if (accounts.some((item) => item.name.toLowerCase() === name.toLowerCase())) bad('An account with that name already exists.', 409);
-      const item = { _id: new ObjectId(), name, coverage: [] };
+      const item = { _id: new ObjectId(), name, currency, coverage: [] };
       await Company.updateOne({ _id: company._id }, { $push: { bankAccounts: item } });
-      return publicAccount(item);
+      return publicAccount(item, company.currency);
     });
     changed(req.company._id);
     res.status(201).json(account);
@@ -286,13 +301,13 @@ export function registerBankRoutes(api, { auth, editor, wrap, changed, notify })
 
   api.post('/bank/preview', auth, editor, wrap(async (req, res) => {
     const company = await Company.findById(req.company._id).lean();
-    const { checksum, statuses, impact } = await inspect(company, req.body);
+    const { checksum, statuses, impact } = await inspect(company, req.body, req.access);
     res.json({ checksum, statuses, impact });
   }));
 
   api.post('/bank/import', auth, editor, wrap(async (req, res) => {
     const result = await withBankLease(req.company._id, async (company) => {
-      const { account, rows, keys, period, choices, checksum } = await inspect(company, req.body);
+      const { account, rows, keys, period, closing, choices, checksum } = await inspect(company, req.body, req.access);
       if (req.body.checksum !== checksum) stale();
       const time = new Date();
       const actor = { id: req.user._id, name: req.user.name || 'Team member' };
@@ -329,9 +344,10 @@ export function registerBankRoutes(api, { auth, editor, wrap, changed, notify })
       if (!req.body.reviewIds) {
         const coverage = bankCoverage([...(account.coverage ?? []), period]);
         const updates = { 'bankAccounts.$.coverage': coverage };
-        if (req.body.closing) {
-          updates['bankAccounts.$.cashCents'] = cents(req.body.closing.amount, { allowZero: true, allowNegative: true });
+        if (closing) {
+          updates['bankAccounts.$.cashCents'] = closing.cents;
           updates['bankAccounts.$.cashAsOf'] = period.end;
+          if (closing.foreignAmount) updates['bankAccounts.$.foreignClosing'] = closing.foreignAmount;
         }
         await Company.updateOne({ _id: company._id, 'bankAccounts._id': account._id }, { $set: updates });
       }

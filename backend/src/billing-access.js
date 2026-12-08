@@ -33,7 +33,7 @@ export function requireWorkspaceAccess(access) {
 }
 
 export function requirePlanFeature(access, feature) {
-  if (!access[feature]) throw new HttpError(403, `This feature requires the ${feature === 'team' ? 'Team' : 'Growth'} plan.`, 'PLAN_FEATURE_REQUIRED');
+  if (!access[feature]) throw new HttpError(403, `This feature requires the ${feature === 'growth' ? 'Growth' : 'Team'} plan.`, 'PLAN_FEATURE_REQUIRED');
 }
 
 export async function teamFitsPlan(company, terms, session) {

@@ -269,7 +269,8 @@ export function sendPdf(res, company, report, { encrypted = false, font } = {}) 
       { title: 'Date', width: 70 }, { title: 'Description and notes', width: width - 317 },
       { title: 'Category', width: 86 }, { title: 'Type', width: 57 }, { title: 'Amount', width: 104, align: 'right' },
     ], report.entries.map((entry) => [
-      tableCell(entry.date), { text: pdfText(entry.description), notes: [entry.excludeFromBurn ? 'Excluded from burn' : '', entry.notes ? pdfText(entry.notes) : ''].filter(Boolean).join(' | ') },
+      tableCell(entry.date), { text: pdfText(entry.description), notes: [entry.foreignAmount && `Original: ${entry.foreignAmount.currency} ${(entry.foreignAmount.cents / 100).toFixed(2)} at ${entry.foreignAmount.rate}`,
+        entry.excludeFromBurn ? 'Excluded from burn' : '', entry.notes ? pdfText(entry.notes) : ''].filter(Boolean).join(' | ') },
       tableCell(pdfText(entry.category)), tableCell(entry.type === 'income' ? 'Income' : 'Expense'),
       amountCell(entry.type === 'income' ? entry.cents : -entry.cents),
     ]));

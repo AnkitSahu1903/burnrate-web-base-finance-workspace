@@ -1,3 +1,4 @@
+import { currencyOptionLabel } from '../../shared/finance.js';
 import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, ChevronRight, CreditCard, FileText, Hourglass, LayoutGrid, LockKeyhole, LogOut, Menu, Plus, ReceiptText, Settings as SettingsIcon, Sparkles, UserRound, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isPlanUpgrade, planAccess, planById } from '../../shared/billing.js';
@@ -241,14 +242,14 @@ export default function Workspace({ route: requestedRoute, token, session, repla
       <Header {...{ route, user, company, count, logout, setMobile }} showAlerts={allowed} />
       <main className="content route-content" id="main-content" key={route}>{route !== 'billing' && <SubscriptionBanner billing={billing} showProfileLink={!['profile', 'settings'].includes(route)} />}{content}</main>
     </div>
-    {canEdit && modal?.kind === 'entry' && <EntryModal record={modal.record} company={company} close={() => setModal(null)} complete={complete} />}
-    {canEdit && modal?.kind === 'import' && <ImportModal close={() => setModal(null)} complete={complete} />}
-    {canEdit && modal?.kind === 'bank-import' && <BankImportModal Breakdown={TransactionBreakdown} company={company} initialAccount={modal.account} pending={modal.pending} close={() => setModal(null)} complete={complete} />}
+    {canEdit && modal?.kind === 'entry' && <EntryModal record={modal.record} company={company} multiCurrency={features.multiCurrency} close={() => setModal(null)} complete={complete} />}
+    {canEdit && modal?.kind === 'import' && <ImportModal multiCurrency={features.multiCurrency} close={() => setModal(null)} complete={complete} />}
+    {canEdit && modal?.kind === 'bank-import' && <BankImportModal Breakdown={TransactionBreakdown} company={company} multiCurrency={features.multiCurrency} initialAccount={modal.account} pending={modal.pending} close={() => setModal(null)} complete={complete} />}
     {modal?.kind === 'workspace' && <Modal title="Create workspace" description="Start a separate ledger, team, and set of workspace connections under the same subscription." close={() => { if (!addingWorkspace) setModal(null); }}>
       <form className="form-stack" onSubmit={createWorkspace}>
         <label>Workspace name<input name="name" autoComplete="organization" maxLength={80} required /></label>
         {!native && <div className="form-row">
-          <label>Base currency<select name="currency" defaultValue={company.currency}>{currencies.map((currency) => <option key={currency}>{currency}</option>)}</select></label>
+          <label>Base currency<select name="currency" defaultValue={company.currency}>{currencies.map((currency) => <option key={currency} value={currency}>{currencyOptionLabel(currency)}</option>)}</select></label>
           <label>Time zone<select name="timeZone" defaultValue={company.timeZone}>
             <option value="UTC">UTC</option><option value="Asia/Kolkata">India Standard Time</option>
           </select></label>

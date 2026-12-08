@@ -42,7 +42,7 @@ export async function buildReport(company, months, now = new Date(), scope = 'al
     scope === 'all' ? summarize(company, 3, now) : null,
     Entry.find({ company: company._id, ...activeEntries, ...scopeFilters[scope], date: dateFilter })
       .sort({ date: 1, createdAt: 1, _id: 1 })
-      .select('date description category type cents notes excludeFromBurn createdBy updatedBy -_id').lean(),
+      .select('date description category type cents foreignAmount notes excludeFromBurn createdBy updatedBy -_id').lean(),
   ]);
 
   const totals = emptyTotals();
@@ -173,17 +173,30 @@ export async function sendExcel(res, company, report, user) {
   if (report.scope === 'all') addFinancialSheets(workbook, company, report, user);
   else addScopedSheets(workbook, company, report, user);
 
+  const hasForeign = report.entries.some(({ foreignAmount }) => foreignAmount);
   function transactionSheet(name) {
-    const worksheet = sheet(workbook, name, ['Date', 'Description', 'Category', 'Type', 'Amount', 'Notes', 'In burn', 'Added by', 'Last changed by'], [15, 39, 21, 14, 20, 44, 15, 25, 25], [5]);
-    worksheet.autoFilter = 'A1:I1';
+    const headings = ['Date', 'Description', 'Category', 'Type', hasForeign ? `Amount (${company.currency})` : 'Amount', 'Notes', 'In burn', 'Added by', 'Last changed by'];
+    const widths = [15, 39, 21, 14, 20, 44, 15, 25, 25];
+    if (hasForeign) {
+      headings.push('Original currency', 'Original amount', 'Exchange rate');
+      widths.push(19, 20, 19);
+    }
+    const worksheet = sheet(workbook, name, headings, widths, hasForeign ? [5, 11] : [5]);
+    worksheet.autoFilter = hasForeign ? 'A1:L1' : 'A1:I1';
     return worksheet;
   }
   let tabs = 1;
   let transactions = transactionSheet('Transactions');
   for (const entry of report.entries) {
     if (transactions.rowCount >= excelRowLimit) transactions = transactionSheet(`Transactions ${++tabs}`);
-    const amount = (entry.type === 'income' ? entry.cents : -entry.cents) / 100;
-    transactions.addRow([entry.date, entry.description, entry.category, entry.type, amount, entry.notes, entry.excludeFromBurn ? 'No' : 'Yes', entry.createdBy?.name, entry.updatedBy?.name]);
+    const sign = entry.type === 'income' ? 1 : -1;
+    const values = [entry.date, entry.description, entry.category, entry.type, sign * entry.cents / 100, entry.notes,
+      entry.excludeFromBurn ? 'No' : 'Yes', entry.createdBy?.name, entry.updatedBy?.name];
+    if (hasForeign) {
+      const { currency, cents, rate } = entry.foreignAmount ?? { currency: company.currency, cents: entry.cents };
+      values.push(currency, sign * cents / 100, rate ? Number(rate) : undefined);
+    }
+    transactions.addRow(values);
   }
 
   const content = await workbook.xlsx.writeBuffer();

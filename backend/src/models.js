@@ -7,8 +7,12 @@ const dateField = { type: Date, required: true };
 const accountEmail = { type: String, required: true, trim: true, lowercase: true };
 const privateString = { type: String, select: false };
 
+const foreignAmount = new Schema({ currency: String, cents: Number, rate: String }, { _id: false });
+
 const bankAccount = new Schema({
   name: String,
+  currency: String,
+  foreignClosing: foreignAmount,
   cashCents: Number,
   cashAsOf: Date,
   coverage: [{ _id: false, start: Date, end: Date }],
@@ -128,6 +132,7 @@ const entry = new Schema({
   date: dateField,
   cents: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
   notes: { type: String, default: '' },
+  foreignAmount,
   excludeFromBurn: { type: Boolean, default: false },
   createdBy: actor,
   updatedBy: actor,

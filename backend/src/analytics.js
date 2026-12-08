@@ -24,8 +24,9 @@ export const workspaceCashAnchor = (company) => company.preferBankAccounts &&
   company.bankAccounts?.some(({ cashAsOf }) => cashAsOf) ? null : company.cashAsOf;
 
 function cashPosition(company, totals) {
-  const accounts = (company.bankAccounts ?? []).map(({ _id, name, cashAsOf, cashCents }) => ({
+  const accounts = (company.bankAccounts ?? []).map(({ _id, name, cashAsOf, cashCents, currency, foreignClosing }) => ({
     id: String(_id), name, asOf: cashAsOf?.toISOString().slice(0, 10) ?? null, closing: cashCents ?? null,
+    ...(foreignClosing && { currency, foreignClosing }),
   }));
   const confirmed = accounts.filter(({ asOf }) => asOf);
   const sources = confirmed.map(({ asOf }) => asOf).sort();
