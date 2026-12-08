@@ -8,5 +8,6 @@ dist-native/
 /.idea/
 .env
 .env.*
-!.env.example
+.vercel/
+supabase/.temp/
 .DS_Store

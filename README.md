@@ -4,7 +4,7 @@ BurnRate tracks company expenses and income, monitors monthly burn, and forecast
 
 ## Run locally
 
-Use Node.js 22.13 or later and PostgreSQL 15 or later. Create a local `burnrate` database, apply the [BurnRate migrations](supabase/migrations) in filename order, and copy `.env.example` to `.env`. Set `DATABASE_URL` to the local database connection string.
+Use Node.js 22.13 or later and PostgreSQL 15 or later. Create a local `burnrate` database, apply the [BurnRate migrations](supabase/migrations) in filename order, and create a local `.env` file. Set `DATABASE_URL` to the local database connection string.
 
 ```sh
 npm ci
@@ -214,7 +214,7 @@ Run `npm test` with `TEST_DATABASE_URL` pointing to a disposable PostgreSQL serv
 | Catalog and setup fields | `shared/billing.js`, `shared/onboarding.js` | `frontend/src/marketing/PricingPage.jsx`, `pricing.js`, `pricing.css`, `HomePage.jsx`, `MarketingLayout.jsx`, `MarketingFooter.jsx` in the marketing directory |
 | Billing backend | `backend/src/billing-models.js`, `billing-config.js`, `billing-access.js`, `billing-subscriptions.js`, `billing-lifecycle.js`, `billing-routes.js`, `cashfree.js`, `onboarding.js` in the backend source directory | `backend/src/app.js`, `auth.js`, `database.js`, `google-auth.js`, `google-integrations.js`, `index.js`, `models.js`, `notifications.js`, `workspace-mcp.js` in the backend source directory |
 | User experience | `frontend/src/billing.jsx`, `billing.css`, `trial-intent.js` in the frontend source directory | `frontend/src/auth.jsx`, `dashboard.jsx`, `google.jsx`, `main.jsx`, `pages.jsx`, `reports.jsx`, `transactions.jsx`, `workspace.jsx` in the frontend source directory |
-| Verification and operations | `backend/test/billing.test.js`, `scripts/billing-worker.js` | `.env.example`, `render.yaml`, `README.md` |
+| Verification and operations | `backend/test/billing.test.js`, `scripts/billing-worker.js` | `render.yaml`, `README.md` |
 
 ### Use Razorpay for one-time package payments
 
