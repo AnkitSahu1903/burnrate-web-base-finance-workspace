@@ -79,6 +79,13 @@ const id = (value) => {
   if (!mongoose.isObjectIdOrHexString(value)) deny(404, 'Record not found.');
   return value;
 };
+function transactionBankAccount(company, value) {
+  if (value == null || value === '') return null;
+  const bankAccount = new mongoose.Types.ObjectId(id(value));
+  if (!company.bankAccounts?.some(({ _id }) => bankAccount.equals(_id))) deny(400, 'Bank account not found.');
+  return bankAccount;
+}
+
 const monthCount = (value, minimum = 3, maximum = 12) => {
   const count = Number(value ?? 6);
   if ((value !== undefined && typeof value !== 'string') || !Number.isInteger(count) || count < minimum || count > maximum) {
@@ -574,8 +581,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
   }));
 
   api.post('/transactions', workspaceAuth, editor, wrap(async (req, res) => {
-    const bankAccount = req.body.bankAccount == null || req.body.bankAccount === '' ? undefined : id(req.body.bankAccount);
-    if (bankAccount && !req.company.bankAccounts?.some(({ _id }) => bankAccount.equals(_id))) deny(400, 'Bank account not found.');
+    const bankAccount = transactionBankAccount(req.company, req.body.bankAccount);
     const saved = await Entry.create({
       ...entryFields(req.body, req.company), ...(bankAccount && { bankAccount }), company: req.company._id, expiresAt: req.company.expiresAt,
       createdBy: actorOf(req.user), activity: [eventFor(req.user, 'created')], revision: 0,
@@ -591,9 +597,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
     if (!previous) deny(404, 'Transaction not found.');
     const fields = entryFields({ ...req.body, excludeFromBurn: req.body.excludeFromBurn ?? previous.excludeFromBurn }, req.company);
     if (req.body.bankAccount !== undefined) {
-      const bankAccount = req.body.bankAccount === '' ? null : id(req.body.bankAccount);
-      if (bankAccount && !req.company.bankAccounts?.some(({ _id }) => bankAccount.equals(_id))) deny(400, 'Bank account not found.');
-      fields.bankAccount = bankAccount;
+      fields.bankAccount = transactionBankAccount(req.company, req.body.bankAccount);
     }
     const changes = changedFields(previous, fields);
     if (!Object.keys(changes).length) return res.json(row(previous));
