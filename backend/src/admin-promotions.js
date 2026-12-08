@@ -67,7 +67,7 @@ export function quotePromo(regularTerms, taxBps, rule) {
   return { terms: discounted.terms, promo: { ...rule, discountCents: discounted.discountCents, regularTerms } };
 }
 
-export async function campaignRule(code, mode, terms, { company, now = new Date(), session = null, reserve = false } = {}) {
+export async function campaignRule(code, mode, terms, { company, now = new Date(), session = null, reserve = false, replaceCheckoutId } = {}) {
   let campaign = await PromoCampaign.findOne({ code, mode }).session(session).lean();
   if (!campaign) return null;
   if (reserve) {
@@ -82,7 +82,8 @@ export async function campaignRule(code, mode, terms, { company, now = new Date(
     const previouslyPaid = await BillingSubscription.exists({ company, paidThrough: { $type: 'date' } }).session(session);
     if (Boolean(previouslyPaid) !== (campaign.eligibility === 'existing')) throw invalidPromo();
   }
-  const used = { 'promo.campaign': campaign._id, status: { $in: ['open', 'paid'] } };
+  const used = { 'promo.campaign': campaign._id, status: { $in: ['open', 'paid'] },
+    ...(replaceCheckoutId && { _id: { $ne: replaceCheckoutId } }) };
   if (campaign.totalLimit && await BillingUpgrade.countDocuments(used).session(session) >= campaign.totalLimit) {
     throw new HttpError(409, 'This promo code has reached its redemption limit.', 'PROMO_LIMIT');
   }

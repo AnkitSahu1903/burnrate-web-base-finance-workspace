@@ -46,7 +46,7 @@ async function reserveUpgrade(company, input, config, now, kind, allowReplacemen
       plan: input.plan, cycle: current.cycle, seats: seatCount(current), workspaces: workspaceCount(current),
     });
     const saved = subscription.pendingUpgrade && await BillingUpgrade.findById(subscription.pendingUpgrade).session(session).lean();
-    const expectedId = kind === 'plan-payment' ? input.checkoutId : undefined;
+    const expectedId = planPayment ? input.checkoutId : undefined;
     const expected = expectedId === String(saved?._id) && saved?.status === 'open';
     if (expectedId && !expected) {
       const previous = await BillingUpgrade.findOne({ _id: expectedId, company: company._id }).session(session);
@@ -58,21 +58,24 @@ async function reserveUpgrade(company, input, config, now, kind, allowReplacemen
     const canUpdate = expected && saved.mode === config.mode;
     const canReuseOrder = standardCheckout && saved?.status === 'open' && saved.mode === config.mode && saved.standardCheckout;
     const submittedAmount = standardCheckout ? input.amount : input.amountCents;
+    const expiredOrder = canUpdate && standardCheckout && +saved.expiresAt <= +now;
+    const canReuseLink = canUpdate && !standardCheckout && !saved.standardCheckout;
     // An unmodified retry uses the quote already attached to the provider.
-    if (((canUpdate && !saved.standardCheckout) || canReuseOrder) && samePackage(saved.terms, selection) &&
+    if (!expiredOrder && (canReuseLink || canReuseOrder) && samePackage(saved.terms, selection) &&
         submittedAmount === saved.terms.amountCents && input.promoCode === saved.promo?.code) return saved;
 
     const priced = selection ? await pricingConfig(session, config) : config;
     if (selection) requirePurchasable(selection, priced);
     const { terms, promo } = planPayment && input.promoCode !== undefined
-      ? await promoCheckoutTerms(selection, input.promoCode, priced, { company: company._id, session, reserve: true, now })
+      ? await promoCheckoutTerms(selection, input.promoCode, priced, { company: company._id, session, reserve: true, now,
+        replaceCheckoutId: standardCheckout && canUpdate ? saved._id : undefined })
       : { terms: selection ? currentTerms(selection, priced) : subscription.terms };
     if (!Number.isSafeInteger(terms.amountCents) || terms.amountCents < minimumCheckoutAmountCents) throw new HttpError(409, 'This plan has no payable amount.');
     if ((standardCheckout ? input.amount : input.amountCents) !== terms.amountCents) {
       throw new HttpError(409, 'The payment amount changed. Refresh your plan details.');
     }
     if (saved?.status === 'open') {
-      if (saved.mode !== config.mode || Boolean(saved.standardCheckout) !== standardCheckout ||
+      if (expiredOrder || saved.mode !== config.mode || Boolean(saved.standardCheckout) !== standardCheckout ||
           Boolean(saved.oneTime) !== oneTime || saved.terms.plan !== terms.plan ||
           saved.terms.cycle !== terms.cycle || seatCount(saved.terms) !== seatCount(terms) ||
           workspaceCount(saved.terms) !== workspaceCount(terms) || saved.terms.amountCents !== terms.amountCents ||
@@ -114,10 +117,7 @@ export async function beginUpgrade(user, company, input, origin, kind = 'upgrade
   const config = billingConfig();
   const gateway = gatewayForUpgrade(null, config);
   const now = new Date();
-  const checkoutId = kind === 'plan-payment' ? input.checkoutId : undefined;
-  if (checkoutId !== undefined && (typeof checkoutId !== 'string' || !/^[a-f0-9]{24}$/.test(checkoutId))) {
-    throw new HttpError(400, 'Invalid checkout reference.');
-  }
+  const checkoutId = kind === 'plan-payment' ? checkoutReference(input.checkoutId) : undefined;
   const upgrade = await reserveUpgrade(company, input, config, now, kind, Boolean(checkoutId));
   if (upgrade.status === 'paid') return { id: String(upgrade._id), status: 'paid' };
   const result = upgrade.replace ? await replaceCheckout(upgrade.replace, config, now) : await openUpgrade(upgrade, gateway, origin, now);
@@ -136,6 +136,13 @@ export async function resumeUpgrade(upgrade, origin) {
   return openUpgrade(upgrade, gatewayForUpgrade(upgrade), origin, new Date());
 }
 
+function checkoutReference(checkoutId) {
+  if (checkoutId !== undefined && (typeof checkoutId !== 'string' || !/^[a-f0-9]{24}$/.test(checkoutId))) {
+    throw new HttpError(400, 'Invalid checkout reference.');
+  }
+  return checkoutId;
+}
+
 export async function beginStandardCheckout(user, company, input) {
   if (!company) throw new HttpError(409, 'Create a workspace before paying.');
   assertBillingOwner(user, company);
@@ -144,7 +151,19 @@ export async function beginStandardCheckout(user, company, input) {
   }
   const config = requireCheckoutConfig();
   const now = new Date();
-  return openStandardOrder(await reserveUpgrade(company, input, config, now, 'standard'), config, now);
+  const checkoutId = checkoutReference(input.checkoutId);
+  let checkout = await reserveUpgrade(company, input, config, now, 'standard', Boolean(checkoutId));
+  if (checkout.replace) {
+    const previous = await replaceCheckout(checkout.replace, config, now);
+    if (previous.status === 'paid') return previous;
+    if (previous.status === 'payment_review') throw earlierPaymentNeedsReview();
+    if (!['cancelled', 'expired', 'replaced'].includes(previous.status)) {
+      throw new HttpError(409, 'Razorpay is still checking the previous payment. Try again in a moment.');
+    }
+    checkout = await reserveUpgrade(company, input, config, new Date(), 'standard');
+  }
+  if (checkout.status === 'paid') return { id: String(checkout._id), status: 'paid' };
+  return openStandardOrder(checkout, config, now);
 }
 
 async function claimCheckoutCreation(upgrade, now) {

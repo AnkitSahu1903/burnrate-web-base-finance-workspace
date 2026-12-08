@@ -1038,7 +1038,7 @@ test('Razorpay promo quotes price and settle percentage and fixed discounts on t
 test('hosted payment retries replace unpaid links only after validating edited orders', async (t) => {
   const settings = {
     BILLING_PROVIDER: 'razorpay', BILLING_TAX_BPS: '1800', RAZORPAY_KEY_ID: 'rzp_test_review', RAZORPAY_KEY_SECRET: 'review-test-secret',
-    BILLING_PROMO_CODES: '{"SAVE250":{"amountPaise":25000}}',
+    BILLING_PROMO_CODES: '{"SAVE250":{"amountPaise":25000}}', RAZORPAY_WEBHOOK_SECRET: 'review-test-webhook-secret',
   };
   const previous = Object.fromEntries(Object.keys(settings).map((key) => [key, process.env[key]]));
   Object.assign(process.env, settings);
@@ -1149,6 +1149,7 @@ test('hosted payment retries replace unpaid links only after validating edited o
   captureOnCancel = false;
   await browser.request('/billing/upgrade', 204, 'DELETE');
   let order;
+  const orders = new Map();
   let legacyAttempts = [];
   const legacyPayment = () => ({ id: 'pay_AbandonedStandard', order_id: order.id, amount: order.amount,
     currency: 'INR', status: 'captured', amount_refunded: 0 });
@@ -1156,11 +1157,15 @@ test('hosted payment retries replace unpaid links only after validating edited o
   t.mock.method(Razorpay.prototype, 'addResources', function () {
     addResources.call(this);
     this.orders.create = async (fields) => {
-      order = { ...fields, id: 'order_AbandonedStandard', status: 'created', attempts: 0, amount_paid: 0 };
-      return order;
+      const created = { ...fields, id: 'order_Review' + (orders.size + 1), status: 'created', attempts: 0, amount_paid: 0 };
+      orders.set(created.id, created);
+      order ??= created;
+      return created;
     };
-    this.orders.fetch = async () => order;
-    this.orders.fetchPayments = async () => ({ items: legacyAttempts });
+    this.orders.fetch = async (id) => orders.get(id);
+    this.orders.fetchPayments = async (id) => ({ items: id === order.id ? legacyAttempts : [{
+      id: 'pay_InlineFixture', order_id: id, currency: 'INR', amount: orders.get(id).amount, status: 'captured', amount_refunded: 0,
+    }] });
     this.payments.fetch = async () => legacyPayment();
   });
   const legacy = await browser.request('/billing/create-order', 200, 'POST', { selection, amount: regularPrice, currency: 'INR' });
@@ -1191,4 +1196,33 @@ test('hosted payment retries replace unpaid links only after validating edited o
   assert.equal(late.payments.find(({ _id }) => _id === legacy.id).status, 'payment_review');
   assert.equal((await pay(409, legacy.id, discountPrice, 'SAVE250')).code, 'PAYMENT_NEEDS_REVIEW');
   assert.equal(links.size, 6);
+
+  const startInline = (expected, checkoutId, amount = discountPrice, promoCode = 'SAVE250') =>
+    browser.request('/billing/create-order', expected, 'POST', { selection, amount, currency: 'INR', promoCode, checkoutId });
+
+  await startInline(409, migrated.id, discountPrice - 1);
+  assert.equal(links.get('plink_Review6').status, 'created');
+  assert.equal(orders.size, 1);
+
+  const inline = await startInline(200, migrated.id);
+  assert.equal(links.get('plink_Review6').status, 'cancelled');
+  assert.equal((await browser.request('/billing', 200)).upgrade.standardCheckout, true);
+  assert.equal(inline.amount, discountPrice);
+  assert.equal(inline.key_id, settings.RAZORPAY_KEY_ID);
+  assert.equal(inline.url, undefined);
+  assert.deepEqual(await startInline(200, inline.id), inline);
+  assert.equal(orders.size, 2);
+
+  const inlineOrder = orders.get(inline.order_id);
+  Object.assign(inlineOrder, { status: 'paid', attempts: 1, amount_paid: inlineOrder.amount });
+  const raw = JSON.stringify({ event: 'order.paid', payload: { order: { entity: { id: inline.order_id } } } });
+  const signature = createHmac('sha256', settings.RAZORPAY_WEBHOOK_SECRET).update(raw).digest('hex');
+  for (const attempt of [1, 2]) {
+    const webhook = await networkFetch(origin + '/api/billing/razorpay/webhook', { method: 'POST', body: raw,
+      headers: { 'content-type': 'application/json', 'x-razorpay-signature': signature, 'x-razorpay-event-id': 'evt_inline_order' } });
+    assert.equal(webhook.status, 204, 'Webhook delivery ' + attempt);
+  }
+  const settled = await browser.request('/billing', 200);
+  assert.equal(settled.subscription.accessPlan, 'growth');
+  assert.equal(settled.payments.filter(({ _id, status }) => _id === inline.id && status === 'paid').length, 1);
 });

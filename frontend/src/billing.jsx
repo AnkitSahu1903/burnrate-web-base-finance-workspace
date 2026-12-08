@@ -4,6 +4,7 @@ import { basePrice, discountedTerms, planById, plans, priceTerms, seatCount, tri
 import { currencies } from '../../shared/constants.js';
 import { businessTypes, countries, industries, monthsOfYear } from '../../shared/onboarding.js';
 import { api, money, useData } from './api.js';
+import { loadRazorpay, openRazorpay } from './razorpay-checkout.js';
 import { AccountTabs, Brand, CornerOrbits, ErrorBox, PageTitle } from './ui.jsx';
 import './billing.css';
 
@@ -48,39 +49,6 @@ function useBillingAction(refresh) {
     }
   }
   return { busy, error, run, clearError: () => setError('') };
-}
-
-function useGatewayNavigation(onReturn) {
-  const [link, setLink] = useState('');
-  const leaving = useRef(false);
-  useEffect(() => {
-    function restoreCheckout(event) {
-      if (!event.persisted || !leaving.current) return;
-      leaving.current = false;
-      setLink('');
-      onReturn();
-    }
-    window.addEventListener('pageshow', restoreCheckout);
-    return () => window.removeEventListener('pageshow', restoreCheckout);
-  }, [onReturn]);
-
-  function open(url, returnHash) {
-    leaving.current = true;
-    setLink(url);
-    window.history.replaceState(null, '', returnHash);
-    window.location.assign(url);
-  }
-  function clear() {
-    leaving.current = false;
-    setLink('');
-  }
-  return { link, open, clear };
-}
-
-function GatewayLink({ url }) {
-  return url && <p className="billing-launch" role="status">
-    Opening Razorpay… <a className="text-link" href={url}>Open checkout</a> if the page stays here.
-  </p>;
 }
 
 function clearCheckoutSession() {
@@ -261,14 +229,10 @@ export function PlanDetails({ subscription }) {
   </dl>;
 }
 
-function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEditing, requestedCycle, addCapacity }) {
+function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEditing, requestedCycle, addCapacity, confirming }) {
   const { run, busy, error, clearError } = useBillingAction(refresh);
   const promoAction = useBillingAction();
   const [stage, setStage] = useState(initiallyEditing ? 'configure' : null);
-  const navigation = useGatewayNavigation(() => {
-    setStage(null);
-    refresh();
-  });
   const step = stage ?? (checkout ? 'saved' : 'configure');
   const paymentNeedsReview = checkout?.status === 'payment_review';
   const heading = useRef(null);
@@ -293,7 +257,7 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
   const terms = promo ? discounted?.terms : regularTerms;
   const seatLimit = planById(selection.plan).seats;
   const available = billing.upgradeAvailable && !billing.processing && checkout?.status !== 'paid' && !paymentNeedsReview;
-  const selectionDisabled = busy || promoAction.busy;
+  const selectionDisabled = busy || promoAction.busy || confirming;
 
   useEffect(() => {
     if (!moveFocus.current) return;
@@ -304,7 +268,6 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
 
   function goTo(next) {
     clearError();
-    navigation.clear();
     moveFocus.current = true;
     setStage(next);
   }
@@ -334,35 +297,42 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
 
   function continuePayment() {
     return run(async () => {
-      navigation.clear();
-      const response = await api('/billing/plan-payment', { method: 'POST', body: {
+      const Razorpay = await loadRazorpay();
+      const order = await api('/billing/create-order', { method: 'POST', body: {
         selection: step === 'saved' ? savedSelection : quantities,
-        amountCents: summaryTerms.amountCents,
+        amount: summaryTerms.amountCents,
+        currency: 'INR',
         promoCode: step === 'saved' ? checkout.promo?.code : promo?.code,
         checkoutId: checkout?.id,
       } });
-      if (response.status === 'paid') {
-        refresh();
+      if (order.status === 'paid') {
         window.location.replace(paymentsHref);
-      } else if (response.url) {
-        navigation.open(response.url, `${billingHref}/checkout.${response.id}`);
-      } else if (response.status === 'open') {
-        window.location.replace(`#profile=billing/upgrade-return.${response.id}`);
-      } else {
-        throw new Error('This checkout has ended. Start a new payment to try again.');
+        return;
       }
+      if (order.status !== 'open') throw new Error('This checkout has ended. Start a new payment to try again.');
+      const checkStatus = () => window.location.replace(`${billingHref}/upgrade-return.${order.id}`);
+      if (!order.order_id) return checkStatus();
+
+      const payment = await openRazorpay(Razorpay, order);
+      if (!payment) {
+        if (order.id !== checkout?.id) window.location.replace(`${billingHref}/checkout.${order.id}`);
+        else setStage(null);
+        return;
+      }
+      const result = await api('/billing/verify-payment', { method: 'POST', body: payment }).catch(() => null);
+      if (result?.status === 'paid' || result?.status === 'payment_review') window.location.replace(paymentsHref);
+      else checkStatus();
     });
   }
 
   const notices = <>
     <ErrorBox>{error}</ErrorBox>
-    <GatewayLink url={navigation.link} />
     {!billing.upgradeAvailable && <p className="billing-callout" role="status">Razorpay checkout is unavailable right now.</p>}
     {billing.processing && <p className="billing-callout" role="status">You can make another payment once your previous payment clears.</p>}
   </>;
   const summaryTerms = step === 'saved' ? checkout.terms : terms ?? regularTerms;
   const summaryPromo = step === 'saved' ? checkout.promo : discounted;
-  const paymentLabel = busy ? 'Opening Razorpay…' :
+  const paymentLabel = confirming ? 'Checking payment…' : busy ? 'Payment in progress…' :
     summaryTerms ? `Pay ${money(summaryTerms.amountCents, 'INR')}` : 'Pay';
   const paymentButton = <button type="button" className="button primary billing-pay-button"
     disabled={selectionDisabled || !available || (step !== 'saved' && !terms)}
@@ -407,7 +377,7 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
     </form> : <section key={step} className="panel billing-checkout-form billing-checkout-step" aria-busy={busy}>
       <div className="billing-section-heading">
         <h2 ref={heading} tabIndex={-1}>{step === 'saved' && checkout.status === 'open' ? 'Resume checkout' : 'Review and pay'}</h2>
-        <p>Complete your payment on Razorpay. We’ll verify it when you return.</p>
+        <p>Pay securely in the Razorpay window on this page.</p>
       </div>
       {notices}
       {paymentNeedsReview && <p className="billing-callout" role="status">Razorpay captured a payment on this earlier order.
@@ -558,6 +528,7 @@ function BillingEnrollment({ billing, requested, startTrial, busy }) {
 
 export function SubscriptionPage({ billing, loadError, outsidePlan, requested, refresh, replace, token, suggestedPlan }) {
   const [paymentStatus, setPaymentStatus] = useState('');
+  const [confirming, setConfirming] = useState(false);
   const { busy, error, run } = useBillingAction(refresh);
   const manageable = billing?.manageable;
   const returned = token === 'checkout-return' || token === 'cashfree-return';
@@ -590,6 +561,7 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
     const controller = new AbortController();
     let timer;
     let checks = 0;
+    setConfirming(true);
     setPaymentStatus('Confirming your Razorpay payment…');
     async function check() {
       try {
@@ -603,19 +575,24 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
         } else if (result.status === 'open' && ++checks < 8) {
           timer = setTimeout(check, 5000);
         } else {
+          setConfirming(false);
           setPaymentStatus(result.status === 'open' ? 'Razorpay is waiting for payment. Review your order below.' : 'This payment attempt has ended. Review your order to try again.');
           refresh();
         }
       } catch (failure) {
         if (controller.signal.aborted) return;
         if ((!failure.status || failure.status >= 500) && ++checks < 8) timer = setTimeout(check, 5000);
-        else setPaymentStatus(failure.message);
+        else {
+          setConfirming(false);
+          setPaymentStatus(failure.message);
+        }
       }
     }
     void check();
     return () => {
       controller.abort();
       clearTimeout(timer);
+      setConfirming(false);
       setPaymentStatus('');
     };
   }, [upgradeReturn, manageable]);
@@ -646,7 +623,7 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
   </section> : <p className="panel billing-loading" role="status">Loading your order…</p>;
   else if (section === 'checkout') content = manageable ?
     <BillingCheckout key={`${checkout?.id ?? recommended ?? 'checkout'}:${requestedCycle ?? ''}:${addCapacity}`}
-      {...{ billing, checkout, recommended, refresh, initiallyEditing, requestedCycle, addCapacity }} /> :
+      {...{ billing, checkout, recommended, refresh, initiallyEditing, requestedCycle, addCapacity, confirming }} /> :
     <section className="panel billing-payment-card">
       <div className="billing-section-heading"><h2>Checkout</h2><p>Your workspace owner can make payments and change your plan.</p></div>
     </section>;
