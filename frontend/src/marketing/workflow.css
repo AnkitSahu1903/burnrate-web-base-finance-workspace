@@ -40,6 +40,7 @@
 .workflow-steps {
   --workflow-node: clamp(3rem, 5vw, 3.8rem);
   --workflow-gap: clamp(1.1rem, 3vw, 3rem);
+  --workflow-progress: 0;
   position: relative;
   isolation: isolate;
   display: grid;
@@ -67,13 +68,17 @@
 }
 
 .workflow-steps::after {
-  inline-size: calc((100% + var(--workflow-gap)) / 4 * var(--workflow-index));
-  background: var(--workflow-accent);
+  inset-block-start: calc((var(--workflow-node) - 7px) / 2);
+  inline-size: calc((100% + var(--workflow-gap)) / 4 * var(--workflow-progress));
+  height: 7px;
+  background: radial-gradient(circle closest-side, var(--workflow-accent) 90%, transparent) right center / 7px 7px no-repeat,
+    linear-gradient(var(--workflow-accent), var(--workflow-accent)) center / 100% 2px no-repeat;
 }
 
 .workflow-option { display: block; height: 100%; cursor: pointer; }
 
 .workflow-number {
+  position: relative;
   display: grid;
   width: var(--workflow-node);
   aspect-ratio: 1;
@@ -99,6 +104,8 @@
   box-shadow: 0 0 0 .42rem var(--workflow-rail);
   transform: scale(1.05);
 }
+
+.workflow-sparks { display: none; }
 
 .workflow-copy { display: block; margin-top: clamp(.92rem, 2.1vw, 1.6rem); }
 .workflow-title {
@@ -126,9 +133,9 @@
     inset-block: calc(var(--workflow-node) / 2) calc(0px - var(--workflow-gap) - var(--workflow-node) / 2);
     inset-inline-start: calc(var(--workflow-node) / 2 - 1px);
     width: 2px;
-    background: linear-gradient(var(--workflow-accent), var(--workflow-accent)) top / 100% 0% no-repeat, var(--workflow-rail);
+    background: linear-gradient(var(--workflow-accent), var(--workflow-accent)) top no-repeat, var(--workflow-rail);
+    background-size: 100% clamp(0%, (var(--workflow-progress) - var(--workflow-step)) * 100%, 100%);
   }
-  .workflow-steps li[data-complete]::before { background-size: 100% 100%; }
   .workflow-copy { margin-top: .18rem; }
   .workflow-detail { margin-top: .28rem; }
 }
@@ -143,7 +150,42 @@
   .workflow-number {
     transition: background-color .28s ease, color .28s ease, border-color .28s ease, box-shadow .36s var(--landing-ease), transform .36s var(--landing-ease);
   }
+  .landing:not(.cms-motion-off) .workflow-number:has(.workflow-sparks) {
+    animation: workflow-marker-pop .38s var(--landing-ease);
+  }
+  .landing:not(.cms-motion-off) .workflow-sparks {
+    position: absolute;
+    inset: 0;
+    display: block;
+    pointer-events: none;
+  }
+  .workflow-sparks i {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    inline-size: .68rem;
+    aspect-ratio: 1;
+    background: var(--workflow-accent);
+    clip-path: polygon(50% 0, 63% 37%, 100% 50%, 63% 63%, 50% 100%, 37% 63%, 0 50%, 37% 37%);
+    animation: workflow-spark .58s var(--landing-ease) both;
+  }
+  .workflow-sparks i:nth-child(1) { --spark-x: -1.65rem; --spark-y: -1.45rem; }
+  .workflow-sparks i:nth-child(2) { --spark-x: .15rem; --spark-y: -2.6rem; inline-size: .5rem; animation-delay: .035s; }
+  .workflow-sparks i:nth-child(3) { --spark-x: 1.85rem; --spark-y: -1.1rem; }
+  .workflow-sparks i:nth-child(4) { --spark-x: 1.55rem; --spark-y: 1.65rem; inline-size: .5rem; animation-delay: .065s; }
+  .workflow-sparks i:nth-child(5) { --spark-x: -1.95rem; --spark-y: .95rem; inline-size: .48rem; animation-delay: .045s; }
+
   .workflow-title { transition: color .28s ease; }
-  .workflow-steps::after { transition: inline-size .45s var(--landing-ease); }
-  .workflow-steps li::before { transition: background-size .38s var(--landing-ease); }
+  .workflow-steps::after { transition: inline-size .16s ease-out; }
+  .workflow-steps li::before { transition: background-size .16s ease-out; }
+
+  @keyframes workflow-marker-pop {
+    0% { scale: .95; }
+    38% { scale: 1.17; }
+    100% { scale: 1; }
+  }
+  @keyframes workflow-spark {
+    0% { opacity: 0; transform: translate(calc(var(--spark-x) * .55), calc(var(--spark-y) * .55)) scale(.35); }
+    26% { opacity: 1; }
+    100% { opacity: 0; transform: translate(var(--spark-x), var(--spark-y)) scale(.7); }
+  }
 }
