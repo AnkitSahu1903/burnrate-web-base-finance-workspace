@@ -201,7 +201,7 @@ function ConnectionStatus() {
 }
 
 if (native) document.documentElement.classList.add('native-app');
-const adminPage = !native && /^\/admin(?:\/|$)/.test(window.location.pathname);
+const adminPage = !native && document.querySelector('meta[name="burnrate-admin-portal"]');
 createRoot(document.getElementById('root')).render(adminPage ? <Suspense fallback={<AppLoading />}><AdminApp /></Suspense> :
   <>{native && <ConnectionStatus />}{!native && /^\/privacy\/?$/.test(window.location.pathname) ? <MarketingLayout page={privacyPage} signupHref="/pricing" /> : <App />}</>);
 if (!native && import.meta.env.PROD && 'serviceWorker' in navigator) {

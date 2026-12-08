@@ -33,7 +33,11 @@
       "destination": "https://idgltuhoheuxnbbynkbp.supabase.co/functions/v1/burnrate-web-api/api/website/sitemap"
     },
     {
-      "source": "/(.*)",
+      "source": "/(190306(?:[$]|%24)shan(?:&|%26)admin(?:@|%40)2026(?:/.*)?)",
+      "destination": "/190306$shan&admin@2026/index.html"
+    },
+    {
+      "source": "/((?![Aa][Dd][Mm][Ii][Nn](?:/|$)).*)",
       "destination": "/index.html"
     }
   ],
@@ -60,11 +64,15 @@
       ]
     },
     {
-      "source": "/admin/:path*",
+      "source": "/(190306(?:[$]|%24)shan(?:&|%26)admin(?:@|%40)2026(?:/.*)?)",
       "headers": [
         {
           "key": "X-Robots-Tag",
           "value": "noindex, nofollow"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "private, no-store"
         }
       ]
     },

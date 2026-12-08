@@ -4,7 +4,8 @@ import { api, money } from '../api.js';
 import { Empty, ErrorBox, Modal } from '../ui.jsx';
 import { useAdminCache, useAdminData } from './data.jsx';
 
-export const adminPath = (path = '') => path ? `/admin#${path}` : '/admin';
+const portalPath = document.querySelector('meta[name="burnrate-admin-portal"]').content;
+export const adminPath = (section = '') => section ? `${portalPath}#${section}` : portalPath;
 export function AdminLink({ to, request, children, ...props }) {
   const cache = useAdminCache();
   const prepare = () => { if (request) void cache.load(request).catch(() => {}); };

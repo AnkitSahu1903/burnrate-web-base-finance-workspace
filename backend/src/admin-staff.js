@@ -1,5 +1,6 @@
 import { configuredPublicOrigin } from './app-origin.js';
 import mongoose from 'mongoose';
+import { adminPortalPath } from '../../shared/admin-portal.js';
 import { PlatformSetting, Staff, StaffAudit, StaffInvite, staffRoles } from './admin-models.js';
 import { previewEnabled, singleMaster, staffView } from './admin-auth.js';
 import { digest, hashPassword, mailState, sendMail, token, tokenExpiry } from './auth.js';
@@ -89,7 +90,7 @@ export async function sendStaffInvite(req, res, origin, audit, { bootstrap = fal
     return saved;
   });
   if (!target) return res.sendStatus(204);
-  const link = new URL('/admin', origin(req));
+  const link = new URL(adminPortalPath, origin(req));
   link.hash = `invite/${value}`;
   if (local) return res.status(201).json({ message: 'Sample invitation created. Open the local link to test enrollment.', previewLink: link.href });
   try {

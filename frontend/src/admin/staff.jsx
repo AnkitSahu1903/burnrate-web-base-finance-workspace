@@ -151,7 +151,7 @@ export function InviteEnrollment({ token }) {
     setError('');
     try {
       await api('/admin/invite/accept', { method: 'POST', body: { token, password } });
-      window.history.replaceState(null, '', '/admin#invited');
+      window.history.replaceState(null, '', adminPath('invited'));
       setAccepted(true);
     } catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
@@ -162,7 +162,7 @@ export function InviteEnrollment({ token }) {
       <ShieldCheck className="ops-login-icon" size={22} />
       <h2>{accepted ? 'Your account is ready' : 'Accept invitation'}</h2>
       {error && <ErrorBox>{error}</ErrorBox>}
-      {accepted ? <><p>Sign in with your email address and the password you just set.</p><a className="button primary" href="/admin">Go to sign in</a></> :
+      {accepted ? <><p>Sign in with your email address and the password you just set.</p><a className="button primary" href={adminPath()}>Go to sign in</a></> :
         setup ? <><p>{staffRole(setup.role)}</p>
           <form className="ops-form" onSubmit={submit}>
             <label>Email address<input type="email" name="email" value={setup.email} autoComplete="username" readOnly /></label>
@@ -170,7 +170,7 @@ export function InviteEnrollment({ token }) {
             <label>Confirm password<input type="password" name="confirmation" autoComplete="new-password" required minLength={14} maxLength={128} /></label>
             <button className="button primary" type="submit" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}</button>
           </form></> : !error && <Wait message="Checking your invitation…" />}
-      {!accepted && <a className="ops-inline-link" href="/admin">Back to sign in</a>}
+      {!accepted && <a className="ops-inline-link" href={adminPath()}>Back to sign in</a>}
     </div></main>
   </div>;
 }

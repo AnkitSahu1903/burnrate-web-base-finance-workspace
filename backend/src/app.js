@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { parse } from 'csv-parse/sync';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { adminPortalPath, isAdminPortalPath, isLegacyAdminPath } from '../../shared/admin-portal.js';
 import { currencies } from '../../shared/constants.js';
 import { businessDay, countsInBurn, workspaceTimeZones } from '../../shared/finance.js';
 import { reportScopes } from '../../shared/report-scopes.js';
@@ -203,9 +204,10 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'X-Frame-Options': draftFrame ? 'SAMEORIGIN' : 'DENY',
-      'Content-Security-Policy': `default-src 'self'; script-src 'self'${paymentScript}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${draftFrame ? "'self'" : "'none'"}; base-uri 'none'; form-action 'self'${paymentSources}${req.path === '/admin' ? "; frame-src 'self'" : ''}`,
+      'Content-Security-Policy': `default-src 'self'; script-src 'self'${paymentScript}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${draftFrame ? "'self'" : "'none'"}; base-uri 'none'; form-action 'self'${paymentSources}${isAdminPortalPath(req.path) ? "; frame-src 'self'" : ''}`,
     });
     if (isProd() && req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
+    if (isLegacyAdminPath(req.path)) return res.sendStatus(404);
     next();
   });
   if (process.env.BURNRATE_STANDBY === 'true') {
@@ -813,7 +815,11 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
 
   const web = serveWeb ? fileURLToPath(new URL('../../frontend/dist/', import.meta.url)) : null;
   if (web && existsSync(web)) {
-    app.get(['/admin', '/admin/*'], (_req, res) => res.set('X-Robots-Tag', 'noindex, nofollow').sendFile('index.html', { root: web }));
+    app.get('*', (req, res, next) => {
+      if (!isAdminPortalPath(req.path)) return next();
+      res.set({ 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'private, no-store' })
+        .sendFile(`${adminPortalPath.slice(1)}/index.html`, { root: web });
+    });
     app.get('/sitemap.xml', wrap((req, res) => sitemap(req, res, origin(req))));
     app.use(express.static(web, { index: false }));
     app.get('*', wrap((req, res) => respondToWebsite(req, res, web, origin(req))));

@@ -3,6 +3,7 @@ import test from 'node:test';
 import mongoose from 'mongoose';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { openTestDatabase } from '../testing/database.js';
+import { adminPortalPath } from '../../shared/admin-portal.js';
 import { createApp } from '../src/app.js';
 import { databaseModels, withRegistrationTransaction } from '../src/database.js';
 import { Staff, StaffAudit, StaffInvite, PromoCampaign, ProductActivity } from '../src/admin-models.js';
@@ -176,6 +177,7 @@ test('staff invitations enroll with a password and website publishing verifies t
   assert.equal(outbound.length, 1);
   assert.deepEqual(outbound[0].to, [email]);
   const link = new URL(outbound[0].text.match(/https?:\/\/\S+$/)[0]);
+  assert.equal(link.pathname, adminPortalPath);
   const token = link.hash.split('/')[1];
   const setup = await publicBrowser('/admin/invite/setup', { body: { token } });
   assert.deepEqual(setup, { email, role: 'administrator' });

@@ -98,7 +98,7 @@ function WebsiteEditor({ data, staff, page, mode, settings }) {
     const protect = (event) => {
       const link = event.target.closest('a');
       const href = link?.getAttribute('href');
-      if (!href || link.target === '_blank' || !(href === '/admin' || href.startsWith('/admin#'))) return;
+      if (!href || link.target === '_blank' || href.split('#')[0] !== adminPath()) return;
       if (!window.confirm('Leave the editor and discard unsaved changes?')) event.preventDefault();
     };
     window.addEventListener('beforeunload', warn);

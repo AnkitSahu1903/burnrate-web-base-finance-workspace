@@ -1,6 +1,31 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import { adminPortalPath, isAdminPortalPath, isLegacyAdminPath, withAdminPortalPath } from '../shared/admin-portal.js';
+
+const adminPortal = {
+  name: 'burnrate-admin-portal',
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      if (!isLegacyAdminPath(req.url.split('?')[0])) return next();
+      res.statusCode = 404;
+      res.end('Not Found');
+    });
+  },
+  transformIndexHtml(html, { server, originalUrl, path }) {
+    return server && isAdminPortalPath((originalUrl ?? path).split('?')[0]) ? withAdminPortalPath(html) : html;
+  },
+  generateBundle: {
+    order: 'post',
+    handler(_options, bundle) {
+      this.emitFile({
+        type: 'asset',
+        fileName: `${adminPortalPath.slice(1)}/index.html`,
+        source: withAdminPortalPath(bundle['index.html'].source),
+      });
+    },
+  },
+};
 
 const envDir = fileURLToPath(new URL('..', import.meta.url));
 
@@ -18,7 +43,7 @@ export default defineConfig(({ mode }) => {
   }
   return {
     envDir,
-    plugins: [react(), native && {
+    plugins: [react(), !native && adminPortal, native && {
       name: 'burnrate-native-html',
       transformIndexHtml: {
         order: 'pre',

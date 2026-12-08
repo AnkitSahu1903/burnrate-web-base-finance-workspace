@@ -2,7 +2,7 @@
 
 ## Run locally
 
-With Node.js 22.13 or later and the repository dependencies installed, set `TEST_DATABASE_URL` to a local PostgreSQL server using a role with permission to create databases. Run `npm run admin:preview` and open [BurnRate Admin](http://127.0.0.1:4173/admin). Select **Open local preview** to use the seeded Master Super Admin. The launcher binds to loopback and creates a temporary PostgreSQL database with example customer records. Public analytics starts empty and populates when a preview visitor chooses **Allow analytics**.
+With Node.js 22.13 or later and the repository dependencies installed, set `TEST_DATABASE_URL` to a local PostgreSQL server using a role with permission to create databases. Run `npm run admin:preview` and open the URL printed by the launcher. Select **Open local preview** to use the seeded Master Super Admin. The launcher binds to loopback and creates a temporary PostgreSQL database with example customer records. Public analytics starts empty and populates when a preview visitor chooses **Allow analytics**.
 
 Use the avatar to edit the master profile. Use **Search** for modules and secondary screens such as Subscriptions, Payments, Enquiry inbox, Users & workspaces, Feature flags, and Service health. The public website button opens the published site in a separate tab.
 

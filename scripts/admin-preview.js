@@ -1,6 +1,7 @@
 import { startWebsitePublishing } from '../backend/src/site-publishing.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { adminPortalPath } from '../shared/admin-portal.js';
 import { priceTerms } from '../shared/billing.js';
 import { createApp } from '../backend/src/app.js';
 import { databaseModels } from '../backend/src/database.js';
@@ -137,7 +138,7 @@ try {
       server.once('error', reject);
     });
     startWebsitePublishing();
-    console.log(`BurnRate Admin local preview: http://127.0.0.1:${port}/admin`);
+    console.log(`BurnRate Admin local preview: http://127.0.0.1:${port}${adminPortalPath}`);
   }
 } catch (error) {
   console.error(error);

@@ -204,7 +204,7 @@ export default function AdminApp() {
     try {
       await api('/admin/logout', { method: 'POST' });
       setStaff(null);
-      window.history.replaceState(null, '', '/admin');
+      window.history.replaceState(null, '', adminPath());
       setRoute(readSection());
     } catch (failure) {
       setError(failure.message);
