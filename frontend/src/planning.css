@@ -7,7 +7,7 @@
 .plan-panel .panel-heading .button { flex-shrink: 0; }
 .plan-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 14px; margin: 0; }
 .plan-metrics dt { font-size: 12px; font-weight: 650; color: var(--muted); margin-bottom: 5px; }
-.plan-metrics dd { font-family: var(--heading); font-size: 21px; font-weight: 800; margin: 0; overflow-wrap: anywhere; }
+.plan-metrics dd { font-family: var(--figures); font-size: 21px; font-weight: 730; margin: 0; overflow-wrap: anywhere; }
 .weekly-metrics { padding: 17px; border: 1px solid #e9e3fa; border-radius: 9px; background: #f8f5ff; }
 .plan-callout { margin: 14px 0; padding: 12px 14px; background: #f4f2fb; border-radius: 8px; color: #504664; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .plan-callout-warning { color: #85392e; background: #fdf0eb; }

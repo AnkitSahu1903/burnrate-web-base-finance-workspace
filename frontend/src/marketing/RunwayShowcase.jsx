@@ -55,19 +55,19 @@ export function RunwayShowcase() {
       <div className="runway-showcase-halo" aria-hidden="true" />
       <div className="runway-showcase-slip runway-showcase-slip-ledger" aria-hidden="true">
         <span><Wallet size={15} /> Cash on hand</span>
-        <strong>{shortMoney(sample.cash, 'USD')}</strong>
+        <strong>{shortMoney(sample.cash)}</strong>
         <div><i /><i /><i /><i /></div>
       </div>
       <div className="runway-showcase-slip runway-showcase-slip-burn" aria-hidden="true">
         <span><Flame size={15} /> Monthly burn</span>
-        <strong>{shortMoney(forecast.net, 'USD')}</strong>
+        <strong>{shortMoney(forecast.net)}</strong>
         <div className="runway-showcase-mini">{cashFlow.map(([month, , expense]) => <i key={month} style={{ height: expense / 60 * 100 + '%' }} />)}</div>
       </div>
       <figure className="runway-showcase-card" id="runway-showcase-result">
         <figcaption><ChartNoAxesCombined size={19} aria-hidden="true" /> Runway forecast <small>Sample data</small></figcaption>
         <div className="runway-showcase-result" role="status" aria-atomic="true">
           <strong key={active}>{runwayLabel(forecast)}</strong>
-          <span>{scenario.label} · {shortMoney(forecast.net, 'USD')} net burn per month</span>
+          <span>{scenario.label} · {shortMoney(forecast.net)} net burn per month</span>
         </div>
         <div className="runway-showcase-chart">
           <p>Projected cash balance</p>
@@ -76,7 +76,7 @@ export function RunwayShowcase() {
             return <li key={month}>
               <div aria-hidden="true"><i style={{ '--balance': balance / sample.cash * 100 + '%', '--column': index }} /></div>
               <span>{month ? 'Mo ' + month : 'Today'}</span>
-              <span className="sr-only">{shortMoney(balance, 'USD')}</span>
+              <span className="sr-only">{shortMoney(balance)}</span>
             </li>;
           })}</ol>
         </div>

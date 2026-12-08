@@ -44,8 +44,8 @@ export function MarketingFooter({ hasSession, page, pages, signupHref, cms, prev
       <figure className="landing-footer-chart" data-reveal>
         <figcaption><span className="landing-footer-chart-icon"><ChartNoAxesCombined size={18} /></span><strong>Cash runway example</strong><small>Sample data</small></figcaption>
         <dl className="landing-footer-metrics">
-          <div><dt>Cash on hand</dt><dd>{shortMoney(sample.cash, 'USD')}</dd></div>
-          <div><dt>Monthly net burn</dt><dd>{shortMoney(sampleForecast.net, 'USD')}</dd></div>
+          <div><dt>Cash on hand</dt><dd>{shortMoney(sample.cash)}</dd></div>
+          <div><dt>Monthly net burn</dt><dd>{shortMoney(sampleForecast.net)}</dd></div>
           <div><dt>Cash runway</dt><dd>{sampleForecast.months} <small>months</small></dd></div>
         </dl>
         <ol className="landing-footer-plot" role="list" aria-label="Projected cash balance">
@@ -53,7 +53,7 @@ export function MarketingFooter({ hasSession, page, pages, signupHref, cms, prev
             const balance = Math.max(0, sample.cash - sampleForecast.net * month);
             return <li key={month} style={{ '--checkpoint': index }}>
               <span>{month === 0 ? 'Today' : 'Month ' + month}</span>
-              <strong>{shortMoney(balance, 'USD')}</strong>
+              <strong>{shortMoney(balance)}</strong>
               <span className="landing-footer-column" aria-hidden="true">
                 <i style={{ '--balance': balance / sample.cash * 100 + '%' }} />
               </span>

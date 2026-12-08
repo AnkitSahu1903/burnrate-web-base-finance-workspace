@@ -5,6 +5,15 @@ export const countsInBurn = (entry) => !entry.excludeFromBurn && !nonOperatingCa
 export const workspaceTimeZones = ['UTC', 'Asia/Kolkata'];
 export const workspaceTimeZone = (company) => company?.timeZone || (company?.currency === 'INR' ? 'Asia/Kolkata' : 'UTC');
 export const moneyLocale = (currency) => currency === 'INR' ? 'en-IN' : 'en';
+export const defaultCurrency = 'INR';
+export const currencyLabel = (currency = defaultCurrency) => currency === 'INR' ? '₹' : currency;
+
+export function moneyFormatter(currency = defaultCurrency, options) {
+  return new Intl.NumberFormat(moneyLocale(currency), {
+    style: 'currency', currency, currencyDisplay: currency === 'INR' ? 'symbol' : 'code', ...options,
+  });
+}
+
 export const monthStart = (date, offset = 0) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1));
 
 export function businessDay(company, now = new Date()) {

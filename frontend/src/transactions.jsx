@@ -1,7 +1,7 @@
 import { ArrowDownToLine, ChevronLeft, ChevronRight, Edit3, FileUp, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { expenseCategories, incomeCategories } from '../../shared/constants.js';
-import { nonOperatingCategories } from '../../shared/finance.js';
+import { currencyLabel, nonOperatingCategories } from '../../shared/finance.js';
 import { api, cashFlowLabel, dateLabel, money, signedMoney, today, useData } from './api.js';
 import { BankAccounts } from './bank-review.jsx';
 import { CategoryIcon, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
@@ -177,7 +177,7 @@ export function EntryModal({ record, company, close, complete }) {
     }
   }
 
-  return <Modal title={record ? 'Edit transaction' : 'Add transaction'} description={`Amounts are recorded in ${company.currency}.`} close={close}>
+  return <Modal title={record ? 'Edit transaction' : 'Add transaction'} close={close}>
     {confirm ? <div className="form-stack"><p>Delete “{record.description}” from your company ledger?</p><ErrorBox>{error}</ErrorBox><div className="modal-actions"><button className="button secondary" onClick={() => setConfirm(false)}>Keep transaction</button><button className="button danger" disabled={busy} onClick={() => mutate('DELETE')}>Delete transaction</button></div></div> :
       <form className="form-stack" onSubmit={(e) => { e.preventDefault(); mutate(record ? 'PATCH' : 'POST', { ...Object.fromEntries(new FormData(e.currentTarget)), excludeFromBurn }); }}>
         <div className="form-row">
@@ -186,7 +186,7 @@ export function EntryModal({ record, company, close, complete }) {
         </div>
         <label>Description<input name="description" maxLength={120} required placeholder={type === 'income' ? 'e.g. Client payment' : 'e.g. Cloud hosting'} defaultValue={record?.description} /></label>
         <div className="form-row">
-          <label>Amount ({company.currency})<input type="number" name="amount" min="0.01" max="999999999999.99" step="0.01" required placeholder="0.00" defaultValue={record ? (record.cents / 100).toFixed(2) : ''} /></label>
+          <label>Amount ({currencyLabel(company.currency)})<input type="number" name="amount" min="0.01" max="999999999999.99" step="0.01" required placeholder="0.00" defaultValue={record ? (record.cents / 100).toFixed(2) : ''} /></label>
           <label>Date<input type="date" name="date" min="1900-01-01" max={today(company)} value={date} onChange={(event) => setDate(event.target.value)} required /></label>
         </div>
         {bank?.accounts.length > 0 && <label>Bank account<select name="bankAccount" value={account} onChange={(event) => setAccount(event.target.value)}>

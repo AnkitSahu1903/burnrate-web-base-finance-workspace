@@ -121,7 +121,7 @@
 .pricing-card-description { margin-top: .4rem; color: var(--landing-muted); font-size: .9375rem; line-height: 1.5; }
 .pricing-card-rate { margin-block: 1.15rem .95rem; color: var(--landing-muted); font-size: .875rem; }
 .pricing-card-rate p:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .36rem; }
-.pricing-card-rate strong { color: var(--landing-deep); font: 850 clamp(2.3rem, 4.1vw, 3.5rem)/1.1 var(--heading); letter-spacing: -.055em; font-variant-numeric: tabular-nums; }
+.pricing-card-rate strong { color: var(--landing-deep); font: 750 clamp(2.3rem, 4.1vw, 3.5rem)/1.1 var(--figures); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
 .pricing-card-rate p + p { margin-top: .26rem; font-weight: 600; }
 .landing-button.pricing-card-action { justify-content: space-between; padding-inline: .8rem; font-size: .875rem; }
 .pricing-card-action::after { content: ''; position: absolute; inset: 0; border-radius: 19px; }

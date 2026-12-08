@@ -1,6 +1,7 @@
 import { Building2, CircleCheck, FileUp, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { expenseCategories, incomeCategories } from '../../shared/constants.js';
+import { currencyLabel } from '../../shared/finance.js';
 import { api, dateLabel, money, runwayLabel, today, useData } from './api.js';
 import { ErrorBox, Modal } from './ui.jsx';
 
@@ -247,7 +248,7 @@ export function BankImportModal({ company, initialAccount, pending = null, close
           <div className="bank-closing">
             <label className="checkbox-label"><input type="checkbox" checked={acceptClosing}
               onChange={(event) => setAcceptClosing(event.target.checked)} /> Confirm the closing balance for this account</label>
-            {acceptClosing && <label>Closing balance ({company.currency})<input type="number" step="0.01" value={closing} required
+            {acceptClosing && <label>Closing balance ({currencyLabel(company.currency)})<input type="number" step="0.01" value={closing} required
               onChange={(event) => setClosing(event.target.value)} /></label>}
             {bank.data?.workspaceBalance && <p>A workspace-wide cash balance currently takes precedence for runway. The account’s closing balance is saved for reconciliation.</p>}
             {selected?.asOf && <p>Latest confirmed close for {selected.name} is {dateLabel(selected.asOf)}.</p>}

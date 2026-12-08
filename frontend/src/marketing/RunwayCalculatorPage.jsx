@@ -40,6 +40,7 @@ function RunwayScenarios({ cash, forecast, today }) {
 
 export function RunwayCalculatorPage({ overview = false, site = defaultWebsite }) {
   const copy = site.content.calculator;
+  const description = copy.description.replace('Enter your amounts in US dollars.', 'Enter your amounts in Indian rupees.');
   const [values, setValues] = useState({ cash: sample.cash / 100, expense: sample.expense / 100, income: sample.income / 100 });
   const amounts = calculatorFields.map(([key]) => {
     const value = values[key] === '' ? NaN : Number(values[key]);
@@ -58,10 +59,10 @@ export function RunwayCalculatorPage({ overview = false, site = defaultWebsite }
           <p>Try different amounts to see how long your cash might last. This example assumes the same expenses and income each month.</p>
         </> : <>
           <h1 className="landing-page-title" id="landing-calculator-title"><DesignText target="copy.calculator.title">{copy.title}</DesignText> <DesignText target="copy.calculator.accent" className="landing-heading-accent">{copy.accent}</DesignText></h1>
-          <DesignText as="p" target="copy.calculator.description">{copy.description}</DesignText>
+          <DesignText as="p" target="copy.calculator.description">{description}</DesignText>
         </>}
-        <div className="landing-calculator-inputs" role="group" aria-label="Runway calculator inputs in US dollars">
-          {calculatorFields.map(([key, label]) => <label key={key}>{label}<span><span aria-hidden="true">$</span><input type="number" min="0" step="0.01" inputMode="decimal" value={values[key]} onChange={(event) => setValues({ ...values, [key]: event.target.value })} /></span></label>)}
+        <div className="landing-calculator-inputs" role="group" aria-label="Runway calculator inputs in Indian rupees">
+          {calculatorFields.map(([key, label]) => <label key={key}>{label}<span><span aria-hidden="true">₹</span><input type="number" min="0" step="0.01" inputMode="decimal" value={values[key]} onChange={(event) => setValues({ ...values, [key]: event.target.value })} /></span></label>)}
         </div>
       </div>
       <figure className="landing-projection" data-reveal data-motion>
@@ -73,7 +74,7 @@ export function RunwayCalculatorPage({ overview = false, site = defaultWebsite }
         {forecast && <div className="landing-balance-chart" data-reveal>
           <p>{overview ? 'Projected cash balance' : 'Projected cash balance over 12 months'}</p>
           <ul>{projectionMonths.map((month, index) => <li key={month}>
-            <span className="landing-balance-value">{shortMoney(balances[index], 'USD')}</span>
+            <span className="landing-balance-value">{shortMoney(balances[index])}</span>
             <span className="landing-balance-track" aria-hidden="true"><i style={{ '--balance': `${balances[index] / maxBalance * 100}%`, '--bar-index': index }} /></span>
             <span>{month === 0 ? 'Today' : `Mo ${month}`}</span>
           </li>)}</ul>

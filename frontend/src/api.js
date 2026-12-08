@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { businessDay, moneyLocale } from '../../shared/finance.js';
+import { businessDay, moneyFormatter } from '../../shared/finance.js';
 import { native, nativeApiOrigin, nativeSession, saveNativeSession } from './native.js';
 
 export function workspaceHeaders() {
@@ -85,15 +85,15 @@ export function useLedgerRefresh(enabled) {
   return [version, refresh];
 }
 
-export function money(value, currency = 'USD', digits = value % 100 === 0 ? 0 : 2) {
-  return new Intl.NumberFormat(moneyLocale(currency), {
-    style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits,
+export function money(value, currency, digits = value % 100 === 0 ? 0 : 2) {
+  return moneyFormatter(currency, {
+    minimumFractionDigits: digits, maximumFractionDigits: digits,
   }).format(value / 100);
 }
 
 export function shortMoney(value, currency) {
-  return new Intl.NumberFormat(moneyLocale(currency), {
-    style: 'currency', currency, notation: 'compact', maximumFractionDigits: 1,
+  return moneyFormatter(currency, {
+    notation: 'compact', maximumFractionDigits: 1,
   }).format(value / 100);
 }
 

@@ -2,7 +2,7 @@ import { ProductCatalogue } from './CmsContent.jsx';
 import { DesignText } from './VisualDesign.jsx';
 import { defaultWebsite } from '../../../shared/website.js';
 import { Bell, ChartNoAxesCombined, FileSpreadsheet, ReceiptText, Users, Wallet } from 'lucide-react';
-import { shortMoney } from '../api.js';
+import { shortMoney, signedMoney } from '../api.js';
 import { BurnInfographic, OrbitRings } from './MarketingGraphics.jsx';
 import { sample } from './sample.js';
 
@@ -49,7 +49,7 @@ export function FeaturesPage({ overview = false, site = defaultWebsite, preview 
             <CardTitle><DesignText target="text.features.spendingTitle">See where</DesignText> <DesignText target="text.features.spendingAccent" className="landing-heading-accent">your money goes</DesignText></CardTitle>
             <p>{overview ? 'Compare income with expenses over time. Break down operating spend by category to see what drives your burn.' : <DesignText target="text.features.spendingDescription">Compare monthly income and expenses, track net operating cash flow, and see which spending categories contribute most to your burn.</DesignText>}</p>
             <figure className="landing-spend-chart" data-reveal data-motion>
-              <div className="landing-spend-ring" style={{ '--spend-stops': spendStops }} aria-hidden="true"><span><strong>{shortMoney(sample.expense, 'USD')}</strong><small>Expenses</small></span></div>
+              <div className="landing-spend-ring" style={{ '--spend-stops': spendStops }} aria-hidden="true"><span><strong>{shortMoney(sample.expense)}</strong><small>Expenses</small></span></div>
               <figcaption><strong>Sample expense mix</strong><ul>{spendMix.map(([label, share, color]) => <li key={label}><i style={{ backgroundColor: color }} /><span>{label}</span><b>{share}%</b></li>)}</ul></figcaption>
             </figure>
           </article>
@@ -58,8 +58,8 @@ export function FeaturesPage({ overview = false, site = defaultWebsite, preview 
             <CardTitle><DesignText target="text.features.ledgerTitle">Keep one</DesignText> <DesignText target="text.features.ledgerAccent" className="landing-heading-accent">company ledger</DesignText></CardTitle>
             <p>{overview ? 'Import bank statements, review possible duplicates, and confirm the closing balance. Track funding separately from operating burn.' : <DesignText target="text.features.ledgerDescription">Record income, expenses, and funding as they happen. Use the CSV template to import up to 1,000 entries per file and filter the ledger by date or category.</DesignText>}</p>
             <ul className="landing-ledger" aria-label="Sample transactions" data-reveal>
-              <li><span><ReceiptText size={16} /></span><div>Cloud hosting<small>Infrastructure</small></div><strong>−$1,240</strong></li>
-              <li><span><Wallet size={16} /></span><div>Client payment<small>Operating income</small></div><strong>+$4,800</strong></li>
+              <li><span><ReceiptText size={16} /></span><div>Cloud hosting<small>Infrastructure</small></div><strong>{signedMoney(-124_000)}</strong></li>
+              <li><span><Wallet size={16} /></span><div>Client payment<small>Operating income</small></div><strong>{signedMoney(480_000)}</strong></li>
             </ul>
           </article>
           {(overview ? featureHighlights : workspaceFeatures).map(({ id, Icon, title, accent, description }, index) => <article className="landing-feature landing-feature-compact" id={id} key={title} data-reveal>

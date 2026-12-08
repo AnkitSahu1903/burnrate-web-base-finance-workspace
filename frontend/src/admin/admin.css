@@ -95,7 +95,7 @@
 .ops-metric-link .ops-metric-top { display: flex; align-items: start; justify-content: space-between; gap: 8px; width: 100%; }
 .ops-metric-link svg { flex: 0 0 auto; color: var(--accent-dark); }
 .ops-metric-link:hover .ops-metric-top { color: var(--accent-dark); }
-.ops-metric > strong { font: 680 clamp(24px, 2.6vw, 34px)/1.13 var(--heading); letter-spacing: -.045em; overflow-wrap: anywhere; }
+.ops-metric > strong { font: 720 clamp(24px, 2.6vw, 34px)/1.13 var(--figures); letter-spacing: -.025em; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .ops-metric > small { color: var(--ops-subtle); font-size: .8125rem; line-height: 1.45; }
 .ops-overview-grid, .ops-detail-grid, .ops-section-grid, .ops-service-grid { display: grid; gap: 24px; align-items: start; }
 .ops-overview-grid, .ops-detail-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }

@@ -21,11 +21,11 @@ export function BurnInfographic() {
     </figcaption>
     <div className="landing-burn-orbits" aria-hidden="true"><OrbitRings /></div>
     <div className="landing-burn-equation" role="group" aria-label="Expenses minus income equals net burn">
-      <div><span>Expenses</span><strong>{shortMoney(sample.expense, 'USD')}</strong></div>
+      <div><span>Expenses</span><strong>{shortMoney(sample.expense)}</strong></div>
       <span aria-hidden="true">−</span>
-      <div><span>Income</span><strong>{shortMoney(sample.income, 'USD')}</strong></div>
+      <div><span>Income</span><strong>{shortMoney(sample.income)}</strong></div>
       <span aria-hidden="true">=</span>
-      <div><span>Net burn</span><strong>{shortMoney(sampleForecast.net, 'USD')}</strong></div>
+      <div><span>Net burn</span><strong>{shortMoney(sampleForecast.net)}</strong></div>
     </div>
     <div className="landing-burn-breakdown">
       <strong>Share of operating expenses</strong>

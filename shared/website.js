@@ -68,7 +68,7 @@ export const defaultWebsite = {
       description: 'Choose a plan and set up your workspace to start your seven-day free trial.',
       note: 'Prices are in INR per user in each workspace. Applicable GST is extra.' },
     features: { title: 'Features for your', accent: 'finance workflow', description: 'Bring your ledger, cash balance, and runway forecast into one workspace.' },
-    calculator: { title: 'Runway', accent: 'calculator', description: 'Estimate how long your company cash will last at the same income and spending each month. Enter your amounts in US dollars.' },
+    calculator: { title: 'Runway', accent: 'calculator', description: 'Estimate how long your company cash will last at the same income and spending each month. Enter your amounts in Indian rupees.' },
     faq: { title: 'Frequently asked', accent: 'questions', ...Object.fromEntries(allFaq.flatMap(([question, answer], index) => [[`question${index}`, question], [`answer${index}`, answer]])) },
     contact: { title: 'Contact Team', description: 'Send us your questions about BurnRate, share product feedback, or get help with your workspace.', email: 'ankitsahu1936@gmail.com' },
   },

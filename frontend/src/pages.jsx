@@ -2,7 +2,7 @@ import { monthsOfYear } from '../../shared/onboarding.js';
 import { AlertTriangle, ArrowRight, Bell, CheckCircle2, Hourglass, SlidersHorizontal, Trash2, UserPlus, UserRound, Users, Wallet } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { roles } from '../../shared/constants.js';
-import { project } from '../../shared/finance.js';
+import { currencyLabel, project } from '../../shared/finance.js';
 import { api, cashFlowLabel, dateLabel, money, projectedMonthlyCashLabel, runwayLabel, signedMoney, today, useData } from './api.js';
 import { Categories, Trends } from './dashboard.jsx';
 import { Planning, RunwayNavigation, runwayScreens } from './planning.jsx';
@@ -133,7 +133,7 @@ function CustomScenario({ stats, currency, initialCost }) {
     <h2>Custom scenario</h2>
     <p>Model a monthly cost such as a new hire, a change in revenue, or both.</p>
     <div className="form-stack scenario-inputs"><div className="form-row">
-      <label>Monthly expense change ({currency})<input type="number" step="0.01" placeholder="0.00" value={cost} onChange={(event) => setCost(event.target.value)} /></label>
+      <label>Monthly expense change ({currencyLabel(currency)})<input type="number" step="0.01" placeholder="0.00" value={cost} onChange={(event) => setCost(event.target.value)} /></label>
       <label>Monthly income change (%)<input type="number" min="-100" max="1000" step="0.1" placeholder="0" value={price} onChange={(event) => setPrice(event.target.value)} /></label>
     </div></div>
     {scenario ? <>
@@ -271,7 +271,7 @@ export function Settings({ section, session, cash, cashError, replace, refreshed
                 </select></label>
               </div>
               <dl className="settings-facts">
-                <div><dt>Base currency</dt><dd>{company.currency}</dd></div>
+                <div><dt>Base currency</dt><dd>{currencyLabel(company.currency)}</dd></div>
                 {company.financialYearStart && <div><dt>Financial year starts</dt><dd>{monthsOfYear[company.financialYearStart - 1]}</dd></div>}
               </dl>
               {isAdmin && <div><button className="button primary" disabled={busy}>Save workspace details</button></div>}
@@ -320,7 +320,7 @@ export function Settings({ section, session, cash, cashError, replace, refreshed
             <p className="settings-note" role="status">Loading cash balance…</p>}
           {isAdmin && <form className="form-stack settings-cash-form" onSubmit={(event) => save(event, 'Closing cash balance saved.')}>
             <div className="form-row">
-              <label>Closing balance ({company.currency})<input type="number" name="cash" defaultValue={company.cashAsOf ? (company.cashCents / 100).toFixed(2) : undefined} min="-999999999999.99" max="999999999999.99" step="0.01" placeholder="0.00" required /></label>
+              <label>Closing balance ({currencyLabel(company.currency)})<input type="number" name="cash" defaultValue={company.cashAsOf ? (company.cashCents / 100).toFixed(2) : undefined} min="-999999999999.99" max="999999999999.99" step="0.01" placeholder="0.00" required /></label>
               <label>Closing date<input type="date" name="cashAsOf" defaultValue={company.cashAsOf?.slice(0, 10) ?? today(company)} min="1900-01-01" max={today(company)} required /></label>
             </div>
             <p>Use the balance at the end of that date. Later transactions update the estimate automatically.</p>

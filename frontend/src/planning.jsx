@@ -1,7 +1,7 @@
 import { CalendarDays, ChevronDown, Clock3, Edit3, GitCompareArrows, Link2, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { project } from '../../shared/finance.js';
+import { currencyLabel, project } from '../../shared/finance.js';
 import { api, dateLabel, money, runwayLabel, shortMoney, signedMoney, useData } from './api.js';
 import { Empty, ErrorBox, Modal } from './ui.jsx';
 
@@ -48,7 +48,7 @@ function WeeklyCalendar({ forecast, plan, currency, canClear, onClear, overlay }
         <LineChart data={weeks} margin={{ left: 3, right: 17, top: 16, bottom: 4 }}>
           <CartesianGrid vertical={false} stroke="#ebe8f3" />
           <XAxis dataKey="label" tick={{ fontSize: 11 }} tickLine={false} minTickGap={22} />
-          <YAxis tickFormatter={(value) => shortMoney(value, currency)} tick={{ fontSize: 11 }} tickLine={false} width={65} />
+          <YAxis tickFormatter={(value) => shortMoney(value, currency)} tick={{ fontSize: 11 }} tickLine={false} width={currency === 'INR' ? 65 : 78} />
           <ReferenceLine y={plan.minimum} stroke="#ac643d" strokeDasharray="4 4" ifOverflow="extendDomain" />
           <Tooltip formatter={moneyLabel} />
           {overlay && <Line type="linear" dataKey="baseline" name="Current plan" stroke="#8c85a6" strokeDasharray="5 4" dot={false} isAnimationActive={false} />}
@@ -90,7 +90,7 @@ function PaymentFields({ value, change, currency }) {
     <label>Description<input required maxLength={100} placeholder="e.g. Monthly payroll" {...field('description')} /></label>
     <div className="form-row">
       <label>Direction<select {...field('type')}><option value="expense">Cash out</option><option value="income">Cash in</option></select></label>
-      <label>Amount ({currency})<input type="number" min="0.01" max="999999999999.99" step="0.01" required {...field('amount')} /></label>
+      <label>Amount ({currencyLabel(currency)})<input type="number" min="0.01" max="999999999999.99" step="0.01" required {...field('amount')} /></label>
     </div>
     <div className="form-row">
       <label>Expected date<input type="date" min="1900-01-01" max="9999-12-31" required {...field('date')} /></label>
@@ -165,7 +165,7 @@ function MinimumModal({ plan, currency, close, complete }) {
       await api('/planning/minimum', { method: 'PATCH', body: { amount } });
       return 'Minimum cash updated.';
     }}>
-    <label>Minimum cash ({currency})<input type="number" required step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+    <label>Minimum cash ({currencyLabel(currency)})<input type="number" required step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
   </EditorModal>;
 }
 

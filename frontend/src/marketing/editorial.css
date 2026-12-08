@@ -151,8 +151,9 @@
 .runway-showcase-result { margin-block: 1.05rem 1.15rem; }
 .runway-showcase-result strong {
   display: block;
-  font: 400 clamp(2.65rem, 5.25vw, 5.05rem)/1 var(--landing-display);
-  letter-spacing: -.075em;
+  font: 750 clamp(2.4rem, 5vw, 4.5rem)/1 var(--figures);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.04em;
   color: var(--landing-lime);
   white-space: nowrap;
 }
@@ -198,7 +199,7 @@
   color: #33283b;
 }
 .runway-showcase-slip > span { display: flex; align-items: center; gap: .35rem; font-size: .875rem; font-weight: 720; }
-.runway-showcase-slip > strong { font: 400 clamp(1.7rem, 3.5vw, 2.9rem)/1 var(--landing-display); }
+.runway-showcase-slip > strong { font: 730 clamp(1.7rem, 3.5vw, 2.9rem)/1 var(--figures); font-variant-numeric: tabular-nums; letter-spacing: -.025em; }
 .runway-showcase-slip-ledger { left: 2%; bottom: 10%; color: #403324; background: #f3e1c6; transform: translateX(-1%) rotate(-15deg); }
 .runway-showcase-slip-burn { right: 0; top: 8%; background: #eee1fc; transform: rotate(14deg); justify-items: end; }
 .runway-showcase-slip-ledger > div { display: grid; gap: .42rem; width: 76%; }
@@ -262,7 +263,7 @@
 .landing-spend-chart { border-color: #e3d8e2; }
 .landing-planning { background: linear-gradient(150deg, #f6f3ed 32%, #eae1f1 100%); }
 .landing-calculator-inputs label > span { border-color: #af9fbd; border-radius: .36rem; background: var(--landing-sheet); }
-.landing-projection-result strong { color: var(--landing-lime); font: 400 clamp(2.65rem, 5.7vw, 5rem)/1 var(--landing-display); letter-spacing: -.065em; }
+.landing-projection-result strong { color: var(--landing-lime); font: 750 clamp(2.4rem, 5vw, 4.5rem)/1 var(--figures); font-variant-numeric: tabular-nums; letter-spacing: -.035em; }
 .landing-balance-track i { background: linear-gradient(#ddf7ab, #abc885); }
 .landing-calculator-method, .landing-scenario-card { border-radius: .65rem; background: var(--landing-sheet); }
 .landing-scenario-card[data-current] { background: #ede3f4; }
@@ -276,7 +277,6 @@
 .landing .pricing-card { border-radius: .7rem; background: var(--landing-sheet); }
 .landing .pricing-card[data-recommended] { background: #f0e7f9; }
 .landing .pricing-card h2 { letter-spacing: -.015em; }
-.landing .pricing-card-rate strong { font-family: var(--landing-display); font-weight: 400; }
 .landing .pricing-card-action { justify-content: center; }
 .landing .pricing-overview { background: #f4efe5; border-color: #dcd0bd; }
 .landing .pricing-overview-plans { background: var(--landing-sheet); }
