@@ -1,0 +1,118 @@
+.landing-workflow {
+  --workflow-accent: var(--landing-violet);
+  --workflow-paper: var(--landing-paper);
+  --workflow-surface: var(--landing-sheet);
+  --workflow-ink: var(--landing-deep);
+  --workflow-muted: var(--landing-muted);
+  --workflow-contrast: #fff;
+  --workflow-rail: color-mix(in srgb, var(--workflow-accent) 23%, var(--workflow-paper));
+  --landing-heading-accent: var(--workflow-accent);
+  padding-block: clamp(3.4rem, 7.5vw, 7.25rem);
+  border-block: 1px solid var(--landing-line);
+  background: radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--workflow-accent) 9%, transparent), transparent 58%), var(--workflow-paper);
+  color: var(--workflow-ink);
+}
+
+.cms-site[data-cms-theme=dark] .landing-workflow {
+  --workflow-accent: var(--landing-lavender);
+  --workflow-paper: var(--cms-dark);
+  --workflow-surface: color-mix(in srgb, var(--workflow-accent) 12%, var(--workflow-paper));
+  --workflow-ink: #fcf8ff;
+  --workflow-muted: #e1d7ea;
+  --workflow-contrast: var(--landing-deep);
+  border-color: var(--workflow-rail);
+}
+
+.landing .workflow-intro h2 {
+  font: 800 clamp(2.2rem, 4.6vw, 4.5rem)/1.08 'Manrope Variable', Manrope, sans-serif;
+  letter-spacing: -.048em;
+  text-wrap: pretty;
+}
+
+.workflow-intro > p:last-child {
+  margin-top: .8rem;
+  color: var(--workflow-muted);
+  font-size: clamp(1rem, 1.6vw, 1.2rem);
+}
+
+.workflow-steps {
+  --workflow-node: clamp(3rem, 5vw, 3.8rem);
+  --workflow-gap: clamp(1.1rem, 3vw, 3rem);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--workflow-gap);
+  margin: clamp(2.2rem, 4.8vw, 4rem) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workflow-steps::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: calc(var(--workflow-node) / 2 - 1px) 0 auto calc(var(--workflow-node) / 2);
+  height: 2px;
+  background: linear-gradient(to right, var(--workflow-accent), var(--workflow-rail) 62% 92%, transparent);
+  transform-origin: left;
+}
+
+.workflow-number {
+  display: grid;
+  width: var(--workflow-node);
+  aspect-ratio: 1;
+  place-items: center;
+  border: 2px solid var(--workflow-rail);
+  border-radius: 50%;
+  background: var(--workflow-surface);
+  color: var(--workflow-accent);
+  font: 650 clamp(1.2rem, 2vw, 1.55rem)/1 var(--figures);
+  font-variant-numeric: tabular-nums;
+}
+
+.workflow-steps li:first-child .workflow-number {
+  border-color: var(--workflow-accent);
+  background: var(--workflow-accent);
+  color: var(--workflow-contrast);
+  box-shadow: 0 0 0 .42rem var(--workflow-rail);
+}
+
+.workflow-copy { margin-top: clamp(.92rem, 2.1vw, 1.6rem); }
+.workflow-copy h3 {
+  font: 760 clamp(1.22rem, 2.1vw, 1.65rem)/1.2 'Manrope Variable', Manrope, sans-serif;
+  letter-spacing: -.02em;
+}
+.workflow-copy p { margin-top: .5rem; color: var(--workflow-muted); text-wrap: pretty; }
+
+@media (max-width: 760px) {
+  .workflow-steps { --workflow-node: 2.85rem; --workflow-gap: 1.35rem; grid-template-columns: minmax(0, 1fr); }
+  .workflow-steps::before { display: none; }
+  .workflow-steps li {
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--workflow-node) minmax(0, 1fr);
+    gap: 1.1rem;
+    align-items: start;
+  }
+  .workflow-steps li:not(:last-child)::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset-block: calc(var(--workflow-node) / 2) calc(0px - var(--workflow-gap) - var(--workflow-node) / 2);
+    inset-inline-start: calc(var(--workflow-node) / 2 - 1px);
+    width: 2px;
+    background: var(--workflow-rail);
+  }
+  .workflow-copy { margin-top: .18rem; }
+  .workflow-copy p { margin-top: .28rem; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .landing:not(.cms-motion-off) .workflow-steps[data-reveal-state='shown']::before {
+    animation: landing-expand 1.05s var(--landing-ease) backwards;
+  }
+  .landing:not(.cms-motion-off) .workflow-steps[data-reveal-state='shown'] li > * {
+    animation: landing-enter .52s var(--workflow-delay) var(--landing-ease) backwards;
+  }
+}

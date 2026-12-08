@@ -22,7 +22,7 @@ const authRoutes = ['login', 'register', 'invite', 'verify', 'verify-trial', 'fo
 const readLocation = () => {
   const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
   const value = window.location.hash.slice(1);
-  if (native && (pathname !== '/' || !value || /^(?:start-trial|google-setup|landing-main|burn-rate)(?:=|$)/.test(value))) return { route: 'overview' };
+  if (native && (pathname !== '/' || !value || /^(?:start-trial|google-setup|landing-main|burn-rate|how-it-works)(?:=|$)/.test(value))) return { route: 'overview' };
   if (nativeStoreBuild && /^(?:register|verify|verify-trial|invite)(?:=|$)/.test(value)) return { route: 'login' };
   if (pathname === '/payment') {
     const query = new URLSearchParams(window.location.search);
@@ -32,7 +32,7 @@ const readLocation = () => {
   if (/^\/(?:p|legal)\/[a-z0-9-]+$/.test(pathname)) return { route: 'landing', page: { path: pathname, custom: true } };
   const page = marketingPages.find(({ path, legacyHash }) => path === pathname || (pathname === '/' && legacyHash === value));
   if (!page && pathname !== '/') return { route: 'landing', page: { path: pathname, custom: true } };
-  if (page || !value || value === 'landing-main' || value === 'burn-rate') return { route: 'landing', page };
+  if (page || !value || ['landing-main', 'burn-rate', 'how-it-works'].includes(value)) return { route: 'landing', page };
   const [route, secret] = value.split('=');
   if (route === 'profile' && (secret === 'billing' || secret?.startsWith('billing/'))) {
     return { route: 'billing', token: secret.slice('billing/'.length) || undefined };

@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { defaultCms } from '../../../shared/cms.js';
 import { defaultWebsite } from '../../../shared/website.js';
 import { CmsMedia, HomeHighlights } from './CmsContent.jsx';
@@ -9,6 +10,7 @@ import { BurnInfographic } from './MarketingGraphics.jsx';
 import { PricingOverview } from './PricingPage.jsx';
 import { RunwayCalculatorPage } from './RunwayCalculatorPage.jsx';
 import { RunwayShowcase } from './RunwayShowcase.jsx';
+import { WorkflowTimeline } from './WorkflowTimeline.jsx';
 
 function BurnRateOverview() {
   return <section id="burn-rate" className="landing-feature-example" aria-labelledby="landing-burn-title">
@@ -62,7 +64,10 @@ export function HomePage({ signupHref, trialEnabled, site = defaultWebsite, rate
     pricing: <PricingOverview trialEnabled={trialEnabled} site={site} ratesReady={ratesReady} ratesError={ratesError} />,
     benefits: <HomeHighlights items={config.blocks} preview={preview} />,
   };
-  return config.sections.filter(({ id }) => id !== 'signup').map(({ id, enabled }) => <div className="cms-home-section" key={id} {...(enabled && mark(`section.${id}`))}>
-    {enabled && sections[id]}<DesignSlot slot={`after-${id}`} />
-  </div>);
+  return config.sections.filter(({ id }) => id !== 'signup').map(({ id, enabled }) => <Fragment key={id}>
+    <div className="cms-home-section" {...(enabled && mark(`section.${id}`))}>
+      {enabled && sections[id]}<DesignSlot slot={`after-${id}`} />
+    </div>
+    {id === 'hero' && <WorkflowTimeline />}
+  </Fragment>);
 }

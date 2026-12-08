@@ -5,6 +5,7 @@ import { Bell, ChartNoAxesCombined, FileSpreadsheet, ReceiptText, Users, Wallet 
 import { shortMoney, signedMoney } from '../api.js';
 import { BurnInfographic, OrbitRings } from './MarketingGraphics.jsx';
 import { sample } from './sample.js';
+import { WorkflowTimeline } from './WorkflowTimeline.jsx';
 
 const spendMix = [
   ['Payroll', 52, '#7151cf'], ['Infrastructure', 25, '#9c81ea'],
@@ -69,6 +70,7 @@ export function FeaturesPage({ overview = false, site = defaultWebsite, preview 
         </div>
       </div>
     </section>
+    {!overview && <WorkflowTimeline />}
     {!overview && <ProductCatalogue items={site.cms?.products.items ?? []} preview={preview} />}
     {!overview && <section className="landing-feature-example" aria-labelledby="landing-feature-example-title">
       <div className="landing-wrap landing-feature-example-inner">
