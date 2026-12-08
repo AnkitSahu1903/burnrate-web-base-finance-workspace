@@ -115,12 +115,12 @@ async function startAccount(plan, cycle = 'monthly') {
   const email = `${plan}-${randomUUID()}@example.test`;
   const selection = { plan, cycle };
   const browser = new Browser();
-  const signup = await browser.request('/auth/register', 201, 'POST', { email, name: 'Trial Owner', phone: '+91 98765 43210', password: accountPassword, trial: selection });
+  const signup = await browser.request('/auth/register', 201, 'POST', { email, name: 'Trial Owner', password: accountPassword, trial: selection });
   const [, token] = new URL(signup.link).hash.split('=');
   assert.match(signup.link, /#verify-trial=/);
   const identity = await browser.request('/auth/verify', 200, 'POST', { token });
   assert.equal(identity.company, null);
-  assert.equal(identity.user.phone, '+919876543210');
+  assert.equal(identity.user.phone, undefined);
   assert.equal((await User.findById(identity.user.id)).company, undefined);
   const restored = new Browser();
   await restored.request('/auth/login', 200, 'POST', { email, password: accountPassword });
@@ -506,7 +506,7 @@ test('Razorpay bills an immediate trial once and unlocks purchased workspaces af
   assert.equal(quote.terms.amountCents, total);
   await browser.request('/billing/quote?plan=starter&billing=monthly&seats=2&workspaces=2', 400);
   assert.equal((await browser.request('/billing/quote?plan=team&billing=yearly&seats=10&workspaces=1000', 200)).checkoutAvailable, false);
-  const checkoutBody = { selection: { ...selection, seats: 1, workspaces: 2 }, amountCents: total };
+  const checkoutBody = { selection: { ...selection, seats: 1, workspaces: 2 }, amountCents: total, phone: '9876543210' };
   await browser.request('/billing/checkout', 409, 'POST', { ...checkoutBody, amountCents: 99800 });
   await browser.request('/billing/checkout', 400, 'POST', { ...checkoutBody, authType: 'upi' });
   const checkoutDenied = await browser.request('/billing/checkout', 503, 'POST', { ...checkoutBody, authType: 'debitcard' });

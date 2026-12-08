@@ -353,7 +353,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
     const email = emailAddress(input.email);
     const name = string(input.name, 'Name', 80);
     const trial = input.trial ? selectedPlan(input.trial) : null;
-    const phone = trial || input.phone !== undefined ? phoneNumber(input.phone) : undefined;
+    const phone = input.phone !== undefined ? phoneNumber(input.phone) : undefined;
     if (trial) await requirePlatformSetting('trial-enrollment');
     if (!trial && billingRequired()) deny(400, 'Choose a plan to create a BurnRate account.', 'PLAN_REQUIRED');
     const companyName = trial ? undefined : string(input.company, 'Company name', 80);

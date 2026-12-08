@@ -146,7 +146,7 @@ export async function finishGoogleSetup(req, res) {
   const query = setupQuery(req);
   const preview = await GoogleFlow.findOne(query).select('trial').lean();
   const trial = preview?.trial?.plan ? selectedPlan(preview.trial) : null;
-  const phone = trial || req.body.phone !== undefined ? phoneNumber(req.body.phone) : undefined;
+  const phone = req.body.phone !== undefined ? phoneNumber(req.body.phone) : undefined;
   if (!trial && billingRequired()) throw new HttpError(400, 'Choose a plan to create a BurnRate account.');
   const companyName = trial ? undefined : string(req.body.company, 'Company name', 80);
   const currency = trial ? undefined : choice(req.body.currency || 'USD', currencies, 'currency');

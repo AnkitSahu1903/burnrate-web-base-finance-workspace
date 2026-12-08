@@ -474,8 +474,8 @@ test('Google authorization binds to the browser, creates a workspace, and links 
       nonce: authorization.searchParams.get('nonce'), email_verified: true, ...claims,
     }, tampered);
   });
-  const start = async (client, mode = 'start') => {
-    authorization = new URL((await client.request(`/auth/google/${mode}`, 200, 'POST')).url);
+  const start = async (client, mode = 'start', body) => {
+    authorization = new URL((await client.request(`/auth/google/${mode}`, 200, 'POST', body)).url);
     assert.equal(authorization.origin, 'https://accounts.google.com');
     assert.notEqual(authorization.searchParams.get('state'), client.googleCookie.split('=')[1]);
     assert.equal(authorization.searchParams.get('prompt'), mode === 'link' ? 'select_account' : null);
@@ -523,6 +523,15 @@ test('Google authorization binds to the browser, creates a workspace, and links 
   await member.request('/auth/logout', 204, 'POST');
   await callback(member, await start(member), 'overview');
   assert.equal((await member.request('/auth/me', 200)).user.id, existing.id);
+
+  const trialUser = new Client();
+  const trial = { plan: 'team', cycle: 'yearly' };
+  claims = { sub: 'trial-google-user', email: 'google-trial@gmail.com', name: 'Google Trial' };
+  await callback(trialUser, await start(trialUser, 'start', { trial }), 'google-setup');
+  assert.deepEqual((await trialUser.request('/auth/google/setup', 200)).trial, trial);
+  const account = await trialUser.request('/auth/google/setup', 201, 'POST', { name: claims.name });
+  assert.equal(account.company, null);
+  assert.equal(account.user.phone, undefined);
 });
 
 test('forecast distinguishes break-even, cash-positive, depleted, and insufficient history', () => {

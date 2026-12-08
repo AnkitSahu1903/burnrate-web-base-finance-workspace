@@ -188,7 +188,6 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
             {(register || invitation || googleSetup) && <label>Full name<input name="name" defaultValue={setup.data?.name} maxLength={80} autoComplete="name" required /></label>}
             {(register || googleSetup) && !accountSetup && <div className="form-row"><label>Company name<input name="company" autoComplete="organization" maxLength={80} required /></label><label>Base currency<select name="currency" defaultValue="USD">{currencies.map((item) => <option key={item}>{item}</option>)}</select></label></div>}
             {googleSetup ? <label>Google email<input value={setup.data.email} readOnly /></label> : !invitation && !verification && !reset && <label>Email address<input name="email" type="email" defaultValue={login && emailCode ? codeEmail : undefined} readOnly={login && emailCode && Boolean(codeEmail)} maxLength={254} autoComplete={login ? 'username' : 'email'} autoCapitalize="none" spellCheck={false} required /></label>}
-            {(register || googleSetup) && <label>Phone number<input name="phone" type="tel" autoComplete="tel" maxLength={30} placeholder="+91 98765 43210" required /></label>}
             {login && emailCode && codeEmail && <label>Email code
               <input name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={10} pattern="[0-9]{6,10}" required />
               <small>Enter the code sent to your email.</small>
