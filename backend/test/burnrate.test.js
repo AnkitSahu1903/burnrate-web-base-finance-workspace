@@ -1249,3 +1249,29 @@ test('transaction insights use the full ledger, match comparable days, and chang
   const unrelated = await clientFor(await Company.create({ name: 'Unrelated ledger' }), 'insights-isolated', 'finance');
   assert.equal((await unrelated.request(`/transactions?entry=${old.id}`, 200)).total, 0);
 });
+
+test('manual payroll can be saved, reassigned and removed from a bank account', async () => {
+  const company = await Company.create({ name: 'Manual payroll', timeZone: 'Asia/Kolkata', bankAccounts: [
+    { name: 'Business main' }, { name: 'Payroll' },
+  ] });
+  const [main, payroll] = company.bankAccounts.map((account) => account.id);
+  const client = await clientFor(company, 'manual-payroll', 'admin');
+  const other = await Company.create({ name: 'Other company', bankAccounts: [{ name: 'Checking' }] });
+  const input = { type: 'expense', category: 'Payroll', description: 'Payroll', amount: '1000000', date };
+
+  const entry = await client.request('/transactions', 201, 'POST', { ...input, bankAccount: main });
+  assert.equal(entry.bankAccount, main);
+  assert.equal(entry.cents, 100_000_000);
+  assert.equal((await client.request(`/transactions?account=${main}`, 200)).total, 1);
+  await client.request('/transactions', 400, 'POST', { ...input, bankAccount: other.bankAccounts[0].id });
+
+  const path = `/transactions/${entry.id}`;
+  await client.request(path, 400, 'PATCH', { ...input, bankAccount: other.bankAccounts[0].id });
+  assert.equal((await client.request(path, 200, 'PATCH', { ...input, bankAccount: payroll })).bankAccount, payroll);
+  assert.equal((await client.request(`/transactions?account=${main}`, 200)).total, 0);
+  assert.equal((await client.request(`/transactions?account=${payroll}`, 200)).total, 1);
+  assert.equal((await client.request(path, 200, 'PATCH', { ...input, bankAccount: '' })).bankAccount, undefined);
+  assert.equal((await client.request(`/transactions?account=${payroll}`, 200)).total, 0);
+  await client.request(path, 204, 'DELETE');
+  assert.equal((await client.request('/transactions', 200)).total, 0);
+});
