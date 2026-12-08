@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open [BurnRate](http://127.0.0.1:5173/). The home page includes the product overview, a runway calculator, and common questions. The navigation links to detailed Features, Runway calculator, and FAQ pages, plus Contact. Use **Sign up** to create a workspace, or choose **Sign in** and **Explore sample workspace** to open a private demo backed by MongoDB. Copy `.env.example` to `.env` to change the defaults or connect a MongoDB Atlas database. Keep `APP_URL` aligned with the address you open in your browser.
+Open [BurnRate](http://127.0.0.1:5173/). The home page includes the product overview, a runway calculator, and common questions. The navigation links to detailed Features, Runway calculator, and FAQ pages, plus Contact. Use **Sign up** to create a workspace, or choose **Sign in** and **Explore sample workspace** to open a private demo backed by MongoDB. Create a local `.env` file to change the defaults or connect a MongoDB Atlas database. Keep `APP_URL` aligned with the address you open in your browser.
 
 Run commands from the project root. To run the two parts in separate terminals, use `npm run dev:backend` for Express and `npm run dev:frontend` for Vite. Vite forwards `/api` requests to Express on port 4000 by default.
 
@@ -204,7 +204,7 @@ Run `npm test` with `TEST_MONGODB_URI` pointing to a local replica set. The bill
 | Catalog and setup fields | `shared/billing.js`, `shared/onboarding.js` | `frontend/src/marketing/PricingPage.jsx`, `pricing.js`, `pricing.css`, `HomePage.jsx`, `MarketingLayout.jsx`, `MarketingFooter.jsx` in the marketing directory |
 | Billing backend | `backend/src/billing-models.js`, `billing-config.js`, `billing-access.js`, `billing-subscriptions.js`, `billing-lifecycle.js`, `billing-routes.js`, `cashfree.js`, `onboarding.js` in the backend source directory | `backend/src/app.js`, `auth.js`, `database.js`, `google-auth.js`, `google-integrations.js`, `index.js`, `models.js`, `notifications.js`, `workspace-mcp.js` in the backend source directory |
 | User experience | `frontend/src/billing.jsx`, `billing.css`, `trial-intent.js` in the frontend source directory | `frontend/src/auth.jsx`, `dashboard.jsx`, `google.jsx`, `main.jsx`, `pages.jsx`, `reports.jsx`, `transactions.jsx`, `workspace.jsx` in the frontend source directory |
-| Verification and operations | `backend/test/billing.test.js`, `scripts/billing-worker.js` | `.env.example`, `render.yaml`, `README.md` |
+| Verification and operations | `backend/test/billing.test.js`, `scripts/billing-worker.js` | `render.yaml`, `README.md` |
 
 ### Use Razorpay for ₹0 bank mandates
 
