@@ -35,6 +35,8 @@
   font-size: clamp(1rem, 1.6vw, 1.2rem);
 }
 
+.workflow-selector { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+
 .workflow-steps {
   --workflow-node: clamp(3rem, 5vw, 3.8rem);
   --workflow-gap: clamp(1.1rem, 3vw, 3rem);
@@ -48,15 +50,28 @@
   list-style: none;
 }
 
-.workflow-steps::before {
+.workflow-steps::before,
+.workflow-steps::after {
   content: '';
   position: absolute;
   z-index: -1;
-  inset: calc(var(--workflow-node) / 2 - 1px) 0 auto calc(var(--workflow-node) / 2);
+  inset-block-start: calc(var(--workflow-node) / 2 - 1px);
+  inset-inline-start: calc(var(--workflow-node) / 2);
   height: 2px;
-  background: linear-gradient(to right, var(--workflow-accent), var(--workflow-rail) 62% 92%, transparent);
+}
+
+.workflow-steps::before {
+  inset-inline-end: 0;
+  background: linear-gradient(to right, var(--workflow-rail) 92%, transparent);
   transform-origin: left;
 }
+
+.workflow-steps::after {
+  inline-size: calc((100% + var(--workflow-gap)) / 4 * var(--workflow-index));
+  background: var(--workflow-accent);
+}
+
+.workflow-option { display: block; height: 100%; cursor: pointer; }
 
 .workflow-number {
   display: grid;
@@ -71,25 +86,34 @@
   font-variant-numeric: tabular-nums;
 }
 
-.workflow-steps li:first-child .workflow-number {
+.workflow-option:hover .workflow-number { border-color: var(--workflow-accent); }
+.workflow-option input:focus-visible + .workflow-number {
+  outline: 2px solid var(--workflow-accent);
+  outline-offset: .58rem;
+}
+
+.workflow-option input:checked + .workflow-number {
   border-color: var(--workflow-accent);
   background: var(--workflow-accent);
   color: var(--workflow-contrast);
   box-shadow: 0 0 0 .42rem var(--workflow-rail);
+  transform: scale(1.05);
 }
 
-.workflow-copy { margin-top: clamp(.92rem, 2.1vw, 1.6rem); }
-.workflow-copy h3 {
+.workflow-copy { display: block; margin-top: clamp(.92rem, 2.1vw, 1.6rem); }
+.workflow-title {
+  display: block;
   font: 760 clamp(1.22rem, 2.1vw, 1.65rem)/1.2 'Manrope Variable', Manrope, sans-serif;
   letter-spacing: -.02em;
 }
-.workflow-copy p { margin-top: .5rem; color: var(--workflow-muted); text-wrap: pretty; }
+.workflow-option input:checked ~ .workflow-copy .workflow-title { color: var(--workflow-accent); }
+.workflow-detail { display: block; margin-top: .5rem; color: var(--workflow-muted); text-wrap: pretty; }
 
 @media (max-width: 760px) {
   .workflow-steps { --workflow-node: 2.85rem; --workflow-gap: 1.35rem; grid-template-columns: minmax(0, 1fr); }
-  .workflow-steps::before { display: none; }
-  .workflow-steps li {
-    position: relative;
+  .workflow-steps::before, .workflow-steps::after { display: none; }
+  .workflow-steps li { position: relative; }
+  .workflow-option {
     display: grid;
     grid-template-columns: var(--workflow-node) minmax(0, 1fr);
     gap: 1.1rem;
@@ -102,17 +126,24 @@
     inset-block: calc(var(--workflow-node) / 2) calc(0px - var(--workflow-gap) - var(--workflow-node) / 2);
     inset-inline-start: calc(var(--workflow-node) / 2 - 1px);
     width: 2px;
-    background: var(--workflow-rail);
+    background: linear-gradient(var(--workflow-accent), var(--workflow-accent)) top / 100% 0% no-repeat, var(--workflow-rail);
   }
+  .workflow-steps li[data-complete]::before { background-size: 100% 100%; }
   .workflow-copy { margin-top: .18rem; }
-  .workflow-copy p { margin-top: .28rem; }
+  .workflow-detail { margin-top: .28rem; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .landing:not(.cms-motion-off) .workflow-steps[data-reveal-state='shown']::before {
     animation: landing-expand 1.05s var(--landing-ease) backwards;
   }
-  .landing:not(.cms-motion-off) .workflow-steps[data-reveal-state='shown'] li > * {
+  .landing:not(.cms-motion-off) .workflow-steps[data-reveal-state='shown'] .workflow-option {
     animation: landing-enter .52s var(--workflow-delay) var(--landing-ease) backwards;
   }
+  .workflow-number {
+    transition: background-color .28s ease, color .28s ease, border-color .28s ease, box-shadow .36s var(--landing-ease), transform .36s var(--landing-ease);
+  }
+  .workflow-title { transition: color .28s ease; }
+  .workflow-steps::after { transition: inline-size .45s var(--landing-ease); }
+  .workflow-steps li::before { transition: background-size .38s var(--landing-ease); }
 }
