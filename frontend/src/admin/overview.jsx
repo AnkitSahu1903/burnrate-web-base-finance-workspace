@@ -1,13 +1,49 @@
 import { useState } from 'react';
-import { ArrowUpRight, CircleAlert, CircleCheck, CreditCard, Mail, TicketPercent, Users } from 'lucide-react';
+import { ArrowUpRight, CircleAlert, CircleCheck, CreditCard, FileText, Mail, TicketPercent, Users } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Empty, PageTitle } from '../ui.jsx';
 import { AdminLink, adminPath, auditLabel, cash, date, number, PageBody, Panel, Select, State, time, useAdminPage } from './common.jsx';
+import { describeIncident, incidentPriorityLabels, incidentStatusLabels, incidentTime } from './incidents.js';
 
 function Metric({ label, value, hint, to, request }) {
   return <AdminLink className="panel ops-metric ops-metric-link" to={to} request={request}>
     <span className="ops-metric-top">{label}<ArrowUpRight size={16} aria-hidden="true" /></span>
     <strong>{value}</strong><small>{hint}</small></AdminLink>;
+}
+
+function IncidentSummary({ alerts, total }) {
+  const hasIssues = alerts.length > 0 || total > 0;
+  const HealthIcon = hasIssues ? CircleAlert : CircleCheck;
+  return <section className="panel ops-incident-summary" aria-labelledby="open-service-issues">
+    <div className="ops-incident-header">
+      <HealthIcon className="ops-health-indicator" data-issue={hasIssues} size={22} aria-hidden="true" />
+      <h2 id="open-service-issues">{hasIssues ? 'Service issues to review' : 'No unresolved service issues'}</h2>
+      <a className="ops-inline-link" href={adminPath(hasIssues ? 'health?state=unresolved' : 'health')}>View service health</a>
+    </div>
+    {alerts.length > 0 && <ul className="ops-incident-list">
+      {alerts.map((item) => {
+        const { headline, description } = describeIncident(item);
+        return <li key={item._id}>
+          <AdminLink to={`health/${item._id}`} request={`/admin/incidents/${item._id}`} className="ops-incident-link">
+            <div className="ops-incident-copy">
+              <strong>{headline}</strong>
+              {description && <p>{description}</p>}
+              <small>{item.area} · {number(item.count)} {item.count === 1 ? 'occurrence' : 'occurrences'}
+                {item.lastAt && <> · Last seen <time dateTime={item.lastAt}>{incidentTime(item.lastAt)}</time></>}</small>
+            </div>
+            <span className="ops-incident-review">
+              <State value={item.severity} label={incidentPriorityLabels[item.severity]} />
+              <State value={item.status} label={incidentStatusLabels[item.status]} />
+              <span className="ops-incident-cta">Review issue <ArrowUpRight size={15} aria-hidden="true" /></span>
+            </span>
+          </AdminLink>
+        </li>;
+      })}
+    </ul>}
+    {total > alerts.length && <p className="ops-incident-more">
+      {alerts.length ? `Showing the ${number(alerts.length)} most recent of ${number(total)} unresolved issues.` : 'Open Service health to load the issue records.'}
+    </p>}
+  </section>;
 }
 
 const shorten = (value) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(value));
@@ -33,16 +69,8 @@ export default function Overview({ staff }) {
     <PageBody page={page}>{(data) => {
       const site = data.siteMetrics;
       const max = Math.max(1, ...data.flow.map(({ value }) => value));
-      const HealthIcon = data.openErrors > 0 ? CircleAlert : CircleCheck;
       return <>
-        <section className="ops-overview-hero" aria-label="Operations summary">
-          <HealthIcon className="ops-health-indicator" data-issue={data.openErrors > 0} size={22} strokeWidth={1.7} aria-hidden="true" />
-          <div className="ops-summary-copy"><h2>{data.openErrors == null ? 'Customer operations' : data.openErrors === 0 ? 'No open incidents' : `${number(data.openErrors)} open incident${data.openErrors === 1 ? '' : 's'}`}</h2>
-            <p>{site.scheduled ? `Website publication scheduled for ${time(site.scheduled)}` : site.hasDraft ? 'The website has an unpublished draft.' : 'Review website, customer, and billing activity.'}</p>
-          </div>
-          <div className="ops-row-actions">{can('website') && <a className="button primary" href={adminPath('website')}>Manage website</a>}
-          {can('promotions') && <a className="button secondary" href={adminPath('promotions/new')}><TicketPercent size={17} /> Create promotion</a>}</div>
-        </section>
+        {can('incidents') && <IncidentSummary alerts={data.alerts} total={data.openErrors} />}
         <div className="ops-metrics">
           {can('website-analytics') && <Metric label="Public page views" value={number(site.views)} hint={`${number(site.visitors)} opted-in visitors`}
             to={`analytics?days=${days}`} request={`/admin/website/analytics?days=${days}&period=day`} />}
@@ -59,13 +87,13 @@ export default function Overview({ staff }) {
           {can('billing') && <Metric label="Confirmed payments" value={cash(data.payments?.amount)} hint={`${number(data.payments?.count)} payments in period`}
             to={`billing?state=paid&days=${days}${subscriptionFilter}`} />}
           {!can('directory') && can('activity') && <Metric label="Active users" value={number(data.active30)} hint={`${number(data.active7)} active over 7 days`} to="activity" />}
-          {!can('directory') && can('incidents') && <Metric label="Open incidents" value={number(data.openErrors)} hint="Across monitored services" to="health" />}
         </div>
         <div className="ops-quick-links" role="group" aria-label="Operations shortcuts">
           {can('directory') && <a href={adminPath('customers')}><Users size={16} strokeWidth={1.7} aria-hidden="true" />Users & workspaces<ArrowUpRight className="ops-shortcut-arrow" size={14} aria-hidden="true" /></a>}
           {can('billing') && <a href={adminPath('subscriptions')}><CreditCard size={16} strokeWidth={1.7} aria-hidden="true" />Subscriptions<ArrowUpRight className="ops-shortcut-arrow" size={14} aria-hidden="true" /></a>}
           {can('leads') && <a href={adminPath('leads')}><Mail size={16} strokeWidth={1.7} aria-hidden="true" />Enquiry inbox<ArrowUpRight className="ops-shortcut-arrow" size={14} aria-hidden="true" /></a>}
-          {can('incidents') && <a href={adminPath('health')}><CircleAlert size={16} strokeWidth={1.7} aria-hidden="true" />Service health<ArrowUpRight className="ops-shortcut-arrow" size={14} aria-hidden="true" /></a>}
+          {can('website') && <a href={adminPath('website')}><FileText size={16} aria-hidden="true" />Manage website<ArrowUpRight className="ops-shortcut-arrow" size={14} aria-hidden="true" /></a>}
+          {can('promotions') && <a href={adminPath('promotions/new')}><TicketPercent size={16} aria-hidden="true" />Create promotion<ArrowUpRight className="ops-shortcut-arrow" size={14} aria-hidden="true" /></a>}
         </div>
         <div className="ops-overview-grid">
           {can('activity') && <Panel title="Product activity" subtitle={data.first ? `${number(data.active30)} active users over 30 days · Tracking since ${date(data.first)}` : 'Meaningful customer actions by day'} action={<a className="ops-inline-link" href={adminPath('activity')}>View activity</a>}>
@@ -84,10 +112,8 @@ export default function Overview({ staff }) {
           {can('activity') && <Panel title="Onboarding funnel" subtitle={plan ? 'Product activity covers all plans. Payments follow the plan filter.' : 'Events in the selected period'}>
             <div className="ops-funnel">{data.flow.map(({ label, value }) => <div key={label}><div><span>{label}</span><strong>{number(value)}</strong></div><div className="ops-bar" aria-hidden="true"><i style={{ width: `${value / max * 100}%` }} /></div></div>)}</div>
           </Panel>}
-          {can('incidents') && <Panel title="Incidents needing attention" action={<a className="ops-inline-link" href={adminPath('health')}>View service health</a>}>
-            {data.alerts.length ? <div className="ops-list">{data.alerts.map((item) => <a href={adminPath(`health/${item._id}`)} key={item._id}><span><strong>{item.title}</strong><small>{item.area} · {number(item.count)} occurrences</small></span><State value={item.status} /></a>)}</div> : <Empty title="No unresolved incidents" />}
-          </Panel>}
-          {can('website') && <Panel title="Website publishing" action={<a className="ops-inline-link" href={adminPath('website')}>Open pages</a>}>
+          {can('website') && <Panel title="Website publishing" subtitle={site.scheduled ? `Next publication scheduled for ${time(site.scheduled)}` : site.hasDraft ? 'Unpublished changes are ready to review.' : undefined}
+            action={<a className="ops-inline-link" href={adminPath('website')}>Open pages</a>}>
             <div className="ops-list"><AdminLink to="website" request="/admin/website"><span>Published pages</span><strong>{number(site.publishedPages)}</strong></AdminLink>
               <AdminLink to="website" request="/admin/website"><span>Draft pages</span><strong>{number(site.draftPages)}</strong></AdminLink>
               <AdminLink to="announcements" request="/admin/website"><span>Active announcements</span><strong>{number(site.announcements)}</strong></AdminLink></div>

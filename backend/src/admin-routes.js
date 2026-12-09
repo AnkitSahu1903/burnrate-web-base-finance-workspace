@@ -353,6 +353,7 @@ export function registerAdminRoutes(api, { wrap, limit, origin, accountAuth, hos
       const item = await Incident.findById(validId(req.params.id)).session(session);
       if (!item) throw missing();
       if (item.status === status) return;
+      if (item.status === 'resolved') throw conflict('This issue was already resolved. Refresh to view its latest status.');
       const before = item.status;
       item.status = status;
       await item.save({ session });

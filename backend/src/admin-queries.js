@@ -80,7 +80,7 @@ export async function adminOverview(req) {
         cohort: { $sum: { $toInt: '$cohort' } }, converted: { $sum: { $toInt: { $and: ['$cohort', '$converted'] } } } } },
     ]) : [],
     byRole.activity ? Promise.all([active(7), active(30)]) : [],
-    byRole.incidents ? Incident.find({ status: { $ne: 'resolved' } }).sort({ lastAt: -1 }).limit(4).select('title area status count lastAt severity').lean() : [],
+    byRole.incidents ? Incident.find({ status: { $ne: 'resolved' } }).sort({ lastAt: -1, _id: -1 }).limit(4).select('title area code status count lastAt severity').lean() : [],
     byRole.incidents ? Incident.countDocuments({ status: { $ne: 'resolved' } }) : null,
     byRole.activity ? ProductActivity.findOne().sort({ at: 1 }).select('at').lean() : null,
     byRole.directory ? PendingSignup.distinct('email', { expiresAt: { $gt: now } }) : [],
@@ -231,7 +231,8 @@ export async function adminActivity(query) {
 }
 
 export async function adminIncidents(query) {
-  const status = ['open', 'acknowledged', 'resolved'].includes(query.state) ? { status: query.state } : {};
+  const status = query.state === 'unresolved' ? { status: { $ne: 'resolved' } } :
+    ['open', 'acknowledged', 'resolved'].includes(query.state) ? { status: query.state } : {};
   const [items, services, rejectedEmail, emailPending] = await Promise.all([
     Incident.find(status).sort({ lastAt: -1 }).limit(80).lean(),
     ServiceHeartbeat.find().select('at').lean(),

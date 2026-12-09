@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { AlertTriangle, Check, CircleGauge, Database, Mail, ScrollText } from 'lucide-react';
 import { PageTitle } from '../ui.jsx';
 import { adminPath, auditLabel, cash, date, DirectoryLink, number, PageBody, Pagination, Panel, Select, State, Table, time, titleCase, useAdminPage } from './common.jsx';
+import { describeIncident, incidentPriorityLabels, incidentStatusLabels, incidentTime } from './incidents.js';
 
 export function Billing({ query }) {
   const [state, setState] = useState(query.get('state') ?? '');
@@ -82,12 +83,16 @@ export function ActivityPage({ staff }) {
   </>;
 }
 
-export function ServiceHealth() {
-  const [state, setState] = useState('');
-  const page = useAdminPage(`/admin/incidents?state=${state}`);
+export function ServiceHealth({ initialState }) {
+  const [state, setState] = useState(initialState);
+  const page = useAdminPage(`/admin/incidents?${new URLSearchParams({ state })}`);
   return <>
-    <PageTitle title="Service health" description="Investigate recurring errors, affected workspaces, and delivery failures.">
-      <Select label="Incident state" value={state} onChange={setState}><option value="">All incidents</option>{['open', 'acknowledged', 'resolved'].map((value) => <option key={value} value={value}>{titleCase(value)}</option>)}</Select>
+    <PageTitle title="Service health" description="Review what failed, when it happened, and which workspaces were recorded.">
+      <Select label="Issue status" value={state} onChange={setState}>
+        <option value="">All issues</option>
+        <option value="unresolved">Unresolved</option>
+        {Object.entries(incidentStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </Select>
     </PageTitle>
     <PageBody page={page}>{({ items, impact, services, rejectedEmail, emailPending }) => {
       const worker = services.find(({ _id }) => _id === 'Billing worker');
@@ -99,11 +104,16 @@ export function ServiceHealth() {
           <Panel title="Email delivery"><div className="ops-service"><Mail size={21} /><div><strong>{number(rejectedEmail)} delivery issue{rejectedEmail === 1 ? '' : 's'}</strong><small>Past 24 hours · {number(emailPending)} stuck</small></div></div></Panel>
         </div>
         {bursts.length > 0 && <div className="ops-callout"><AlertTriangle size={18} /><div><strong>Elevated error activity</strong>
-          <p>{bursts.map(({ title }) => title).join(' · ')}. Each occurred at least five times in the last hour.</p></div></div>}
-        <Panel title="Grouped incidents"><Table headers={['Incident', 'Severity', 'Status', 'Occurrences', 'Workspaces', 'Last seen']}>{items.map((item) =>
-          <tr key={item._id}><td><a className="ops-table-link" href={adminPath(`health/${item._id}`)}>{item.title}</a><small>{item.area}</small></td>
-            <td><State value={item.severity} /></td><td><State value={item.status} /></td><td>{number(item.count)}</td>
-            <td>{number(impact.find(({ _id }) => _id === item._id)?.affected ?? 0)}</td><td>{time(item.lastAt)}</td></tr>)}</Table></Panel>
+          <p>{bursts.map((item) => describeIncident(item).headline).join(' · ')}. Each occurred at least five times in the last hour.</p></div></div>}
+        <Panel title="Recorded service issues"><Table headers={['What happened', 'Priority', 'Status', 'Occurrences', 'Workspaces logged', 'Last seen']}
+          empty="No service issues match this status.">{items.map((item) => {
+          const { headline, description } = describeIncident(item);
+          return <tr key={item._id}><td><a className="ops-table-link" href={adminPath(`health/${item._id}`)}>{headline}</a>
+            <small>{item.area}</small>{description && <small>{description}</small>}</td>
+            <td><State value={item.severity} label={incidentPriorityLabels[item.severity]} /></td>
+            <td><State value={item.status} label={incidentStatusLabels[item.status]} /></td><td>{number(item.count)}</td>
+            <td>{number(impact.find(({ _id }) => _id === item._id)?.affected ?? 0)}</td><td>{incidentTime(item.lastAt)}</td></tr>;
+        })}</Table></Panel>
       </>;
     }}</PageBody>
   </>;
@@ -113,20 +123,40 @@ export function IncidentDetails({ id }) {
   const page = useAdminPage(`/admin/incidents/${id}`);
   return <>
     <a className="ops-back" href={adminPath('health')}>Service health</a>
-    <PageBody page={page}>{({ item, events }) => <>
-      <PageTitle title={item.title} description={item.area}>
-        {item.status !== 'resolved' && ['acknowledged', 'resolved'].filter((status) => status !== item.status).map((status) =>
-          <button key={status} className={`button ${status === 'resolved' ? 'primary' : 'secondary'}`} type="button" onClick={() => page.setAction({
-            title: status === 'resolved' ? 'Resolve incident' : 'Acknowledge incident', path: `/admin/incidents/${id}/state`, body: { status },
-          })}>{status === 'resolved' ? 'Resolve' : 'Acknowledge'}</button>)}
-      </PageTitle>
-      <div className="ops-detail-grid">
-        <Panel title="Recent occurrences"><Table headers={['When', 'Request ID', 'Related record', 'App version']} empty="No occurrences in the retention period.">{events.map((item) =>
-          <tr key={item._id}><td>{time(item.at)}</td><td className="ops-id">{item.requestId ?? '—'}</td><td className="ops-id">{item.reference ?? '—'}</td><td>{item.appVersion ?? '—'}</td></tr>)}</Table></Panel>
-        <Panel title="Incident summary" action={<State value={item.status} />}><dl className="ops-details"><dt>Error code</dt><dd className="ops-id">{item.code}</dd>
-          <dt>Severity</dt><dd><State value={item.severity} /></dd><dt>First seen</dt><dd>{time(item.firstAt)}</dd><dt>Last seen</dt><dd>{time(item.lastAt)}</dd><dt>Total events</dt><dd>{number(item.count)}</dd></dl></Panel>
-      </div>
-    </>}</PageBody>
+    <PageBody page={page}>{({ item, events }) => {
+      const { headline, description, followUp } = describeIncident(item);
+      return <>
+        <PageTitle title={headline} description={description ?? item.area}>
+          {item.status !== 'resolved' && <>
+            {item.status === 'open' && <button className="button secondary" type="button" onClick={() => page.setAction({
+              title: 'Start review', confirm: 'Start review', path: `/admin/incidents/${id}/state`, body: { status: 'acknowledged' },
+              description: 'Let other admins know this issue is being investigated.', success: 'Issue marked in review.',
+            })}>Start review</button>}
+            <button className="button primary" type="button" onClick={() => page.setAction({
+              title: 'Mark issue resolved', confirm: 'Mark resolved', path: `/admin/incidents/${id}/state`, body: { status: 'resolved' },
+              description: 'Record what you verified or fixed. A new occurrence will reopen the issue.', success: 'Issue marked resolved.',
+            })}>Mark resolved</button>
+          </>}
+        </PageTitle>
+        <div className="ops-detail-grid">
+          <Panel title="Occurrence history"><Table headers={['When', 'Request ID', 'Related record', 'App version']} empty="No occurrence details are available.">{events.map((event) =>
+            <tr key={event._id}><td>{incidentTime(event.at)}</td><td className="ops-id">{event.requestId ?? '—'}</td><td className="ops-id">{event.reference ?? '—'}</td><td>{event.appVersion ?? '—'}</td></tr>)}</Table></Panel>
+          <Panel title="Issue details" action={<State value={item.status} label={incidentStatusLabels[item.status]} />}>
+            <dl className="ops-details">
+              <dt>Affected service</dt><dd>{item.area}</dd>
+              <dt>Priority</dt><dd><State value={item.severity} label={incidentPriorityLabels[item.severity]} /></dd>
+              <dt>First seen</dt><dd>{incidentTime(item.firstAt)}</dd>
+              <dt>Last seen</dt><dd>{incidentTime(item.lastAt)}</dd>
+              <dt>Occurrences</dt><dd>{number(item.count)}</dd>
+              <dt>Error code</dt><dd className="ops-id">{item.code ?? '—'}</dd>
+            </dl>
+            <div className="ops-incident-guidance"><strong>What to check</strong>
+              <p>{followUp ?? 'Use the error code, request ID when available, and time to look up the failure in the service logs.'}</p>
+            </div>
+          </Panel>
+        </div>
+      </>;
+    }}</PageBody>
   </>;
 }
 

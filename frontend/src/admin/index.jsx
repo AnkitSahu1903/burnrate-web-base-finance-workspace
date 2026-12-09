@@ -8,6 +8,7 @@ import Overview from './overview.jsx';
 import { Directory, WorkspaceDetails } from './customers.jsx';
 import { NewPromotion, Promotions } from './promotions.jsx';
 import { ActivityPage, Audit, Billing, IncidentDetails, PaymentDetails, ServiceHealth, Settings } from './operations.jsx';
+import { describeIncident } from './incidents.js';
 import { InviteEnrollment, StaffAccess, StaffProfile, staffPhotoUrl, staffRole } from './staff.jsx';
 import { Leads, Subscriptions, WebsiteAnalytics } from './business.jsx';
 import { AdminSecurity } from './security.jsx';
@@ -74,7 +75,7 @@ function Notifications({ close }) {
     {data && <div className="ops-search-results">
       {!!data.siteMetrics?.unread && <a href={adminPath('leads?state=new')} onClick={close} className="nav-link"><Mail size={17} />{data.siteMetrics.unread} unread enquiries</a>}
       {data.siteMetrics?.scheduled && <a href={adminPath('website')} onClick={close} className="nav-link"><FileText size={17} />Website publication scheduled</a>}
-      {data.alerts.map((item) => <a href={adminPath(`health/${item._id}`)} onClick={close} className="nav-link" key={item._id}><CircleAlert size={17} />{item.title}</a>)}
+      {data.alerts.map((item) => <a href={adminPath(`health/${item._id}`)} onClick={close} className="nav-link" key={item._id}><CircleAlert size={17} />{describeIncident(item).headline}</a>)}
       {!data.siteMetrics?.unread && !data.siteMetrics?.scheduled && !data.alerts.length && <p>No notifications requiring attention.</p>}
     </div>}
   </Modal>;
@@ -156,7 +157,7 @@ function Content({ route, staff, navigation, updateStaff }) {
     case 'activity': return <ActivityPage staff={staff} />;
     case 'promotions': return first ? <NewPromotion id={first === 'new' ? null : first} /> : <Promotions />;
     case 'billing': return first && second ? <PaymentDetails kind={first} id={second} staff={staff} /> : <Billing query={query} />;
-    case 'health': return first ? <IncidentDetails id={first} /> : <ServiceHealth />;
+    case 'health': return first ? <IncidentDetails id={first} /> : <ServiceHealth initialState={query.get('state') ?? ''} key={route.key} />;
     case 'invitations': return <StaffAccess />;
     case 'leads': return <Leads id={first} query={query} staff={staff} />;
     case 'analytics': return <WebsiteAnalytics days={query.get('days')} />;
