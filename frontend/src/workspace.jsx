@@ -241,7 +241,17 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     <Sidebar {...{ company, route, mobile, setMobile, allowed, features, addWorkspace }} workspaces={subscription?.access ? workspaces.data : null} />
     <div className="workspace-main">
       <Header {...{ route, user, company, count, logout, setMobile }} showAlerts={allowed} />
-      <main className="content route-content" id="main-content" key={route}>{route !== 'billing' && <SubscriptionBanner billing={billing} showProfileLink={!['profile', 'settings'].includes(route)} />}{content}</main>
+      <main className="content route-content" id="main-content" key={route}>
+        <div className="workspace-greeting">
+          <span className="workspace-icon" aria-hidden="true"><Building2 size={21} /></span>
+          <div>
+            <p className="workspace-greeting-name">Hello{user.name && <>, <bdi>{user.name}</bdi></>}</p>
+            <p className="workspace-greeting-company"><bdi>{company.name}</bdi></p>
+          </div>
+        </div>
+        {route !== 'billing' && <SubscriptionBanner billing={billing} showProfileLink={!['profile', 'settings'].includes(route)} />}
+        {content}
+      </main>
     </div>
     {canEdit && modal?.kind === 'entry' && <EntryModal record={modal.record} company={company} multiCurrency={features.multiCurrency} close={() => setModal(null)} complete={complete} />}
     {canEdit && modal?.kind === 'import' && <ImportModal multiCurrency={features.multiCurrency} close={() => setModal(null)} complete={complete} />}

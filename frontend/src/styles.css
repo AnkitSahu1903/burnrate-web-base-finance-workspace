@@ -105,6 +105,11 @@ small { font-size: .82em; }
 .mobile-menu, .close-sidebar, .mobile-overlay { display: none; }
 
 .content { padding: 24px var(--pad) 38px; max-width: 1536px; margin-inline: auto; }
+.workspace-greeting { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+.workspace-greeting > .workspace-icon { flex: 0 0 44px; height: 44px; border-radius: 12px; }
+.workspace-greeting > div { min-width: 0; overflow-wrap: anywhere; }
+.workspace-greeting-name { font: 800 clamp(19px, 2vw, 24px)/1.2 var(--heading); letter-spacing: -.025em; }
+.workspace-greeting-company { margin-top: 3px; color: var(--muted); font-size: 13px; line-height: 1.4; }
 .page-title { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 18px; }
 .page-title h1 { font-size: clamp(28px, 3.3vw, 42px); font-weight: 820; letter-spacing: -.05em; line-height: 1.14; }
 .page-title p { color: var(--muted); margin-top: 7px; font-size: 13px; line-height: 1.55; }
