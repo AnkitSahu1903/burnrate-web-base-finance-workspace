@@ -287,12 +287,21 @@ export function BankImportModal({ company, multiCurrency, initialAccount, pendin
             <tbody>{records.map(({ date, description, type, amount, cents, category, foreignAmount }, index) => {
               const status = rows[index];
               const effect = effects.get(index);
+              const suggestion = currentPreview?.suggestions?.[index];
+              const selectCategory = (name) => setValidation({ ...validation,
+                records: records.map((record, row) => row === index ? { ...record, category: name } : record) });
               return <tr key={pending ? records[index].id : index}>
                 <td><div className="table-description"><span>{description}<small>{dateLabel(date)}</small></span></div></td>
                 <td>{pending ? category : <select aria-label={`Category for ${description}, row ${index + 1}`} value={category} disabled={!!working}
-                  onChange={(event) => setValidation({ ...validation, records: records.map((record, row) => row === index ? { ...record, category: event.target.value } : record) })}>
+                  onChange={(event) => selectCategory(event.target.value)}>
                   {(type === 'income' ? incomeCategories : expenseCategories).map((item) => <option key={item}>{item}</option>)}
-                </select>}</td>
+                </select>}
+                  {!pending && suggestion && (suggestion.category === category ?
+                    <small className="table-note">Saved merchant · {suggestion.merchant}</small> :
+                    <button className="text-link" type="button" disabled={Boolean(working)} onClick={() => selectCategory(suggestion.category)}>
+                      Use {suggestion.category} · {suggestion.merchant}
+                    </button>)}
+                </td>
                 <td className={`numeric amount ${type === 'income' ? 'positive' : ''}`}>{type === 'income' ? '+' : '−'}{money(foreignAmount?.cents ?? cents ?? Math.round(Number(amount) * 100), foreignAmount?.currency ?? currency, 2)}</td>
                 <td>{status?.kind === 'review' ? <div className="bank-review-choice">
                   <select aria-label={`Review ${description}, row ${index + 1}`} value={choices[index] ?? 'pending'} disabled={!!working}

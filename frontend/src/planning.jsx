@@ -1,11 +1,16 @@
-import { CalendarDays, ChevronDown, Edit3, GitCompareArrows, Plus, Trash2 } from 'lucide-react';
+import { CalendarDays, ChevronDown, Edit3, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
+import { Stack } from '@astryxdesign/core/Stack';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { currencyLabel } from '../../shared/finance.js';
 import { api, dateLabel, money, runwayLabel, shortMoney, signedMoney, useData } from './api.js';
 import { Empty, ErrorBox, Modal } from './ui.jsx';
+import { GuidedDecisions, ShareDecision } from './cash-decisions.jsx';
+import { FinanceSection } from './finance-ui.jsx';
+import { PaymentReview, ReminderField } from './payment-review.jsx';
+import { AskBurnRate } from './ask-burnrate.jsx';
 
 const dateShort = (value) => dateLabel(value, { month: 'short', day: 'numeric' });
 const amountValue = (cents) => (cents / 100).toFixed(2);
@@ -18,6 +23,7 @@ export const runwayScreens = [
   { id: 'estimate', name: 'Runway estimate', label: 'Estimate' },
   { id: 'scenarios', name: 'Saved scenarios' },
   { id: 'payments', name: 'Scheduled payments', label: 'Payments' },
+  { id: 'ask', name: 'Ask BurnRate' },
 ];
 
 export function RunwayNavigation({ selected }) {
@@ -124,6 +130,7 @@ function PaymentModal({ item, plan, currency, close, complete }) {
       return item ? 'Scheduled payment updated.' : 'Payment added to the forecast.';
     }}>
     <PaymentFields value={value} change={setValue} currency={currency} />
+    <ReminderField value={value.reminderDays} onChange={(reminderDays) => setValue({ ...value, reminderDays })} />
   </EditorModal>;
 }
 
@@ -240,10 +247,11 @@ function ScenarioModal({ item, plan, currency, close, complete }) {
   </EditorModal>;
 }
 
-function Scenarios({ plan, currency, canEdit, open }) {
-  const [selection, setSelection] = useState('');
+function Scenarios({ plan, currency, canEdit, open, changed, notice, scenarioId }) {
+  const [selection, setSelection] = useState(scenarioId ?? '');
   const selected = plan.variants.find(({ id }) => id === selection) ?? plan.variants[0];
   return <>
+    <GuidedDecisions {...{ plan, currency, canEdit, changed, notice }} />
     <section className="panel panel-padding plan-panel">
       <div className="panel-heading"><div><h2>Compare with the current plan</h2><p>Save a dated change to see when cash would get tight.</p></div>
         {canEdit && <Button label="New scenario" variant="primary" icon={<Plus size={16} aria-hidden="true" />} onClick={() => open({ kind: 'scenario' })} />}
@@ -266,7 +274,8 @@ function Scenarios({ plan, currency, canEdit, open }) {
       {!selected && <Empty title="No saved scenarios yet">Start with a new hire, a late invoice, or a payment you might defer.</Empty>}
     </section>
     {selected && <section className="panel panel-padding plan-panel">
-      <div className="panel-heading"><div><h2>{selected.name}</h2><p>Solid line shows the scenario. Dashed line shows the current plan.</p></div><GitCompareArrows size={20} /></div>
+      <header className="panel-heading"><section><h2>{selected.name}</h2><p>Solid line shows the scenario. Dashed line shows the current plan.</p></section>
+        <ShareDecision scenario={selected} {...{ plan, currency, notice }} /></header>
       <p className="plan-callout">Dated changes affect the weekly balance. Recurring additions also change the monthly runway estimate.</p>
       <WeeklyCalendar {...{ plan, currency }} forecast={selected.forecast} overlay={plan.forecast} />
     </section>}
@@ -287,7 +296,7 @@ function ConfirmPlanningChange({ modal, close, complete }) {
     }} />;
 }
 
-export function Planning({ company, version, canEdit, changed, notice, selected }) {
+export function Planning({ company, version, canEdit, changed, notice, selected, scenarioId }) {
   const request = useData('/planning', version);
   const plan = request.data;
   const { currency } = company;
@@ -297,13 +306,20 @@ export function Planning({ company, version, canEdit, changed, notice, selected 
   const modalProps = { plan, item: modal?.item, currency, close, complete };
   if (request.error) return <div className="panel panel-padding"><ErrorBox>{request.error}</ErrorBox><Button label="Retry" onClick={changed} /></div>;
   if (!plan) return <section className="panel plan-panel"><Empty title="Loading cash plan…"><CalendarDays size={18} /></Empty></section>;
-  return <div className="planning-content" aria-busy={request.loading}>
-    {selected === 'scenarios' ? <Scenarios {...{ plan, currency, canEdit }} open={setModal} /> :
-      <PaymentsList {...{ plan, currency, canEdit }} open={setModal} />}
+  return <Stack gap={4} aria-busy={request.loading}>
+    {selected === 'scenarios' && <Scenarios key={scenarioId} {...{ plan, currency, canEdit, changed, notice, scenarioId }} open={setModal} />}
+    {selected === 'ask' && <AskBurnRate currency={currency} />}
+    {selected === 'payments' && <>
+      <PaymentsList {...{ plan, currency, canEdit }} open={setModal} />
+      <PaymentReview {...{ company, version, canEdit, changed, notice }} returnStatus={scenarioId} />
+      <FinanceSection title="13-week cash plan" description="Projected from the current cash balance and outstanding scheduled payments.">
+        <WeeklyCalendar forecast={plan.forecast} {...{ plan, currency }} />
+      </FinanceSection>
+    </>}
     {modal?.kind === 'payment' && <PaymentModal {...modalProps} />}
     {modal?.kind === 'scenario' && <ScenarioModal {...modalProps} />}
     {modal?.kind === 'minimum' && <MinimumModal {...modalProps} />}
     {modal?.kind === 'clear' && <ClearPaymentModal {...modalProps} />}
     {modal && ['delete-scenario', 'delete-payment', 'unlink'].includes(modal.kind) && <ConfirmPlanningChange {...modalProps} modal={modal} />}
-  </div>;
+  </Stack>;
 }

@@ -1384,3 +1384,159 @@ test('Team preserves original transaction and statement currency while aggregati
   assert.equal(dollarEntry.cents, 1234);
   assert.equal(dollarEntry.foreignAmount, undefined);
 });
+
+test('guided decisions preview the current cash plan, validate templates, and save in the issuing workspace', async () => {
+  const client = new Client();
+  await client.request('/auth/demo', 201, 'POST', {});
+  const plan = await client.request('/planning', 200);
+  const changes = { template: 'hire', name: 'Add a designer', date: plan.asOf, amount: '12000' };
+  const preview = await client.request('/planning/decisions/preview', 200, 'POST', changes);
+  assert.equal(preview.baseline.lowest, plan.forecast.lowest);
+  assert.ok(preview.forecast.lowest < preview.baseline.lowest);
+  assert.equal(preview.changes[0].repeat, 'monthly');
+  const saved = await client.request('/planning/decisions', 201, 'POST', changes);
+  const updated = await client.request('/planning', 200);
+  assert.equal(updated.variants.find(({ id }) => id === saved.id).forecast.lowest, preview.forecast.lowest);
+  const payment = plan.payments.find(({ type, repeat }) => type === 'income' && repeat === 'once');
+  const late = await client.request('/planning/decisions/preview', 200, 'POST', {
+    template: 'late', name: 'Late cash', payment: payment.id, occurrence: payment.date, delay: '30',
+  });
+  assert.equal(late.changes[0].action, 'move');
+  await client.request('/planning/decisions/preview', 400, 'POST', {
+    template: 'cut', payment: payment.id, occurrence: payment.date, amount: '0',
+  });
+  const stranger = new Client();
+  await stranger.request('/auth/demo', 201, 'POST', {});
+  assert.ok(!(await stranger.request('/planning', 200)).variants.some(({ id }) => id === saved.id));
+
+  const answer = await client.request('/planning/ask', 200, 'POST', { question: 'Why did cash fall?' });
+  assert.equal(answer.kind, 'cash');
+  assert.ok(answer.count > 0 && answer.evidence.length > 0);
+  assert.ok((await client.request(`/transactions?entry=${answer.evidence[0].id}`, 200)).total > 0);
+  const defer = await client.request('/planning/ask', 200, 'POST', { question: 'What can I defer to stay above my buffer?' });
+  assert.equal(defer.kind, 'defer');
+  assert.ok(defer.candidatesChecked > 0);
+  assert.ok(defer.options.every(({ lowest }) => lowest > defer.lowest));
+  assert.equal((await client.request('/planning/ask', 200, 'POST', { question: 'What stocks should I buy?' })).kind, 'unsupported');
+});
+
+test('merchant corrections reach bank review and settlement matches persist without changing the ledger', async () => {
+  const client = new Client();
+  await client.request('/auth/demo', 201, 'POST', {});
+  const { accounts: [account] } = await client.request('/bank', 200);
+  const { asOf } = await client.request('/planning', 200);
+  const create = (description, amount, type = 'income') => client.request('/transactions', 201, 'POST',
+    { description, amount, type, date: asOf, category: type === 'income' ? 'Sales' : 'Other' });
+  const source = await create('UPI INVOICE ACME 1234567890', '800', 'expense');
+  await client.request(`/finance/merchants/${source.id}`, 200, 'PUT', { merchant: 'Acme Supplies', category: 'Operations' });
+  const bank = await client.request('/bank/preview', 200, 'POST', {
+    account: account.id, period: { start: asOf, end: asOf },
+    evidence: [{}],
+    records: [{ date: asOf, type: 'expense', description: 'UPI INVOICE ACME 2345678901', category: 'Other', amount: '700' }],
+  });
+  assert.deepEqual(bank.suggestions[0], { merchant: 'Acme Supplies', category: 'Operations' });
+
+  const first = await create('Razorpay payment A', '1200');
+  const second = await create('Razorpay payment B', '800');
+  const deposit = await create('Razorpay settlement', '1950');
+  const candidates = await client.request(`/finance/settlements/${deposit.id}`, 200);
+  assert.deepEqual(new Set(candidates.candidates.map(({ id }) => id)), new Set([first.id, second.id]));
+  await client.request(`/finance/settlements/${deposit.id}`, 400, 'POST', { entries: [first.id, second.id], fees: '0' });
+  const before = await client.request('/analytics', 200);
+  const body = { entries: [first.id, second.id], fees: '50' };
+  await client.request(`/finance/settlements/${deposit.id}`, 201, 'POST', body);
+  await client.request(`/finance/settlements/${deposit.id}`, 409, 'POST', body);
+  const inbox = await client.request('/finance/inbox', 200);
+  assert.equal(inbox.matches[0].credits.length, 2);
+  assert.equal(inbox.matches[0].stale, false);
+  assert.equal((await client.request('/analytics', 200)).cash.balance, before.cash.balance);
+  await client.request(`/transactions/${second.id}`, 204, 'DELETE');
+  assert.equal((await client.request('/finance/inbox', 200)).matches[0].stale, true);
+  await client.request(`/finance/settlements/${inbox.matches[0].id}`, 204, 'DELETE');
+});
+
+test('open payments import once and enter the forecast only after review', async () => {
+  const client = new Client();
+  const { company } = await client.request('/auth/demo', 201, 'POST', {});
+  const base = await client.request('/planning', 200);
+  const review = await client.request('/planning/payment-review', 200);
+  assert.ok(review.suggestions.some(({ source }) => source === 'recurring'));
+  const csv = `reference,description,due_date,amount,type,currency\nR-012,Invoice to collect,${base.asOf},25000,income,${company.currency}`;
+  const path = '/planning/payment-review/import';
+  assert.deepEqual(await client.request(path, 201, 'POST', { csv }), { added: 1, existing: 0 });
+  assert.deepEqual(await client.request(path, 201, 'POST', { csv }), { added: 0, existing: 1 });
+  await client.request(path, 400, 'POST', { csv: csv.replace('25000', '26000') });
+  assert.equal((await client.request('/planning', 200)).forecast.closing, base.forecast.closing);
+  const { suggestions } = await client.request('/planning/payment-review', 200);
+  const draft = suggestions.find(({ reference }) => reference === 'R-012');
+  const accepted = await client.request('/planning/payment-review/accept', 201, 'POST', { sourceKey: draft.sourceKey, reminderDays: 3 });
+  assert.equal(accepted.reminderDays, 3);
+  const retry = await client.request('/planning/payment-review/accept', 200, 'POST', { sourceKey: draft.sourceKey, reminderDays: 0 });
+  assert.equal(retry.id, accepted.id);
+  assert.equal((await client.request('/planning', 200)).forecast.closing, base.forecast.closing + 2500000);
+  assert.ok(!(await client.request('/planning/payment-review', 200)).suggestions.some(({ sourceKey }) => sourceKey === draft.sourceKey));
+});
+
+test('payment reminders send at most once per due date', async () => {
+  const { checkPaymentReminders } = await import('../src/payment-review.js');
+  const company = await Company.create({ name: 'Reminder workshop', currency: 'INR' });
+  const client = await clientFor(company, 'payment-reminder-admin', 'admin');
+  const owner = await User.findOne({ company: company._id }).lean();
+  await Company.updateOne({ _id: company._id }, { $set: { owner: owner._id } });
+  const plan = await client.request('/planning', 200);
+  await client.request('/planning/payments', 201, 'POST', {
+    description: 'Invoice follow-up', type: 'income', amount: '2000', date: plan.asOf, repeat: 'once', reminderDays: 0,
+  });
+  const sent = [];
+  const send = async (email, subject, text) => { sent.push({ email, subject, text }); };
+  await Promise.all([checkPaymentReminders({ send }), checkPaymentReminders({ send })]);
+  await checkPaymentReminders({ send });
+  assert.equal(sent.filter(({ email }) => email === owner.email).length, 1);
+  assert.match(sent.find(({ email }) => email === owner.email).text, /Invoice follow-up/);
+});
+
+test('read-only Sheets import converts date cells into staged payments', async (t) => {
+  const { seal } = await import('../src/integration-credentials.js');
+  const settings = { APP_URL: origin, INTEGRATION_ENCRYPTION_KEY: 'a'.repeat(64),
+    GOOGLE_WORKSPACE_CLIENT_ID: 'test-sheets-client', GOOGLE_WORKSPACE_CLIENT_SECRET: 'test-sheets-secret' };
+  const previous = Object.fromEntries(Object.keys(settings).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const company = await Company.create({ name: 'Sheets import test', currency: 'INR' });
+  const client = await clientFor(company, 'sheets-cashflow', 'admin');
+  const user = await User.findOne({ company: company._id }).lean();
+  await User.updateOne({ _id: user._id }, { $set: { googleWorkspace: {
+    subject: 'fixture', scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'], expired: false,
+    secret: seal('testing-refresh-value', `google:${company._id}:${user._id}`),
+  } } });
+  const realFetch = globalThis.fetch;
+  const today = businessDay(company);
+  const serial = Math.round((+today - Date.UTC(1899, 11, 30)) / 86_400_000);
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    const target = new URL(url);
+    if (target.hostname === 'oauth2.googleapis.com') return Promise.resolve(Response.json({ access_token: 'fixture' }));
+    if (target.hostname === 'sheets.googleapis.com') {
+      assert.equal(options.headers.Authorization, 'Bearer fixture');
+      assert.match(decodeURIComponent(target.pathname), /\/values\/'Open invoices'!A1:F202/);
+      return Promise.resolve(Response.json({ values: [
+        ['reference', 'description', 'due_date', 'amount', 'type', 'currency'],
+        ['SHEET-01', 'Acme, studio invoice', serial, 6700, 'income', 'INR'],
+      ] }));
+    }
+    return realFetch(url, options);
+  });
+  const path = '/planning/payment-review';
+  const initial = await client.request(path, 200);
+  assert.equal(initial.sheets.connected, true);
+  assert.deepEqual(await client.request(path + '/sheets', 201, 'POST', { file: 'spreadsheet_fixture_id', tab: 'Open invoices' }),
+    { added: 1, existing: 0 });
+  const { suggestions } = await client.request(path, 200);
+  const staged = suggestions.find(({ reference }) => reference === 'SHEET-01');
+  assert.equal(staged.description, 'Acme, studio invoice');
+  assert.equal(staged.date, today.toISOString().slice(0, 10));
+});

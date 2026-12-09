@@ -7,6 +7,9 @@ import { cents, choice, dateValue, HttpError, string } from './validation.js';
 import { scopedId } from './bank-reconciliation.js';
 import { workspaceAccess } from './billing-access.js';
 
+import { answerCashQuestion, guidedScenario, previewDecision } from './cash-guidance.js';
+import { registerPaymentReview, reminderDays } from './payment-review.js';
+
 const day = (date) => date?.toISOString().slice(0, 10) ?? null;
 const missing = (label) => { throw new HttpError(404, `${label} not found.`); };
 const invalid = (message) => { throw new HttpError(400, message); };
@@ -22,8 +25,8 @@ function paymentFields(input) {
   };
 }
 
-function paymentRow({ _id, description, type, cents, date, repeat, cleared = [] }) {
-  return { id: String(_id), description, type, cents, date: day(date), repeat,
+function paymentRow({ _id, description, type, cents, date, repeat, sourceKey, reminderDays, cleared = [] }) {
+  return { id: String(_id), description, type, cents, date: day(date), repeat, sourceKey, reminderDays: reminderDays ?? null,
     cleared: cleared.map((item) => ({ date: day(item.date), transaction: String(item.transaction), ...(item.stale && { stale: true }) })) };
 }
 
@@ -117,9 +120,9 @@ function planFor(company, stats, payments, scenarios = []) {
   return { minimum, asOf, through, forecast, variants };
 }
 
-async function planner(company) {
+async function planner(company, includeLedger = false) {
   const [stats, payments, scenarios] = await Promise.all([
-    summarize(company, 3),
+    summarize(company, 3, new Date(), includeLedger),
     loadPayments(company),
     SavedScenario.find({ company: company._id }).sort({ createdAt: 1 }).lean(),
   ]);
@@ -163,12 +166,36 @@ function historyRow(snapshot) {
   };
 }
 
-export function registerPlanningRoutes(api, { auth, growth, editor, wrap, changed }) {
+export function registerPlanningRoutes(api, { auth, growth, editor, wrap, changed, limit }) {
   const scope = (req) => ({ company: req.company._id, _id: scopedId(req.params.id) });
   const finish = (req, res, data, status = 200) => {
     changed(req.company._id);
     res.status(status).json(data);
   };
+
+  registerPaymentReview(api, { auth, growth, editor, wrap, changed, planner: (company) => planner(company, true), paymentRow,
+    externalLimit: limit(60_000, 15, (req) => String(req.user._id)) });
+
+  api.post('/planning/decisions/preview', auth, growth, wrap(async (req, res) => {
+    const plan = await planner(req.company);
+    const fields = await guidedScenario(req.body, plan, scenarioFields, req.company);
+    const scenario = scenarioRow({ ...fields, _id: '' });
+    const { variants: [result] } = planFor(req.company, plan.stats, plan.payments, [scenario]);
+    res.json(previewDecision(plan, result));
+  }));
+
+  api.post('/planning/decisions', auth, growth, editor, wrap(async (req, res) => {
+    const plan = await planner(req.company);
+    const fields = await guidedScenario(req.body, plan, scenarioFields, req.company);
+    if (await SavedScenario.countDocuments({ company: req.company._id }) >= 12) invalid('This workspace can save up to 12 scenarios.');
+    const saved = await SavedScenario.create({ company: req.company._id, expiresAt: req.company.expiresAt, ...fields });
+    finish(req, res, scenarioRow(saved), 201);
+  }));
+
+  api.post('/planning/ask', auth, growth, wrap(async (req, res) => {
+    const plan = await planner(req.company, true);
+    res.json(await answerCashQuestion(req.body?.question, req.company, plan));
+  }));
 
   api.get('/planning', auth, growth, wrap(async (req, res) => {
     const { stats, payments, ...plan } = await planner(req.company);
@@ -185,12 +212,14 @@ export function registerPlanningRoutes(api, { auth, growth, editor, wrap, change
 
   api.post('/planning/payments', auth, growth, editor, wrap(async (req, res) => {
     if (await PlannedPayment.countDocuments({ company: req.company._id }) >= 100) invalid('This workspace can schedule up to 100 items.');
-    const saved = await PlannedPayment.create({ company: req.company._id, expiresAt: req.company.expiresAt, ...paymentFields(req.body) });
+    const saved = await PlannedPayment.create({ company: req.company._id, expiresAt: req.company.expiresAt,
+      ...paymentFields(req.body), reminderDays: reminderDays(req.body.reminderDays) });
     finish(req, res, paymentRow(saved), 201);
   }));
 
   api.patch('/planning/payments/:id', auth, growth, editor, wrap(async (req, res) => {
     const fields = paymentFields(req.body);
+    if (req.body.reminderDays !== undefined) fields.reminderDays = reminderDays(req.body.reminderDays);
     const previous = await PlannedPayment.findOne(scope(req)).lean();
     if (!previous) missing('Scheduled payment');
     if (previous.cleared.length && (fields.type !== previous.type || fields.cents !== previous.cents ||

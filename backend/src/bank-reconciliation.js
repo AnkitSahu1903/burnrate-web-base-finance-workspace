@@ -3,6 +3,7 @@ import { BankReview, Company, Entry } from './models.js';
 import { activeEntries, forecastWithEntries, summarize, workspaceCashAnchor } from './analytics.js';
 import { digest, token } from './auth.js';
 import { currencies } from '../../shared/constants.js';
+import { merchantHints } from './merchant-rules.js';
 import { businessDay } from '../../shared/finance.js';
 import { shiftDay } from '../../shared/planning.js';
 import { choice, currencyAmount, dateValue, entryFields, HttpError, string } from './validation.js';
@@ -301,8 +302,9 @@ export function registerBankRoutes(api, { auth, editor, wrap, changed, notify })
 
   api.post('/bank/preview', auth, editor, wrap(async (req, res) => {
     const company = await Company.findById(req.company._id).lean();
-    const { checksum, statuses, impact } = await inspect(company, req.body, req.access);
-    res.json({ checksum, statuses, impact });
+    const { checksum, statuses, impact, rows } = await inspect(company, req.body, req.access);
+    const suggestions = req.body.reviewIds ? [] : await merchantHints(company._id, rows);
+    res.json({ checksum, statuses, impact, suggestions });
   }));
 
   api.post('/bank/import', auth, editor, wrap(async (req, res) => {

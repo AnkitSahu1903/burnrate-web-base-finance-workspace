@@ -8,6 +8,7 @@ import { billingConfig } from './billing-config.js';
 import { startBillingWorker } from './billing-lifecycle.js';
 import { startForecastSnapshots } from './planning.js';
 import { startRunwayEmails } from './notifications.js';
+import { startPaymentReminders } from './payment-review.js';
 import { startSupabaseJobs } from './scheduled-jobs.js';
 import { supabaseStaffMfaEnabled, validateSupabaseAuth } from './supabase-auth.js';
 import { requireCredentials } from './integration-credentials.js';
@@ -53,6 +54,7 @@ const server = createApp().listen(port, process.env.HOST || '127.0.0.1', () => {
     }).catch((error) => console.error('Could not send the initial admin invitation.', error.status ?? error.name));
   }
   startRunwayEmails();
+  startPaymentReminders();
   startForecastSnapshots();
   startBillingWorker();
 });

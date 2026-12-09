@@ -26,6 +26,7 @@ import { registerBillingRoutes, registerBillingCallbacks } from './billing-route
 import { registerIntegrationRoutes } from './integrations.js';
 import { registerBankRoutes } from './bank-reconciliation.js';
 import { registerPlanningRoutes } from './planning.js';
+import { registerFinanceInbox } from './finance-inbox.js';
 import { registerAdminRoutes } from './admin-routes.js';
 import { requirePlatformSetting } from './admin-settings.js';
 import { publicSite, siteForVisitors } from './site-content.js';
@@ -291,7 +292,8 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
   registerIntegrationRoutes(api, { auth: workspaceAuth, admin, limit, origin, wrap });
   registerAdminRoutes(api, { accountAuth, wrap, limit, origin, hostedAdmin });
   registerBankRoutes(api, { auth: workspaceAuth, editor, wrap, changed: ledgerChanged, notify: queueRunwayEmail });
-  registerPlanningRoutes(api, { auth: workspaceAuth, growth: withFeature('growth'), editor, wrap, changed: ledgerChanged });
+  registerFinanceInbox(api, { auth: workspaceAuth, editor, wrap, changed: ledgerChanged });
+  registerPlanningRoutes(api, { auth: workspaceAuth, growth: withFeature('growth'), editor, wrap, changed: ledgerChanged, limit });
 
   api.patch('/auth/profile', auth, wrap(async (req, res) => {
     const { name, phone, photo } = req.body;

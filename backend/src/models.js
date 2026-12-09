@@ -103,6 +103,7 @@ const googleFlow = new Schema({
   nonce: String,
   session: Schema.Types.ObjectId,
   integrationApp: String,
+  integrationReturn: String,
   integrationWorkspace: Schema.Types.ObjectId,
   trial: { plan: String, cycle: String },
   subject: String,
@@ -113,7 +114,7 @@ const googleFlow = new Schema({
 
 const emailDelivery = new Schema({
   recipient: accountEmail,
-  kind: { type: String, enum: ['verification', 'invitation', 'password-reset', 'email-change', 'runway-alert', 'billing', 'staff-invitation', 'contact-enquiry', 'staff-security'], required: true },
+  kind: { type: String, enum: ['verification', 'invitation', 'password-reset', 'email-change', 'runway-alert', 'billing', 'staff-invitation', 'contact-enquiry', 'staff-security', 'payment-reminder'], required: true },
   company: Schema.Types.ObjectId,
   status: { type: String, enum: ['pending', 'accepted', 'rejected', 'unknown'], required: true },
   providerStatus: Number,
@@ -185,6 +186,8 @@ const plannedPayment = new Schema({
   cents: Number,
   date: Date,
   repeat: { type: String, enum: ['once', 'weekly', 'monthly'] },
+  sourceKey: String,
+  reminderDays: Number,
   cleared: [{ _id: false, date: Date, transaction: Schema.Types.ObjectId }],
   expiresAt,
 }, { timestamps: true });

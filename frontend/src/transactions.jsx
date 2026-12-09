@@ -8,6 +8,7 @@ import { api, cashFlowLabel, dateLabel, money, signedMoney, today, useData } fro
 import { BankAccounts } from './bank-review.jsx';
 import { CategoryIcon, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
 import { ViewTabs } from './ViewTabs.jsx';
+import { TransactionInbox } from './transaction-inbox.jsx';
 
 export function Ledger({ records, currency, canEdit, open }) {
   if (!records?.length) return <Empty title="No transactions to show">Transactions will appear here as you record them.</Empty>;
@@ -77,7 +78,7 @@ function transactionFilters(token, company) {
 
 export function Transactions({ company, token, version, retry, canEdit, open, activity = true, showUpgrade }) {
   const filtersId = useId();
-  const [view, setView] = useState(token === 'bank' ? 'bank' : 'ledger');
+  const [view, setView] = useState(['bank', 'inbox'].includes(token) ? token : 'ledger');
   const [initial] = useState(() => transactionFilters(token, company));
   const [q, setQ] = useState(initial.q);
   const [type, setType] = useState(initial.type);
@@ -187,6 +188,7 @@ export function Transactions({ company, token, version, retry, canEdit, open, ac
     </PageTitle>
     <ViewTabs label="Transaction views" value={view} onChange={setView} views={[
       { key: 'ledger', label: 'Ledger', icon: <ReceiptText size={16} aria-hidden="true" />, content: ledger },
+      { key: 'inbox', label: 'Inbox', content: <TransactionInbox {...{ company, version, canEdit, retry }} /> },
       { key: 'bank', label: 'Bank accounts', icon: <Building2 size={16} aria-hidden="true" />, content: bankAccounts },
     ]} />
     {activity && showActivity && <Modal title="Transaction activity" description="The 50 most recent recorded changes, including deleted transactions." close={() => setShowActivity(false)}>

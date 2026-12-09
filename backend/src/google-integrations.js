@@ -147,6 +147,7 @@ export async function startGoogleIntegration(req, res) {
   const verifier = token();
   await GoogleFlow.create({
     digest: digest(state), verifier, session: req.sessionId, integrationApp: app,
+    integrationReturn: app === 'sheets' && req.body?.fromPayments === true ? 'payments' : undefined,
     integrationWorkspace: req.company.billingRoot ? req.company._id : undefined,
     expiresAt: new Date(Date.now() + 10 * 60_000),
   });
@@ -174,7 +175,8 @@ function refreshAuthorization(google, secret, req) {
 
 export async function finishGoogleIntegration(req, res) {
   let workspace = '';
-  const finish = (result) => res.redirect(303, `/${workspace}#integration=${result}`);
+  let fromPayments = false;
+  const finish = (result) => res.redirect(303, `/${workspace}${fromPayments ? `#runway=payments/sheets-${result}` : `#integration=${result}`}`);
   const google = config();
   const { state, code, error } = req.query;
   if (!google || typeof state !== 'string' || !/^[a-f0-9]{64}$/.test(state)) return finish('google-failed');
@@ -185,6 +187,7 @@ export async function finishGoogleIntegration(req, res) {
       digest: digest(state), session: req.sessionId, integrationApp: { $exists: true }, expiresAt: { $gt: new Date() },
     }).lean();
     if (!flow) return finish('google-failed');
+    fromPayments = flow.integrationReturn === 'payments';
     if (flow.integrationWorkspace) {
       req.headers['x-burnrate-workspace'] = String(flow.integrationWorkspace);
       await authenticate(req, res, () => {});
@@ -267,15 +270,13 @@ function fileId(value, kind) {
   throw new HttpError(400, 'Enter a Google file ID or its editing link.');
 }
 
-export async function previewGoogleIntegration(req, res) {
+async function readGoogleIntegration(req, app, address) {
   const google = config();
   if (!google) throw new HttpError(503, 'Google Workspace integrations need server setup.');
-  const app = getApp(req.params.app);
   const account = await googleGrant(req);
   if (!account?.secret || !account.scopes?.includes(scopeBase + app.scope)) {
     throw new HttpError(409, 'Connect this Google app first.', 'GOOGLE_RECONNECT');
   }
-  const address = app.url(app.file ? fileId(req.body?.file, app.file) : undefined);
   const reconnect = new HttpError(409, 'Google access expired. Reconnect this app to continue.', 'GOOGLE_RECONNECT');
   if (account.expired) throw reconnect;
   const refresh = await refreshAuthorization(google, account.secret, req);
@@ -295,6 +296,37 @@ export async function previewGoogleIntegration(req, res) {
   if (response.status === 401) throw reconnect;
   if (response.status === 404) throw new HttpError(404, 'Google could not find this item for the connected account.');
   if (response.status === 403) throw new HttpError(403, 'Google denied this request. Check the file’s permissions and whether this API is enabled.');
-  if (!response.ok) throw new HttpError(502, 'Google could not load the preview. Try again.');
-  res.json(app.preview(await integrationJson('Google', response)));
+  if (!response.ok) throw new HttpError(response.status === 400 ? 400 : 502, 'Google could not read this item. Check the file and tab name.');
+  return integrationJson('Google', response);
+}
+
+export async function previewGoogleIntegration(req, res) {
+  const app = getApp(req.params.app);
+  const address = app.url(app.file ? fileId(req.body?.file, app.file) : undefined);
+  res.json(app.preview(await readGoogleIntegration(req, app, address)));
+}
+
+export async function readPaymentSheet(req) {
+  if (req.company.demo) {
+    throw new HttpError(403, 'Sign in to a live workspace to import from Sheets.');
+  }
+  const file = fileId(req.body?.file, 'spreadsheets');
+  const tab = string(req.body?.tab, 'Sheet tab', 100).replaceAll("'", "''");
+  const range = encodeURIComponent(`'${tab}'!A1:F202`);
+  const address = `https://sheets.googleapis.com/v4/spreadsheets/${file}/values/${range}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`;
+  const data = await readGoogleIntegration(req, apps.sheets, address);
+  const [header = [], ...rows] = (data.values ?? []).filter((row) => row.some((value) => value !== ''));
+  const dateIndex = header.findIndex((value) => String(value).trim().toLowerCase() === 'due_date');
+  const csvLine = (row) => header.map((_, index) => `"${String(row[index] ?? '').replaceAll('"', '""')}"`).join(',');
+  const normalized = rows.map((row) => row.map((value, index) => {
+    if (index !== dateIndex || !Number.isInteger(value) || value < 2 || value > 2_958_465) return value;
+    return new Date(Date.UTC(1899, 11, 30) + value * 86_400_000).toISOString().slice(0, 10);
+  }));
+  return [header, ...normalized].map(csvLine).join('\n');
+}
+
+export async function paymentSheetState(req) {
+  if (req.company.demo || !config()) return null;
+  const state = googleIntegrationState(await googleGrant(req));
+  return { connected: state.apps.includes('sheets') && !state.expired };
 }

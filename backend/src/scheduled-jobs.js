@@ -1,13 +1,17 @@
 import mongoose from 'mongoose';
 import { runBillingCycle } from './billing-lifecycle.js';
 import { runRunwayEmailChecks } from './notifications.js';
+import { runPaymentReminders } from './payment-review.js';
 import { runForecastSnapshots } from './planning.js';
 import { activateDueSite } from './site-publishing.js';
 
 const jobs = {
   expiry: () => mongoose.connection.expireRecords(),
   website: activateDueSite,
-  runway: runRunwayEmailChecks,
+  runway: async () => {
+    await runRunwayEmailChecks();
+    await runPaymentReminders();
+  },
   forecast: runForecastSnapshots,
   billing: runBillingCycle,
 };

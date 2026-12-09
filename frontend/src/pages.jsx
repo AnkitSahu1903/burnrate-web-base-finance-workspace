@@ -124,10 +124,11 @@ function depletionLabel({ depletion, net }) {
 }
 
 export function Runway({ stats, statsError, company, section, version, canEdit, changed, notice }) {
-  const selected = runwayScreens.some(({ id }) => id === section) ? section : 'estimate';
+  const [view, scenarioId] = (section ?? '').split('/');
+  const selected = runwayScreens.some(({ id }) => id === view) ? view : 'estimate';
   const suggestedCost = section?.startsWith('cost/') && /^-?[0-9]+(?:\.[0-9]{1,2})?$/.test(section.slice(5)) ? section.slice(5) : '';
   let content;
-  if (selected !== 'estimate') content = <Planning key={selected} {...{ company, version, canEdit, changed, notice, selected }} />;
+  if (selected !== 'estimate') content = <Planning key={selected} {...{ company, version, canEdit, changed, notice, selected, scenarioId }} />;
   else if (statsError) content = <div className="panel panel-padding">
     <ErrorBox>{statsError}</ErrorBox><Button label="Retry estimate" onClick={changed} />
   </div>;
