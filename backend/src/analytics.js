@@ -196,3 +196,43 @@ export async function summarize(company, months = 6, now = new Date(), includeLe
     alerts: alertsFor(target, forecast, current, history),
   };
 }
+
+export async function summarizeQuarters(company, count, now = new Date()) {
+  const day = businessDay(company, now);
+  const currentStart = monthStart(day, -(day.getUTCMonth() % 3));
+  const firstStart = monthStart(currentStart, -3 * (count - 1));
+  const quarters = new Map();
+  for (let index = 0; index < count; index++) {
+    const start = monthStart(firstStart, index * 3);
+    const lastDay = new Date(+monthStart(start, 3) - DAY);
+    const partial = lastDay > day;
+    const date = start.toISOString().slice(0, 10);
+    quarters.set(date, {
+      start: date, end: (partial ? day : lastDay).toISOString().slice(0, 10), partial,
+      ...blank(), categories: [], transactionCategories: [],
+    });
+  }
+  const byCategory = { $group: {
+    _id: { start: { $dateTrunc: { date: '$date', unit: 'quarter' } }, type: '$type', name: '$category' },
+    cents: { $sum: '$cents' }, count: { $sum: 1 },
+  } };
+  const [groups] = await Entry.aggregate([
+    { $match: { company: company._id, ...activeEntries, date: { $gte: firstStart, $lt: nextUtcDay(day) } } },
+    { $facet: { cash: [byCategory], operating: [{ $match: operatingEntries }, byCategory] } },
+  ]);
+  for (const { _id: { start, type, name }, cents, count } of groups.cash) {
+    quarters.get(start.toISOString().slice(0, 10)).transactionCategories.push({ type, name, cents, count });
+  }
+  for (const { _id: { start, type, name }, cents } of groups.operating) {
+    const quarter = quarters.get(start.toISOString().slice(0, 10));
+    quarter[type] += cents;
+    if (type === 'expense') {
+      const color = categories.find((category) => category.name === name)?.color ?? '#9a97ae';
+      quarter.categories.push({ name, color, cents });
+    }
+  }
+  for (const quarter of quarters.values()) {
+    quarter.categories.sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name));
+  }
+  return { quarters: [...quarters.values()] };
+}

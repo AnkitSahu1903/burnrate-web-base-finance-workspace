@@ -226,12 +226,13 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   else if (route === 'settings') content = <Settings section={token} session={session} cash={stats.data?.cash} cashError={stats.error}
     replace={replace} refreshed={changed} notice={setToast} features={features} showUpgrade={showUpgrade} profile={profile} />;
   else if (route === 'profile') content = profile;
+  else if (route === 'runway') content = <Runway stats={stats.data?.trend ? stats.data : null} statsError={stats.error}
+    company={company} section={token} version={version} canEdit={canEdit} changed={changed} notice={setToast} />;
   else if (stats.error) content = <div className="panel panel-padding"><ErrorBox>{stats.error}</ErrorBox><button className="button secondary" onClick={changed}>Retry</button></div>;
   else if (!stats.data || (features.growth && !stats.data.trend)) content = <div className="panel"><Empty title="Loading workspace…" /></div>;
   else {
     const props = { stats: stats.data, company, months, setMonths, features, refreshing: stats.loading };
-    if (route === 'analytics') content = <Analytics {...props} section={token} />;
-    else if (route === 'runway') content = <Runway {...props} section={token} version={version} canEdit={canEdit} changed={changed} notice={setToast} />;
+    if (route === 'analytics') content = <Analytics {...props} version={version} section={token} />;
     else if (route === 'alerts') content = <Alerts {...props} />;
     else content = <Dashboard {...props} canEdit={canEdit} open={setModal} edit={(record) => setModal({ kind: 'entry', record })} />;
   }

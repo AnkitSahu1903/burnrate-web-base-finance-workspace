@@ -7,7 +7,7 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { openTestDatabase } from '../testing/database.js';
 import { createApp } from '../src/app.js';
 import { buildSuggestions, prioritizeSuggestions } from '../../frontend/src/insight-suggestions.js';
-import { monthStart, project, summarize } from '../src/analytics.js';
+import { monthStart, project, summarize, summarizeQuarters } from '../src/analytics.js';
 import { connectDatabase, databaseModels } from '../src/database.js';
 import { Company, EmailDelivery, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from '../src/models.js';
 import { digest, hashPassword, token } from '../src/auth.js';
@@ -164,6 +164,42 @@ test('isolated demo returns historical runway and a seeded ledger', async () => 
   assert.equal(summary.forecast.historyMonths, 3);
   assert.ok(summary.forecast.months >= 9 && summary.forecast.months <= 10);
   assert.equal((await demo.request('/transactions?size=3', 200)).records.length, 3);
+});
+
+test('quarterly analytics covers full past quarters and respects the workspace business date', async () => {
+  const company = await Company.create({ name: 'Quarterly analytics', currency: 'INR', timeZone: 'Asia/Kolkata' });
+  const client = await clientFor(company, 'quarterly-viewer', 'viewer');
+  const otherCompany = await Company.create({ name: 'Other quarterly data' });
+  const expense = (day, cents, category, fields = {}) => ({
+    company: company._id, date: new Date(day), cents, category, type: 'expense', description: 'Quarterly transaction', ...fields,
+  });
+  await Entry.insertMany([
+    expense('2025-03-31', 9999, 'Software'),
+    expense('2025-04-01', 1000, 'Software'),
+    expense('2025-06-30', 2000, 'Software'),
+    expense('2025-06-30', 4000, 'Operations', { excludeFromBurn: true }),
+    expense('2025-06-30', 5000, fundingCategory, { type: 'income' }),
+    expense('2025-07-01', 1500, 'Payroll'),
+    expense('2025-07-01', 7500, 'Sales', { type: 'income' }),
+    expense('2025-07-01', 9999, 'Software', { company: otherCompany._id }),
+    expense('2025-07-01', 9999, 'Software', { deletedAt: new Date('2025-07-01') }),
+    expense('2025-07-02', 9999, 'Software'),
+  ]);
+
+  const { quarters: [previous, current] } = await summarizeQuarters(company, 2, new Date('2025-06-30T20:00:00Z'));
+  assert.deepEqual([previous.start, previous.end, previous.partial, previous.expense, previous.income],
+    ['2025-04-01', '2025-06-30', false, 3000, 0]);
+  assert.deepEqual(previous.categories.map(({ name, cents }) => [name, cents]), [['Software', 3000]]);
+  assert.deepEqual(previous.transactionCategories.find(({ name }) => name === fundingCategory),
+    { type: 'income', name: fundingCategory, cents: 5000, count: 1 });
+  assert.equal(previous.transactionCategories.find(({ name }) => name === 'Operations').cents, 4000);
+  assert.deepEqual([current.start, current.end, current.partial, current.expense, current.income],
+    ['2025-07-01', '2025-07-01', true, 1500, 7500]);
+  assert.deepEqual(current.categories.map(({ name, cents }) => [name, cents]), [['Payroll', 1500]]);
+
+  assert.equal((await client.request('/analytics/quarters?count=4', 200)).quarters.length, 4);
+  await client.request('/analytics/quarters?count=5', 400);
+  await new Client().request('/analytics/quarters', 401);
 });
 
 test('transaction changes invalidate open workspace views and refresh the shared analytics snapshot', async () => {

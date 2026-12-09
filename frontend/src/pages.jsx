@@ -10,24 +10,52 @@ import { Recommendations } from './recommendations.jsx';
 import { TransactionBreakdown } from './transactions.jsx';
 import { Empty, ErrorBox, Forward, Modal, PageTitle } from './ui.jsx';
 
-export function Analytics({ stats, company, months, setMonths, refreshing, section }) {
+const quarterLabel = (date) => `Q${Math.ceil(Number(date.slice(5, 7)) / 3)} ${date.slice(0, 4)}`;
+
+export function Analytics({ stats, company, months, setMonths, version, refreshing, section }) {
   const [quarterly, setQuarterly] = useState(false);
   const [bar, setBar] = useState(false);
+  const [quarterCount, setQuarterCount] = useState(2);
+  const [selectedQuarter, setSelectedQuarter] = useState('');
+  const [retry, setRetry] = useState(0);
+  const quarterRequest = useData(quarterly ? `/analytics/quarters?count=${quarterCount}` : null, `${version}:${retry}:${company.timeZone}`);
+  const quarters = quarterly && quarterRequest.data?.quarters.length === quarterCount ? quarterRequest.data.quarters : [];
+  const quarter = quarters.find(({ start }) => start === selectedQuarter) ?? quarters.at(-1);
+  const quarterPeriod = quarter && `${quarterLabel(quarter.start)}${quarter.partial ? ' · Quarter to date' : ''}`;
+  const rows = quarterly ? quarters.map((period) => ({ ...period, label: quarterLabel(period.start) })) : stats.trend;
   return <>
     <PageTitle title="Analytics" description="Explore cash trends and see where your money goes.">
-      <div className="segmented" aria-label="Trend grouping"><button className={!quarterly ? 'selected' : ''} aria-pressed={!quarterly} onClick={() => setQuarterly(false)}>Monthly</button><button className={quarterly ? 'selected' : ''} aria-pressed={quarterly} onClick={() => setQuarterly(true)}>Quarterly</button></div>
+      <div className="segmented" role="group" aria-label="Analytics period"><button className={!quarterly ? 'selected' : ''} aria-pressed={!quarterly} onClick={() => setQuarterly(false)}>Monthly</button><button className={quarterly ? 'selected' : ''} aria-pressed={quarterly} onClick={() => setQuarterly(true)}>Quarterly</button></div>
     </PageTitle>
-    <div className="analytics-grid">
-      <Trends stats={stats} currency={company.currency} months={months} setMonths={setMonths} quarterly={quarterly} />
-      <div className="analytics-category"><div className="section-controls"><div className="segmented" aria-label="Category chart style"><button className={!bar ? 'selected' : ''} aria-pressed={!bar} onClick={() => setBar(false)}>Donut</button><button className={bar ? 'selected' : ''} aria-pressed={bar} onClick={() => setBar(true)}>Bar</button></div></div><Categories stats={stats} currency={company.currency} bar={bar} /></div>
+    <div className="analytics-grid" aria-busy={quarterRequest.loading}>
+      <Trends trend={rows} currency={company.currency} range={quarterly ? quarterCount : months} onRangeChange={quarterly ? setQuarterCount : setMonths} quarterly={quarterly} />
+      {quarterly && !quarter ? <section className="panel panel-padding">
+        {quarterRequest.error ? <><ErrorBox>{quarterRequest.error}</ErrorBox><button type="button" className="button secondary" onClick={() => setRetry((value) => value + 1)}>Retry quarterly analytics</button></> :
+          <p role="status">Loading quarterly analytics…</p>}
+      </section> : <div className="analytics-category">
+        <div className="section-controls">
+          {quarter && <select aria-label="Expense breakdown quarter" value={quarter.start} onChange={(event) => setSelectedQuarter(event.target.value)}>
+            {[...quarters].reverse().map(({ start }) => <option key={start} value={start}>{quarterLabel(start)}</option>)}
+          </select>}
+          <div className="segmented" role="group" aria-label="Category chart style"><button className={!bar ? 'selected' : ''} aria-pressed={!bar} onClick={() => setBar(false)}>Donut</button><button className={bar ? 'selected' : ''} aria-pressed={bar} onClick={() => setBar(true)}>Bar</button></div>
+        </div>
+        <Categories values={quarter?.categories ?? stats.categories} total={quarter?.expense ?? stats.current.expense} period={quarterPeriod} currency={company.currency} bar={bar} />
+      </div>}
     </div>
-    <TransactionBreakdown rows={stats.transactionCategories} currency={company.currency} title="Cash movement by category" description="All recorded transactions" />
-    <section className="panel recent-panel"><div className="panel-heading"><div><h2>Monthly cash flow</h2><p>Recorded income minus expenses for each month</p></div></div>
-      <div className="table-scroll"><table><thead><tr><th>Month</th><th className="numeric">Expenses</th><th className="numeric">Income</th><th className="numeric">Net cash flow</th></tr></thead>
-        <tbody>{[...stats.trend].reverse().map((row) => <tr key={row.month}><td>{dateLabel(row.month, { month: 'long', year: 'numeric' })}{row.month === stats.current.month && <small className="table-note">Month to date</small>}</td><td className="numeric amount">{money(row.expense, company.currency, 2)}</td><td className="numeric amount">{money(row.income, company.currency, 2)}</td><td className="numeric amount" data-flow={Math.sign(-row.net)}>{money(-row.net, company.currency, 2)}</td></tr>)}</tbody>
+    {(!quarterly || quarter) && <TransactionBreakdown rows={quarter?.transactionCategories ?? stats.transactionCategories} currency={company.currency} title="Cash movement by category"
+      description={quarter ? `${quarterPeriod} · ${dateLabel(quarter.start)} to ${dateLabel(quarter.end)}` : 'All recorded transactions'} />}
+    {rows.length > 0 && <section className="panel recent-panel"><div className="panel-heading"><div><h2>{quarterly ? 'Quarterly cash flow' : 'Monthly cash flow'}</h2><p>Operating income minus operating expenses</p></div></div>
+      <div className="table-scroll"><table><thead><tr><th>{quarterly ? 'Quarter' : 'Month'}</th><th className="numeric">Expenses</th><th className="numeric">Income</th><th className="numeric">Net cash flow</th></tr></thead>
+        <tbody>{[...rows].reverse().map((row) => {
+          const net = row.income - row.expense;
+          return <tr key={row.start ?? row.month}><td>
+            {quarterly ? <>{row.label}<small className="table-note">{dateLabel(row.start)} to {dateLabel(row.end)}{row.partial && ' · Quarter to date'}</small></> :
+              <>{dateLabel(row.month, { month: 'long', year: 'numeric' })}{row.month === stats.current.month && <small className="table-note">Month to date</small>}</>}
+          </td><td className="numeric amount">{money(row.expense, company.currency, 2)}</td><td className="numeric amount">{money(row.income, company.currency, 2)}</td><td className="numeric amount" data-flow={Math.sign(net)}>{money(net, company.currency, 2)}</td></tr>;
+        })}</tbody>
       </table></div>
-    </section>
-    <Recommendations stats={stats} currency={company.currency} refreshing={refreshing} showOnOpen={section === 'insights'} />
+    </section>}
+    {!quarterly && <Recommendations stats={stats} currency={company.currency} refreshing={refreshing} showOnOpen={section === 'insights'} />}
   </>;
 }
 
@@ -42,14 +70,26 @@ function depletionLabel({ depletion, net }) {
   return net <= 0 ? 'None projected' : 'More than 100 years';
 }
 
-export function Runway({ stats, company, section, version, canEdit, changed, notice }) {
+export function Runway({ stats, statsError, company, section, version, canEdit, changed, notice }) {
   const selected = runwayScreens.some(({ id }) => id === section) ? section : 'estimate';
   const suggestedCost = section?.startsWith('cost/') && /^-?[0-9]+(?:\.[0-9]{1,2})?$/.test(section.slice(5)) ? section.slice(5) : '';
-  const heading = <PageTitle title="Runway forecast" description="See how long cash will last, plan upcoming payments, and test decisions.">
-    <a className="button secondary" href="#settings=cash"><SlidersHorizontal size={16} /> Cash settings</a>
-  </PageTitle>;
-  if (selected !== 'estimate') return <>{heading}<RunwayNavigation selected={selected} />
-    <Planning section={selected} {...{ company, version, canEdit, changed, notice }} /></>;
+  let content;
+  if (selected !== 'estimate') content = <Planning {...{ company, version, canEdit, changed, notice }} />;
+  else if (statsError) content = <div className="panel panel-padding">
+    <ErrorBox>{statsError}</ErrorBox><button type="button" className="button secondary" onClick={changed}>Retry estimate</button>
+  </div>;
+  else if (stats) content = <RunwayEstimate {...{ stats, company, suggestedCost }} />;
+  else content = <div className="panel"><Empty title="Loading runway estimate…" /></div>;
+  return <>
+    <PageTitle title="Runway forecast" description="See how long cash will last, plan upcoming payments, and test decisions.">
+      <a className="button secondary" href="#settings=cash"><SlidersHorizontal size={16} /> Cash settings</a>
+    </PageTitle>
+    <RunwayNavigation selected={selected} />
+    {content}
+  </>;
+}
+
+function RunwayEstimate({ stats, company, suggestedCost }) {
   const { cash, forecast, current, categories } = stats;
   const { currency } = company;
   const { months: target, gap } = forecast.target;
@@ -59,8 +99,6 @@ export function Runway({ stats, company, section, version, canEdit, changed, not
     ? projected === null ? 'No runway estimate to compare with this threshold.' : 'The runway alert threshold applies when projected expenses exceed income.'
     : gap === 0 ? 'Projected runway is at the alert threshold.' : `${Math.abs(gap).toFixed(1)} months ${gap < 0 ? 'below' : 'above'} the alert threshold.`;
   return <>
-    {heading}
-    <RunwayNavigation selected={selected} />
     <section className="panel forecast-summary">
       <span className="feature-icon orange"><Hourglass size={22} /></span>
       <div>

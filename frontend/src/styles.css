@@ -455,7 +455,8 @@ textarea { resize: vertical; width: 100%; }
 .analytics-grid > .chart-panel .trend-chart { height: 295px; }
 .analytics-category { position: relative; min-width: 0; }
 .analytics-category .category-panel { padding-top: 49px; }
-.section-controls { position: absolute; right: 12px; top: 10px; }
+.section-controls { position: absolute; right: 12px; top: 10px; display: flex; align-items: center; gap: 8px; }
+.section-controls select { min-height: 30px; padding: 3px 7px; font-size: 12px; }
 .analytics-category .category-panel .trend-chart { height: 190px; margin: 10px 0; }
 
 .forecast-summary { display: flex; align-items: center; gap: 14px; padding: 20px; background: #f5f2fd; border-color: #ded6f3; }

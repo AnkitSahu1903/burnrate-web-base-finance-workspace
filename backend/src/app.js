@@ -16,7 +16,7 @@ import { withRegistrationTransaction } from './database.js';
 import { BillingDraft, BillingSubscription } from './billing-models.js';
 import { billingRequired, selectedPlan, trialEnrollmentEnabled } from './billing-config.js';
 import { completeGoogle, finishGoogleSetup, getGoogleSetup, googleEnabled, startGoogle } from './google-auth.js';
-import { activeEntries, operatingEntries, summarize } from './analytics.js';
+import { activeEntries, operatingEntries, summarize, summarizeQuarters } from './analytics.js';
 import { createDemo } from './demo.js';
 import { buildReport, reportHistory, sendExcel } from './reports.js';
 import { sendPdf } from './report-pdf.js';
@@ -519,6 +519,10 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
     if (req.access.growth) return res.json({ ...stats, recent, bankPending });
     const { trend, scenarios, alerts, previous, periodExpenses, forecast: { target, ...forecast }, ...baseline } = stats;
     res.json({ ...baseline, forecast, recent, bankPending });
+  }));
+  api.get('/analytics/quarters', workspaceAuth, withFeature('growth'), wrap(async (req, res) => {
+    const count = choice(req.query.count ?? '2', ['1', '2', '3', '4'], 'quarter range');
+    res.json(await summarizeQuarters(req.company, Number(count)));
   }));
   api.get('/alerts', workspaceAuth, withFeature('growth'), wrap(async (req, res) => res.json({ alerts: (await summarize(req.company, 3)).alerts })));
 

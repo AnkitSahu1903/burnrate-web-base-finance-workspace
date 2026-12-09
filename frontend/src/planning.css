@@ -5,10 +5,10 @@
 .plan-panel { min-width: 0; }
 .plan-panel .panel-heading { margin-bottom: 16px; }
 .plan-panel .panel-heading .button { flex-shrink: 0; }
+.plan-panel .page-actions { flex-shrink: 1; flex-wrap: wrap; }
 .plan-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 14px; margin: 0; }
 .plan-metrics dt { font-size: 12px; font-weight: 650; color: var(--muted); margin-bottom: 5px; }
 .plan-metrics dd { font-family: var(--figures); font-size: 21px; font-weight: 730; margin: 0; overflow-wrap: anywhere; }
-.weekly-metrics { padding: 17px; border: 1px solid #e9e3fa; border-radius: 9px; background: #f8f5ff; }
 .plan-callout { margin: 14px 0; padding: 12px 14px; background: #f4f2fb; border-radius: 8px; color: #504664; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .plan-callout-warning { color: #85392e; background: #fdf0eb; }
 .plan-warning { color: #9b3e30; }
@@ -28,7 +28,6 @@
 .plan-panel tr[data-selected="true"] td { background: #f8f5ff; }
 .plan-change { display: grid; gap: 12px; border: 1px solid var(--line); border-radius: 9px; margin: 0; padding: 12px; min-width: 0; }
 .plan-change legend { color: var(--muted); font-size: 12px; font-weight: 700; padding: 0 6px; }
-.plan-history-table { margin-top: 18px; }
 .cleared-payments { margin-top: 4px; font-size: 12px; color: var(--muted); }
 .cleared-payments summary { cursor: pointer; }
 .cleared-payments ul { margin: 5px 0; padding-left: 13px; }
@@ -39,7 +38,7 @@
 .bank-account-heading h3 { font-size: 14px; margin-bottom: 3px; overflow-wrap: anywhere; }
 .bank-account p, .bank-account details { font-size: 12px; line-height: 1.4; color: var(--muted); }
 .bank-account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.bank-account-actions .button, .weekly-detail .button { min-height: 34px; padding: 4px 9px; }
+.bank-account-actions .button { min-height: 34px; padding: 4px 9px; }
 .bank-account-select { align-items: end; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .bank-account-select .button { min-height: 42px; }
 .bank-closing { display: grid; gap: 8px; padding: 11px; border: 1px solid var(--line); border-radius: 9px; }
@@ -58,6 +57,5 @@
 @media (max-width: 640px) {
   .plan-tabs a { font-size: 12px; padding: 8px; }
   .plan-panel .panel-heading { flex-wrap: wrap; }
-  .weekly-metrics { padding: 12px; gap: 10px; }
   .plan-metrics dd { font-size: 17px; }
 }

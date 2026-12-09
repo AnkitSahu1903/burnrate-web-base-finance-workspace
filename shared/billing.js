@@ -22,8 +22,8 @@ export const plans = [
     monthly: 999, yearly: 799, recommended: true,
     includes: 'Everything in Starter, plus',
     highlights: [
-      'Monthly and quarterly cash-flow trends',
-      'Preset and custom runway scenarios',
+      'Monthly and quarterly cash-flow trends and expense breakdowns',
+      'Preset, custom, and saved runway scenarios',
       'In-app alerts and optional low-runway emails for the owner',
       'Filtered PDF and Excel reports',
     ],

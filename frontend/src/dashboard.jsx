@@ -72,26 +72,17 @@ function ChartTooltip({ active, payload, label, currency }) {
   return <div className="chart-tooltip"><strong>{label}</strong>{payload.map((entry) => <div key={entry.dataKey}><i style={{ background: entry.color }} />{entry.name}<b>{money(entry.value, currency)}</b></div>)}</div>;
 }
 
-export function Trends({ stats, currency, months, setMonths, quarterly = false }) {
+export function Trends({ trend, currency, range, onRangeChange, quarterly = false }) {
   const animate = useChartMotion();
-  let rows = stats.trend.map((row) => ({ ...row, label: dateLabel(row.month, { month: 'short' }) }));
-  if (quarterly) {
-    const quarters = new Map();
-    for (const row of stats.trend) {
-      const [year, month] = row.month.split('-');
-      const label = `Q${Math.ceil(Number(month) / 3)} ${year}`;
-      const sum = quarters.get(label) || { label, expense: 0, income: 0 };
-      sum.expense += row.expense;
-      sum.income += row.income;
-      quarters.set(label, sum);
-    }
-    rows = [...quarters.values()];
-  }
+  const rows = quarterly ? trend : trend.map((row) => ({ ...row, label: dateLabel(row.month, { month: 'short' }) }));
   const axis = { fill: '#65647b', fontSize: 11 };
   return <section className="panel chart-panel">
     <div className="panel-heading">
-      <div><h2>Spending trend</h2><p>{quarterly ? 'Quarterly totals within the selected period' : 'Monthly cash outflow and inflow'}</p></div>
-      <label className="range-select"><CalendarDays size={14} /><select aria-label="Trend period" value={months} onChange={(e) => setMonths(Number(e.target.value))}><option value={3}>Last 3 months</option><option value={6}>Last 6 months</option><option value={12}>Last 12 months</option></select></label>
+      <div><h2>Spending trend</h2><p>{quarterly ? 'Operating cash flow by calendar quarter' : 'Monthly cash outflow and inflow'}</p></div>
+      <label className="range-select"><CalendarDays size={14} /><select aria-label="Trend period" value={range} onChange={(event) => onRangeChange(Number(event.target.value))}>
+        {quarterly ? <><option value={1}>This quarter</option><option value={2}>Last 2 quarters</option><option value={4}>Last 4 quarters</option></> :
+          <><option value={3}>Last 3 months</option><option value={6}>Last 6 months</option><option value={12}>Last 12 months</option></>}
+      </select></label>
     </div>
     <div className="trend-legend"><span><i />Expenses</span><span><i />Income</span></div>
     <div className="trend-chart" role="img" aria-label="Chart of expenses and income over time">
@@ -105,28 +96,26 @@ export function Trends({ stats, currency, months, setMonths, quarterly = false }
           <XAxis dataKey="label" axisLine={false} tickLine={false} tick={axis} tickMargin={11} />
           <YAxis tickFormatter={(value) => shortMoney(value, currency)} axisLine={false} tickLine={false} tick={axis} width={currency === 'INR' ? 61 : 78} />
           <Tooltip content={<ChartTooltip currency={currency} />} />
-          <Area type="monotone" dataKey="expense" name="Expenses" stroke="var(--chart-expense)" strokeWidth={3} fill="url(#spend-fill)" isAnimationActive={animate} animationBegin={0} animationDuration={600} />
-          <Area type="monotone" dataKey="income" name="Income" stroke="var(--chart-income)" strokeWidth={2.5} fill="url(#income-fill)" isAnimationActive={animate} animationBegin={80} animationDuration={600} />
+          <Area type="monotone" dataKey="expense" name="Expenses" stroke="var(--chart-expense)" strokeWidth={3} fill="url(#spend-fill)" dot={rows.length === 1} isAnimationActive={animate} animationBegin={0} animationDuration={600} />
+          <Area type="monotone" dataKey="income" name="Income" stroke="var(--chart-income)" strokeWidth={2.5} fill="url(#income-fill)" dot={rows.length === 1} isAnimationActive={animate} animationBegin={80} animationDuration={600} />
         </AreaChart>
       </ResponsiveContainer>
     </div>
   </section>;
 }
 
-export function Categories({ stats, currency, bar = false, growth = true }) {
+export function Categories({ values, total, period = 'This month', currency, bar = false, showDetails = false }) {
   const animate = useChartMotion();
-  const values = stats.categories;
-  const total = stats.current.expense;
   return <section className="panel category-panel">
-    <div className="panel-heading"><div><h2>Spend by category</h2><p>This month’s expense breakdown</p></div>{growth && !bar && <Forward href="#analytics">Details</Forward>}</div>
-    {values.length === 0 ? <Empty title="No expenses this month">Add an expense to see the breakdown.</Empty> : <>
-      {bar ? <div className="trend-chart" role="img" aria-label="Bar chart of this month's spending by category"><ResponsiveContainer width="100%" height="100%"><BarChart data={values} margin={{ top: 8, left: -10, right: 10, bottom: 0 }}>
+    <div className="panel-heading"><div><h2>Spend by category</h2><p>{period}</p></div>{showDetails && <Forward href="#analytics">Details</Forward>}</div>
+    {values.length === 0 ? <Empty title="No operating expenses in this period" /> : <>
+      {bar ? <div className="trend-chart" role="img" aria-label={period + ' expenses by category'}><ResponsiveContainer width="100%" height="100%"><BarChart data={values} margin={{ top: 8, left: -10, right: 10, bottom: 0 }}>
         <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 5" />
         <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#65647b', fontSize: 10 }} />
         <YAxis tickFormatter={(value) => shortMoney(value, currency)} axisLine={false} tickLine={false} tick={{ fill: '#65647b', fontSize: 11 }} width={currency === 'INR' ? 61 : 78} />
         <Tooltip content={<ChartTooltip currency={currency} />} />
         <Bar dataKey="cents" name="Expenses" radius={[5, 5, 0, 0]} isAnimationActive={animate} animationBegin={0} animationDuration={550}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Bar>
-      </BarChart></ResponsiveContainer></div> : <div className="donut" role="img" aria-label={`Total expenses ${money(total, currency)}`}>
+      </BarChart></ResponsiveContainer></div> : <div className="donut" role="img" aria-label={`${period} expenses ${money(total, currency)}`}>
         <ResponsiveContainer width="100%" height="100%"><PieChart>
           <Pie data={values} dataKey="cents" nameKey="name" innerRadius={54} outerRadius={75} paddingAngle={3} cornerRadius={4} stroke="none" startAngle={90} endAngle={-270} isAnimationActive={animate} animationBegin={0} animationDuration={650}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Pie>
           <Tooltip formatter={(value) => money(value, currency)} />
@@ -162,7 +151,7 @@ export function Dashboard({ stats, company, months, setMonths, canEdit, open, ed
       </div>
       <div className="cash-review-links">
         {canEdit && <button className="button secondary" onClick={() => open({ kind: 'bank-import' })}>Import bank statement</button>}
-        {features.growth && <a href="#runway=weekly" className="button secondary">Open 13-week forecast</a>}
+        {features.growth && <a href="#runway=scenarios" className="button secondary">Compare saved scenarios</a>}
       </div>
     </section>
     <section className="snapshot">
@@ -183,8 +172,8 @@ export function Dashboard({ stats, company, months, setMonths, canEdit, open, ed
     </section>
     <OverviewSuggestions stats={stats} currency={currency} refreshing={refreshing} canPlan={features.growth} />
     <div className="dashboard-charts">
-      {features.growth && <Trends stats={stats} currency={currency} months={months} setMonths={setMonths} />}
-      <Categories stats={stats} currency={currency} growth={features.growth} />
+      {features.growth && <Trends trend={stats.trend} currency={currency} range={months} onRangeChange={setMonths} />}
+      <Categories values={stats.categories} total={stats.current.expense} currency={currency} showDetails={features.growth} />
     </div>
     <TransactionBreakdown rows={stats.transactionCategories} currency={currency} title="Cash movement by category" description="All recorded transactions" />
     <section className="panel recent-panel">

@@ -1,7 +1,7 @@
-import { CalendarDays, ChevronDown, Clock3, Edit3, GitCompareArrows, Link2, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { CalendarDays, ChevronDown, Edit3, GitCompareArrows, Plus, Trash2 } from 'lucide-react';
+import { useState } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { currencyLabel, project } from '../../shared/finance.js';
+import { currencyLabel } from '../../shared/finance.js';
 import { api, dateLabel, money, runwayLabel, shortMoney, signedMoney, useData } from './api.js';
 import { Empty, ErrorBox, Modal } from './ui.jsx';
 
@@ -11,13 +11,10 @@ const repeatLabels = { once: 'One time', weekly: 'Weekly', monthly: 'Monthly' };
 const weekLabel = (value) => value ? dateShort(value) : 'Within minimum';
 const blankPayment = (date) => ({ description: '', amount: '', type: 'expense', date, repeat: 'once' });
 const occurrenceKey = ({ id, due }) => `${id}/${due}`;
-const reachLabel = (date) => date ? dateLabel(date) : 'No shortfall in this forecast';
 
 export const runwayScreens = [
   { id: 'estimate', name: 'Runway estimate' },
-  { id: 'weekly', name: '13-week forecast' },
   { id: 'scenarios', name: 'Saved scenarios' },
-  { id: 'history', name: 'Weekly history' },
 ];
 
 export function RunwayNavigation({ selected }) {
@@ -27,16 +24,7 @@ export function RunwayNavigation({ selected }) {
   </nav>;
 }
 
-function ForecastMetrics({ plan, forecast, currency, runway }) {
-  return <dl className="plan-metrics weekly-metrics">
-    <div><dt>Estimated cash today</dt><dd>{money(plan.cash.balance, currency)}</dd></div>
-    <div><dt>Lowest projected cash</dt><dd className={forecast.lowest < plan.minimum ? 'plan-warning' : ''}>{money(forecast.lowest, currency)}</dd></div>
-    <div><dt>First day below minimum</dt><dd className={forecast.firstBelow ? 'plan-warning' : ''}>{weekLabel(forecast.firstBelow)}</dd></div>
-    {runway && <div><dt>Monthly runway estimate</dt><dd>{runwayLabel(runway)}</dd></div>}
-  </dl>;
-}
-
-function WeeklyCalendar({ forecast, plan, currency, canClear, onClear, overlay }) {
+function WeeklyCalendar({ forecast, plan, currency, overlay }) {
   const weeks = forecast.weeks.map((week, index) => ({
     ...week, label: dateShort(week.start), ...(overlay && { baseline: overlay.weeks[index].closing }),
   }));
@@ -59,14 +47,14 @@ function WeeklyCalendar({ forecast, plan, currency, canClear, onClear, overlay }
     </div>
     <div className="table-scroll weekly-table" tabIndex={0} role="region" aria-label="Weekly cash balances and scheduled payments">
       <table><thead><tr><th>Week of</th><th className="numeric">Opening cash</th><th className="numeric">Cash in</th><th className="numeric">Cash out</th><th className="numeric">Closing cash</th></tr></thead>
-        <tbody>{weeks.map((week) => <WeekRows key={week.start} {...{ week, currency, canClear, onClear }}
+        <tbody>{weeks.map((week) => <WeekRows key={week.start} {...{ week, currency }}
           minimum={plan.minimum} expanded={expanded === week.start} toggle={() => setExpanded(expanded === week.start ? null : week.start)} />)}</tbody>
       </table>
     </div>
   </>;
 }
 
-function WeekRows({ week, currency, minimum, expanded, toggle, canClear, onClear }) {
+function WeekRows({ week, currency, minimum, expanded, toggle }) {
   return <>
     <tr>
       <th scope="row">{week.items.length ? <button type="button" className="text-link" aria-expanded={expanded} onClick={toggle}>
@@ -79,7 +67,6 @@ function WeekRows({ week, currency, minimum, expanded, toggle, canClear, onClear
     {expanded && <tr><td colSpan="5" className="weekly-detail"><ul>{week.items.map((item) => <li key={occurrenceKey(item)}>
       <div><strong>{item.description}</strong><span>{dateShort(item.date)}{item.due !== item.date && ` · Originally ${dateShort(item.due)}`}</span></div>
       <span className={item.type === 'expense' ? 'plan-warning' : 'plan-positive'}>{signedMoney(item.type === 'income' ? item.cents : -item.cents, currency)}</span>
-      {canClear && <button type="button" className="button secondary" onClick={() => onClear(item)}><Link2 size={15} /> Link payment</button>}
     </li>)}</ul></td></tr>}
   </>;
 }
@@ -129,7 +116,7 @@ function EditorModal({ title, description, saveLabel = 'Save', close, complete, 
 function PaymentModal({ item, plan, currency, close, complete }) {
   const [value, setValue] = useState(item ? { ...item, amount: amountValue(item.cents) } : blankPayment(plan.asOf));
   return <EditorModal title={item ? 'Edit scheduled payment' : 'Schedule a payment'}
-    description="Add an expected receipt or expense to the 13-week forecast." {...{ close, complete }}
+    description="Plan an expected receipt or expense." {...{ close, complete }}
     onSave={async () => {
       await api(`/planning/payments${item ? `/${item.id}` : ''}`, { method: item ? 'PATCH' : 'POST', body: value });
       return item ? 'Scheduled payment updated.' : 'Payment added to the forecast.';
@@ -170,9 +157,17 @@ function MinimumModal({ plan, currency, close, complete }) {
 }
 
 function PaymentsList({ plan, currency, canEdit, open }) {
+  const occurrences = new Map();
+  for (const item of plan.forecast.weeks.flatMap(({ items }) => items)) {
+    if (!occurrences.has(item.id)) occurrences.set(item.id, []);
+    occurrences.get(item.id).push(item);
+  }
   return <section className="panel panel-padding plan-panel">
     <div className="panel-heading"><div><h2>Scheduled payments</h2><p>Receipts, bills, and recurring commitments included in the plan.</p></div>
-      {canEdit && <button className="button primary" onClick={() => open({ kind: 'payment' })}><Plus size={17} /> Schedule payment</button>}
+      {canEdit && <div className="page-actions">
+        <button className="button secondary" onClick={() => open({ kind: 'minimum' })}>Set minimum cash</button>
+        <button className="button primary" onClick={() => open({ kind: 'payment' })}><Plus size={17} /> Schedule payment</button>
+      </div>}
     </div>
     {!plan.payments.length ? <Empty title="Add your first expected payment">Start with payroll, rent, or an invoice due soon.</Empty> :
       <div className="table-scroll"><table><thead><tr><th>Payment</th><th>Starts</th><th>Repeats</th><th className="numeric">Amount</th>{canEdit && <th><span className="sr-only">Actions</span></th>}</tr></thead>
@@ -181,6 +176,10 @@ function PaymentsList({ plan, currency, canEdit, open }) {
             {payment.cleared.length > 0 && <details className="cleared-payments"><summary>{payment.cleared.length} cleared</summary>
               <ul>{payment.cleared.map(({ date, stale }) => <li key={date}>{dateLabel(date)}{stale && ' · Ledger transaction changed'} {canEdit && <button className="text-link" type="button"
                 onClick={() => open({ kind: 'unlink', item: payment, date })}>Unlink</button>}</li>)}</ul>
+            </details>}
+            {canEdit && occurrences.has(payment.id) && <details className="cleared-payments"><summary>Link a recorded transaction</summary>
+              <ul>{occurrences.get(payment.id).map((item) => <li key={item.due}><button className="text-link" type="button"
+                onClick={() => open({ kind: 'clear', item })}>{dateLabel(item.due)}</button></li>)}</ul>
             </details>}</td>
           <td className="nowrap">{dateShort(payment.date)}</td><td>{repeatLabels[payment.repeat]}</td>
           <td className="numeric">{signedMoney(payment.type === 'expense' ? -payment.cents : payment.cents, currency)}</td>
@@ -191,24 +190,6 @@ function PaymentsList({ plan, currency, canEdit, open }) {
         </tr>)}</tbody>
       </table></div>}
   </section>;
-}
-
-function WeeklyPlan({ plan, currency, canEdit, open }) {
-  return <>
-    <section className="panel panel-padding plan-panel">
-      <div className="panel-heading"><div><h2>Projected cash over 13 weeks</h2>
-        <p>Scheduled cash in and out from {dateLabel(plan.asOf)} through {dateLabel(plan.through)}.</p></div>
-        {canEdit && <button className="button secondary" onClick={() => open({ kind: 'minimum' })}>Set minimum cash</button>}
-      </div>
-      <ForecastMetrics {...{ plan, currency }} forecast={plan.forecast} />
-      {plan.forecast.firstBelow ? <p className="plan-callout plan-callout-warning">Projected cash first falls below {money(plan.minimum, currency)} on <strong>{dateLabel(plan.forecast.firstBelow)}</strong>. Open that week to see the payments behind the change.</p> :
-        <p className="plan-callout">Minimum cash is {money(plan.minimum, currency)}. No shortfall is projected from the payments on this schedule.</p>}
-      {plan.forecast.firstDepleted && <p className="plan-callout plan-callout-warning">Projected cash reaches zero or below on {dateLabel(plan.forecast.firstDepleted)}.</p>}
-      {!plan.cash.reconciledAsOf && <p className="plan-callout plan-callout-warning">Confirm a closing balance to improve the forecast’s starting cash.</p>}
-      <WeeklyCalendar {...{ plan, currency }} forecast={plan.forecast} canClear={canEdit} onClear={(item) => open({ kind: 'clear', item })} />
-    </section>
-    <PaymentsList {...{ plan, currency, canEdit, open }} />
-  </>;
 }
 
 function editChange(item) {
@@ -290,54 +271,6 @@ function Scenarios({ plan, currency, canEdit, open }) {
   </>;
 }
 
-function History({ plan, currency }) {
-  const previous = plan.history.find(({ week }) => week < plan.forecast.weeks[0].start);
-  const current = plan.baseline;
-  const runwayChange = previous?.months !== null && previous?.months !== undefined && current.months !== null ?
-    current.months - previous.months : null;
-  const sameModel = previous?.modelVersion === 1 && !current.provisional && !previous.provisional;
-  const comparisonDay = new Date(plan.asOf);
-  const cashOnly = sameModel && previous.expense > previous.income ?
-    project(plan.cash.balance, { expense: previous.expense, income: previous.income }, comparisonDay).months : null;
-  const incomeThen = sameModel && current.income !== null && previous.expense > current.income ?
-    project(plan.cash.balance, { expense: previous.expense, income: current.income }, comparisonDay).months : null;
-  const attributable = runwayChange !== null && Number.isFinite(cashOnly) && Number.isFinite(incomeThen);
-  const changes = previous ? [
-    ['Estimated cash', plan.cash.balance, previous.cash, '#transactions', attributable ? cashOnly - previous.months : null],
-    ['Projected monthly income', current.income, previous.income, '#analytics', attributable ? incomeThen - cashOnly : null],
-    ['Projected monthly expenses', current.expense, previous.expense, '#analytics', attributable ? current.months - incomeThen : null],
-    ['Lowest cash in the 13-week plan', plan.forecast.lowest, previous.low, '#runway=weekly', null],
-  ] : [];
-  return <section className="panel panel-padding plan-panel">
-    <div className="panel-heading"><div><h2>What changed this week?</h2><p>One baseline forecast is saved each week for comparison.</p></div><Clock3 size={20} /></div>
-    {previous ? <>
-      <div className="plan-callout">
-        <strong>{runwayLabel(current)}</strong> today, compared with <strong>{runwayLabel(previous)}</strong> on {dateLabel(previous.asOf)}.
-        {runwayChange !== null && runwayChange !== 0 && ` Runway ${runwayChange > 0 ? 'increased' : 'decreased'} by ${Math.abs(runwayChange).toFixed(1)} months.`}
-      </div>
-      <div className="table-scroll"><table><thead><tr><th>Forecast input</th><th className="numeric">Previous</th><th className="numeric">Now</th><th className="numeric">Change</th><th className="numeric">Runway impact</th></tr></thead>
-        <tbody>{changes.map(([label, now, before, href, impact]) => <tr key={label}><td><a className="text-link" href={href}>{label}</a></td>
-          <td className="numeric">{before == null ? '—' : money(before, currency)}</td><td className="numeric">{now == null ? '—' : money(now, currency)}</td>
-          <td className="numeric">{before == null || now == null ? '—' : signedMoney(now - before, currency)}</td>
-          <td className="numeric">{impact === null ? '—' : `${impact >= 0 ? '+' : ''}${(Math.abs(impact) < 0.05 ? 0 : impact).toFixed(1)} months`}</td></tr>)}
-        </tbody>
-      </table></div>
-      {attributable && <p className="plan-note">Runway impact applies each change in table order, starting with the previous forecast.</p>}
-      <p className="plan-note">Cash anchor {previous.anchorDate ? dateLabel(previous.anchorDate) : 'unconfirmed'} → {plan.cash.reconciledAsOf ? dateLabel(plan.cash.reconciledAsOf) : 'unconfirmed'}.
-        {' '}History used {previous.historyMonths ?? '—'} → {current.historyMonths} completed months.
-        {' '}Minimum cash {money(previous.minimum ?? 0, currency)} → {money(plan.minimum, currency)}.</p>
-    </> : <Empty title="Weekly comparison will appear here">The next week’s forecast will be compared with your first saved snapshot.</Empty>}
-    {!!plan.history.length && <div className="table-scroll plan-history-table"><table>
-      <thead><tr><th>Saved on</th><th>Cash anchor</th><th className="numeric">Cash on hand</th><th>Estimated runway</th><th>First below minimum</th></tr></thead>
-      <tbody>{plan.history.map((snapshot) => <tr key={snapshot.week}>
-        <td>{dateLabel(snapshot.asOf)}</td><td>{snapshot.anchorDate ? dateShort(snapshot.anchorDate) : 'Unconfirmed'}</td>
-        <td className="numeric">{money(snapshot.cash, currency)}</td><td>{runwayLabel(snapshot)}{snapshot.provisional && <small className="table-note">Provisional</small>}</td>
-        <td>{reachLabel(snapshot.firstBelow)}</td>
-      </tr>)}</tbody>
-    </table></div>}
-  </section>;
-}
-
 function ConfirmPlanningChange({ modal, close, complete }) {
   const scenario = modal.kind === 'delete-scenario';
   const unlink = modal.kind === 'unlink';
@@ -352,21 +285,19 @@ function ConfirmPlanningChange({ modal, close, complete }) {
     }} />;
 }
 
-export function Planning({ section, company, version, canEdit, changed, notice }) {
+export function Planning({ company, version, canEdit, changed, notice }) {
   const request = useData('/planning', version);
   const plan = request.data;
   const { currency } = company;
   const [modal, setModal] = useState(null);
-  useEffect(() => setModal(null), [section]);
   const close = () => setModal(null);
   const complete = (message) => { close(); changed(); notice(message); };
   const modalProps = { plan, item: modal?.item, currency, close, complete };
   if (request.error) return <div className="panel panel-padding"><ErrorBox>{request.error}</ErrorBox><button className="button secondary" onClick={changed}>Retry</button></div>;
   if (!plan) return <section className="panel plan-panel"><Empty title="Loading cash plan…"><CalendarDays size={18} /></Empty></section>;
   return <div className="planning-content" aria-busy={request.loading}>
-    {section === 'weekly' && <WeeklyPlan {...{ plan, currency, canEdit }} open={setModal} />}
-    {section === 'scenarios' && <Scenarios {...{ plan, currency, canEdit }} open={setModal} />}
-    {section === 'history' && <History {...{ plan, currency }} />}
+    <Scenarios {...{ plan, currency, canEdit }} open={setModal} />
+    <PaymentsList {...{ plan, currency, canEdit }} open={setModal} />
     {modal?.kind === 'payment' && <PaymentModal {...modalProps} />}
     {modal?.kind === 'scenario' && <ScenarioModal {...modalProps} />}
     {modal?.kind === 'minimum' && <MinimumModal {...modalProps} />}
