@@ -46,7 +46,7 @@ export function useAdminCache() {
   return useContext(AdminData);
 }
 
-export function useAdminData(path, revision) {
+export function useAdminData(path, revision, { keepPreviousData = false } = {}) {
   const cache = useAdminCache();
   const [state, setState] = useState(null);
   useEffect(() => {
@@ -61,5 +61,5 @@ export function useAdminData(path, revision) {
     return () => { active = false; };
   }, [cache, path, revision]);
   if (path && state?.path === path) return state;
-  return { data: path ? cache.peek(path) : null, loading: Boolean(path), error: '' };
+  return { data: path ? cache.peek(path) ?? (keepPreviousData ? state?.data : null) : null, loading: Boolean(path), error: '' };
 }

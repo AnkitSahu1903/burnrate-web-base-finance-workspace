@@ -1,5 +1,8 @@
+import { Button } from "@astryxdesign/core/Button";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { MetricSummary } from "../MetricSummary.jsx";
 import { useState } from 'react';
-import { ArrowLeft, ChevronRight, Download, Mail } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Download, Mail, CreditCard, Search } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { leadStates } from '../../../shared/cms.js';
 import { api } from '../api.js';
@@ -211,34 +214,84 @@ export function WebsiteAnalytics({ days }) {
   </>;
 }
 
+const subscriptionStatuses = [
+  ['active', 'Active'], ['trialing', 'Trialing'], ['past_due', 'Past due'], ['cancelled', 'Cancelled'],
+];
+
 export function Subscriptions({ id, staff, query }) {
-  return id ? <SubscriptionDetail id={id} staff={staff} /> : <SubscriptionList query={query} />;
+  return id ? <SubscriptionDetail id={id} staff={staff} /> : <SubscriptionList staff={staff} query={query} />;
 }
 
-function SubscriptionList({ query }) {
+function subscriptionDate(item) {
+  if (item.nextBillAt) return [item.nextBillAt, 'Next renewal'];
+  if (item.paidThrough) return [item.paidThrough, 'Paid through'];
+  return [item.trialEnd, item.trialEnd ? 'Trial end' : 'No date available'];
+}
+
+function SubscriptionList({ staff, query }) {
+  const [search, setSearch] = useState('');
   const [q, setQuery] = useState('');
-  const [status, setStatus] = useState('');
+  const initialStatus = query.get('status');
+  const [access, setAccess] = useState(query.get('access') ?? '');
+  const [status, setStatus] = useState(subscriptionStatuses.some(([key]) => key === initialStatus) ? initialStatus : '');
   const [plan, setPlan] = useState(query.get('plan') ?? '');
-  const [access, setAccess] = useState(['trial', 'paid'].includes(query.get('access')) ? query.get('access') : '');
   const [index, setIndex] = useState(1);
-  const page = useAdminPage(`/admin/subscriptions?${new URLSearchParams({ q, status, plan, page: index, ...(access && { access }) })}`);
+  const page = useAdminPage(`/admin/subscriptions?${new URLSearchParams({ q, status, plan, page: index, access })}`, { keepPreviousData: true });
+  const filtered = Boolean(q || plan || status || access);
+  function clearFilters() {
+    setSearch('');
+    setQuery('');
+    setStatus('');
+    setAccess('');
+    setPlan('');
+    setIndex(1);
+  }
   return <>
-    <PageTitle title="Subscriptions" description="Review trial access, term dates, and subscription status.">
-      <a className="button secondary" href={adminPath('billing')}>Payment records</a><a className="button secondary" href={adminPath('pricing')}>Plan pricing</a>
+    <PageTitle title="Subscriptions" description="Find organizations by plan or status and see when access renews or ends.">
+      <Button label="Payment records" href={adminPath('billing')} icon={<CreditCard size={16} aria-hidden="true" />} />
+      {staff.permissions.includes('website') && <Button label="Plan pricing" variant="ghost" href={adminPath('pricing')} />}
     </PageTitle>
-    <PageBody page={page}>{(data) => <Panel title="Subscription records" subtitle={`${number(data.total)} matching organizations`}>
-      <div className="ops-directory-toolbar"><SearchForm label="Workspace name" query={q} commit={(value) => { setQuery(value); setIndex(1); }} />
-        <Select label="Status" value={status} onChange={(value) => { setStatus(value); setAccess(''); setIndex(1); }}><option value="">All statuses</option>
-          {['trialing', 'active', 'past_due', 'cancelled'].map((item) => <option value={item} key={item}>{titleCase(item)}</option>)}</Select>
-        <Select label="Current access" value={access} onChange={(value) => { setAccess(value); setStatus(''); setIndex(1); }}><option value="">Any access</option><option value="trial">Active trials</option><option value="paid">In a paid period</option></Select>
-        <Select label="Plan" value={plan} onChange={(value) => { setPlan(value); setIndex(1); }}><option value="">All plans</option>
-          {['starter', 'growth', 'team'].map((item) => <option value={item} key={item}>{titleCase(item)}</option>)}</Select></div>
-      <Table headers={['Organization', 'Plan', 'Status', 'Next access date', 'Billing']}>{data.rows.map((item) =>
-        <tr key={item._id}><td><a className="ops-table-link" href={adminPath(`subscriptions/${item._id}`)}>{item.name || 'Workspace'}</a></td>
-          <td>{titleCase(item.terms.plan)}<small>{titleCase(item.terms.cycle)}</small></td><td><State value={item.status} /></td>
-          <td>{date(item.nextBillAt || item.paidThrough || item.trialEnd)}</td><td>{item.mandate ? 'Recurring' : 'Package purchase'}</td></tr>)}</Table>
-      <Pagination data={data} setPage={setIndex} />
-    </Panel>}</PageBody>
+    <form className="panel ops-subscription-filters" aria-label="Subscription filters" onSubmit={(event) => {
+      event.preventDefault();
+      setQuery(search.trim());
+      setIndex(1);
+    }}>
+      <TextInput type="search" label="Organization name" isLabelHidden value={search} onChange={(value) => setSearch(value.slice(0, 100))}
+        placeholder="Search organizations" startIcon={<Search size={16} aria-hidden="true" />} containerClassName="ops-subscription-search" />
+      <Button label="Search" type="submit" />
+      {access && <Button label={access === "trial" ? "Clear trial access filter" : "Clear paid access filter"} size="sm" onClick={() => { setAccess(""); setIndex(1); }} />}
+      <Select label="Subscription status" value={status} onChange={(value) => { setStatus(value); setAccess(''); setIndex(1); }}>
+        <option value="">All statuses</option>{subscriptionStatuses.map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+      </Select>
+      <Select label="Subscription plan" value={plan} onChange={(value) => { setPlan(value); setIndex(1); }}>
+        <option value="">All plans</option>{['starter', 'growth', 'team'].map((key) => <option value={key} key={key}>{titleCase(key)}</option>)}
+      </Select>
+      {(filtered || search) && <Button label="Clear filters" variant="ghost" size="sm" onClick={clearFilters} />}
+    </form>
+    <PageBody page={page}>{(data) => <>
+      <MetricSummary label="Subscription results" items={[{
+        label: 'Matching organizations', value: number(data.total),
+        hint: access === 'trial' ? 'Current trial access' : access === 'paid' ? 'Within a paid period' : undefined,
+      }]} />
+      <Panel title="Subscription records" subtitle={page.loading ? 'Updating results…' : `${number(data.total)} matching ${data.total === 1 ? 'organization' : 'organizations'}`}>
+        {page.loading ? <p className="ops-inline-status" role="status">Loading subscriptions…</p> :
+          <><Table label="Subscription records" className="ops-subscription-table"
+            headers={['Organization', { name: 'Plan', className: 'ops-subscription-wide' }, 'Status', 'Access date', { name: 'Billing', className: 'ops-subscription-wide' }]}
+            empty={filtered ? 'No subscriptions match these filters.' : 'No subscriptions yet.'}>{data.rows.map((item) => {
+              const [accessDate, dateType] = subscriptionDate(item);
+              const terms = `${titleCase(item.terms.plan)} · ${titleCase(item.terms.cycle)}`;
+              const billing = item.mandate ? 'Recurring' : 'Package purchase';
+              return <tr key={item._id}>
+                <td><a className="ops-table-link" href={adminPath(`subscriptions/${item._id}`)}>{item.name || 'Workspace'}</a>
+                  <small className="ops-subscription-compact">{terms} · {billing}</small></td>
+                <td className="ops-subscription-wide">{titleCase(item.terms.plan)}<small>{titleCase(item.terms.cycle)}</small></td>
+                <td><State value={item.status} /></td>
+                <td>{date(accessDate)}<small>{dateType}</small></td><td className="ops-subscription-wide">{billing}</td>
+              </tr>;
+            })}</Table>
+            <Pagination data={data} setPage={setIndex} /></>}
+      </Panel>
+    </>}</PageBody>
   </>;
 }
 

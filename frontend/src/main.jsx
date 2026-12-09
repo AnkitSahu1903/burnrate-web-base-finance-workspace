@@ -1,5 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Theme } from '@astryxdesign/core/theme';
+import { neutralTheme } from '@astryxdesign/theme-neutral/built';
+import '@astryxdesign/core/reset.css';
+import '@astryxdesign/core/astryx.css';
+import '@astryxdesign/theme-neutral/theme.css';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/manrope';
 import { billingSelection, trialHref } from '../../shared/billing.js';
@@ -12,6 +17,7 @@ import { MarketingLayout, marketingPages } from './marketing/MarketingLayout.jsx
 import { PrivacyPage } from './marketing/PrivacyPage.jsx';
 import { Brand, ErrorBox } from './ui.jsx';
 import './styles.css';
+import './astryx.css';
 import './motion.css';
 import './native.css';
 
@@ -105,31 +111,25 @@ function App() {
 
   useEffect(() => {
     async function start() {
-      try {
-        const [config, current] = await Promise.all([
-          api('/auth/options'),
-          api('/auth/me').catch((failure) => {
-            if (failure.code === 'WORKSPACE_UNAVAILABLE') {
-              window.location.replace('/#overview');
-              return null;
-            }
-            if (failure.status === 401) return null;
-            throw failure;
-          }),
-        ]);
-        setOptions(config);
-        setSession(current);
-        rememberAccount(current);
-      } catch (failure) {
-        setError(failure.message);
-      } finally {
-        setReady(true);
+      const [config, current] = await Promise.allSettled([api('/auth/options'), api('/auth/me')]);
+      if (config.status === 'fulfilled') setOptions(config.value);
+      if (current.status === 'fulfilled') {
+        setSession(current.value);
+        rememberAccount(current.value);
+      } else if (current.reason.code === 'WORKSPACE_UNAVAILABLE') {
+        window.location.replace('/#overview');
+        return;
+      } else if (current.reason.status !== 401) {
+        setError(current.reason.message);
       }
+      if (config.status === 'rejected' && (current.status === 'fulfilled' || current.reason.status === 401)) setError(config.reason.message);
+      setReady(true);
     }
     void start();
   }, []);
 
   const onSession = (value) => {
+    setError('');
     setSession(value);
     rememberAccount(value);
     const trial = selected || intent;
@@ -181,8 +181,8 @@ function App() {
   if (!session.company || route === 'onboarding') return <Onboarding session={session} requested={selected || intent} returned={token === 'cashfree-return'}
     replace={(value) => { setSession(value); if (value.company) { storeTrial(null); setIntent(null); } }} logout={logout} />;
   return <Suspense fallback={<AppLoading />}>
-    {error && <ErrorBox>{error}</ErrorBox>}
-    <Workspace key={session.company.id} route={route} token={token} session={session} replace={setSession} logout={logout} options={options} requestedPlan={selected} clearTrial={() => { setIntent(null); storeTrial(null); }} />
+    <Workspace key={session.company.id} route={route} token={token} session={session} replace={setSession} logout={logout} options={options}
+      accountError={error} requestedPlan={selected} clearTrial={() => { setIntent(null); storeTrial(null); }} />
   </Suspense>;
 }
 
@@ -202,8 +202,8 @@ function ConnectionStatus() {
 
 if (native) document.documentElement.classList.add('native-app');
 const adminPage = !native && document.querySelector('meta[name="burnrate-admin-portal"]');
-createRoot(document.getElementById('root')).render(adminPage ? <Suspense fallback={<AppLoading />}><AdminApp /></Suspense> :
-  <>{native && <ConnectionStatus />}{!native && /^\/privacy\/?$/.test(window.location.pathname) ? <MarketingLayout page={privacyPage} signupHref="/pricing" /> : <App />}</>);
+createRoot(document.getElementById('root')).render(<Theme theme={neutralTheme} mode="light">{adminPage ? <Suspense fallback={<AppLoading />}><AdminApp /></Suspense> :
+  <>{native && <ConnectionStatus />}{!native && /^\/privacy\/?$/.test(window.location.pathname) ? <MarketingLayout page={privacyPage} signupHref="/pricing" /> : <App />}</>}</Theme>);
 if (!native && import.meta.env.PROD && 'serviceWorker' in navigator) {
   void navigator.serviceWorker.register('/burnrate-sw.js').catch(() => {});
 }

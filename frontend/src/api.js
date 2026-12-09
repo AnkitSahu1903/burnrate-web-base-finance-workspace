@@ -43,22 +43,31 @@ export async function api(path, options) {
   throw error;
 }
 
-export function useData(path, version = 0) {
-  const [state, setState] = useState({ loading: Boolean(path), data: null, error: '' });
+export function captureProductError(code) {
+  void api('/telemetry/client', { method: 'POST', body: { code, version: import.meta.env.VITE_APP_VERSION } }).catch(() => {});
+}
+
+const idleRequest = { loading: false, data: null, error: '' };
+
+export function useData(path, version = 0, { keepPreviousData = false } = {}) {
+  const [result, setResult] = useState(null);
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
-    setState((previous) => ({ ...previous, loading: true, error: '', status: undefined }));
     api(path, { signal: controller.signal })
       .then((data) => {
-        if (!controller.signal.aborted) setState({ loading: false, data, error: '' });
+        if (!controller.signal.aborted) setResult({ ...idleRequest, path, version, data });
       })
       .catch((error) => {
-        if (!controller.signal.aborted) setState({ loading: false, data: null, error: error.message, status: error.status });
+        if (!controller.signal.aborted) setResult({ ...idleRequest, path, version, error: error.message, status: error.status });
       });
     return () => controller.abort();
   }, [path, version]);
-  return state;
+
+  if (!path) return idleRequest;
+  const matchingPath = result?.path === path;
+  if (matchingPath && Object.is(result.version, version)) return result;
+  return { ...idleRequest, loading: true, data: (matchingPath || keepPreviousData) ? result?.data ?? null : null };
 }
 
 export function useLedgerRefresh(enabled) {

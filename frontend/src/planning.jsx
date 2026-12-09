@@ -1,5 +1,7 @@
 import { CalendarDays, ChevronDown, Edit3, GitCompareArrows, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { currencyLabel } from '../../shared/finance.js';
 import { api, dateLabel, money, runwayLabel, shortMoney, signedMoney, useData } from './api.js';
@@ -13,15 +15,15 @@ const blankPayment = (date) => ({ description: '', amount: '', type: 'expense', 
 const occurrenceKey = ({ id, due }) => `${id}/${due}`;
 
 export const runwayScreens = [
-  { id: 'estimate', name: 'Runway estimate' },
+  { id: 'estimate', name: 'Runway estimate', label: 'Estimate' },
   { id: 'scenarios', name: 'Saved scenarios' },
+  { id: 'payments', name: 'Scheduled payments', label: 'Payments' },
 ];
 
 export function RunwayNavigation({ selected }) {
-  return <nav aria-label="Runway views" className="plan-tabs">
-    {runwayScreens.map(({ id, name }) => <a key={id} href={id === 'estimate' ? '#runway' : `#runway=${id}`}
-      aria-current={id === selected ? 'page' : undefined}>{name}</a>)}
-  </nav>;
+  return <TabList aria-label="Runway views" value={selected} onChange={() => {}} hasDivider>
+    {runwayScreens.map(({ id, name, label }) => <Tab key={id} value={id} label={label ?? name} href={id === 'estimate' ? '#runway' : `#runway=${id}`} />)}
+  </TabList>;
 }
 
 function WeeklyCalendar({ forecast, plan, currency, overlay }) {
@@ -165,8 +167,8 @@ function PaymentsList({ plan, currency, canEdit, open }) {
   return <section className="panel panel-padding plan-panel">
     <div className="panel-heading"><div><h2>Scheduled payments</h2><p>Receipts, bills, and recurring commitments included in the plan.</p></div>
       {canEdit && <div className="page-actions">
-        <button className="button secondary" onClick={() => open({ kind: 'minimum' })}>Set minimum cash</button>
-        <button className="button primary" onClick={() => open({ kind: 'payment' })}><Plus size={17} /> Schedule payment</button>
+        <Button label="Set minimum cash" onClick={() => open({ kind: 'minimum' })} />
+        <Button label="Schedule payment" variant="primary" icon={<Plus size={17} aria-hidden="true" />} onClick={() => open({ kind: 'payment' })} />
       </div>}
     </div>
     {!plan.payments.length ? <Empty title="Add your first expected payment">Start with payroll, rent, or an invoice due soon.</Empty> :
@@ -244,7 +246,7 @@ function Scenarios({ plan, currency, canEdit, open }) {
   return <>
     <section className="panel panel-padding plan-panel">
       <div className="panel-heading"><div><h2>Compare with the current plan</h2><p>Save a dated change to see when cash would get tight.</p></div>
-        {canEdit && <button className="button primary" onClick={() => open({ kind: 'scenario' })}><Plus size={16} /> New scenario</button>}
+        {canEdit && <Button label="New scenario" variant="primary" icon={<Plus size={16} aria-hidden="true" />} onClick={() => open({ kind: 'scenario' })} />}
       </div>
       <div className="table-scroll"><table><thead><tr><th>Scenario</th><th className="numeric">Lowest cash</th><th>First below minimum</th><th>Monthly runway</th>{canEdit && <th><span className="sr-only">Actions</span></th>}</tr></thead>
         <tbody><tr><td><strong>Current plan</strong></td><td className="numeric">{money(plan.forecast.lowest, currency)}</td>
@@ -285,7 +287,7 @@ function ConfirmPlanningChange({ modal, close, complete }) {
     }} />;
 }
 
-export function Planning({ company, version, canEdit, changed, notice }) {
+export function Planning({ company, version, canEdit, changed, notice, selected }) {
   const request = useData('/planning', version);
   const plan = request.data;
   const { currency } = company;
@@ -293,11 +295,11 @@ export function Planning({ company, version, canEdit, changed, notice }) {
   const close = () => setModal(null);
   const complete = (message) => { close(); changed(); notice(message); };
   const modalProps = { plan, item: modal?.item, currency, close, complete };
-  if (request.error) return <div className="panel panel-padding"><ErrorBox>{request.error}</ErrorBox><button className="button secondary" onClick={changed}>Retry</button></div>;
+  if (request.error) return <div className="panel panel-padding"><ErrorBox>{request.error}</ErrorBox><Button label="Retry" onClick={changed} /></div>;
   if (!plan) return <section className="panel plan-panel"><Empty title="Loading cash plan…"><CalendarDays size={18} /></Empty></section>;
   return <div className="planning-content" aria-busy={request.loading}>
-    <Scenarios {...{ plan, currency, canEdit }} open={setModal} />
-    <PaymentsList {...{ plan, currency, canEdit }} open={setModal} />
+    {selected === 'scenarios' ? <Scenarios {...{ plan, currency, canEdit }} open={setModal} /> :
+      <PaymentsList {...{ plan, currency, canEdit }} open={setModal} />}
     {modal?.kind === 'payment' && <PaymentModal {...modalProps} />}
     {modal?.kind === 'scenario' && <ScenarioModal {...modalProps} />}
     {modal?.kind === 'minimum' && <MinimumModal {...modalProps} />}

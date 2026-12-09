@@ -1,3 +1,4 @@
+import { Button } from '@astryxdesign/core/Button';
 import { useEffect, useRef, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import '@fontsource/playball/latin-400.css';
@@ -140,10 +141,9 @@ export function MarketingLayout({ hasSession, page, signupHref = '/#register', t
         <div className="landing-header-actions"><a href={hasSession ? '/#overview' : '/#login'}>
           {hasSession ? 'Workspace' : <DesignText target="navigation.login">{cms.navigation.login}</DesignText>}</a>
           {settings.registration && <a className="landing-button" href={signupHref}><DesignText target="navigation.signup">{cms.navigation.signup}</DesignText></a>}
-          <button type="button" className="landing-menu" ref={menuButton} aria-expanded={mobile} aria-controls="landing-navigation"
-            aria-label={mobile ? 'Close navigation' : 'Open navigation'} onClick={() => setMobile(!mobile)}>
-            {mobile ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
-          </button>
+          <Button className="landing-menu" size="sm" isIconOnly ref={menuButton} aria-expanded={mobile} aria-controls="landing-navigation"
+            label={mobile ? 'Close navigation' : 'Open navigation'} onClick={() => setMobile(!mobile)}
+            icon={mobile ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />} />
         </div>
         <nav id="landing-navigation" className="landing-nav" data-open={mobile || undefined} aria-label="Product navigation">
           <SiteNavigation items={header} path={path} />

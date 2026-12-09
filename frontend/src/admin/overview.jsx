@@ -1,15 +1,11 @@
+import { MetricSummary } from '../MetricSummary.jsx';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { useState } from 'react';
 import { ArrowUpRight, CircleAlert, CircleCheck, CreditCard, FileText, Mail, TicketPercent, Users } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Empty, PageTitle } from '../ui.jsx';
 import { AdminLink, adminPath, auditLabel, cash, date, number, PageBody, Panel, Select, State, time, useAdminPage } from './common.jsx';
 import { describeIncident, incidentPriorityLabels, incidentStatusLabels, incidentTime } from './incidents.js';
-
-function Metric({ label, value, hint, to, request }) {
-  return <AdminLink className="panel ops-metric ops-metric-link" to={to} request={request}>
-    <span className="ops-metric-top">{label}<ArrowUpRight size={16} aria-hidden="true" /></span>
-    <strong>{value}</strong><small>{hint}</small></AdminLink>;
-}
 
 function IncidentSummary({ alerts, total }) {
   const hasIssues = alerts.length > 0 || total > 0;
@@ -64,30 +60,30 @@ export default function Overview({ staff }) {
   return <>
     <PageTitle title="Operations dashboard" description="Website performance, customer activity, and service health in one place.">
       {can('billing') && <Select label="Billing plan" value={plan} onChange={setPlan}><option value="">All plans</option><option value="starter">Starter</option><option value="growth">Growth</option><option value="team">Team</option></Select>}
-      <Select label="Reporting period" value={days} onChange={setDays}><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 365 days</option></Select>
+      <SegmentedControl label="Reporting period" value={days} onChange={setDays} size="sm">
+        <SegmentedControlItem value="7" label="7 days" /><SegmentedControlItem value="30" label="30 days" />
+        <SegmentedControlItem value="90" label="90 days" /><SegmentedControlItem value="365" label="1 year" />
+      </SegmentedControl>
     </PageTitle>
     <PageBody page={page}>{(data) => {
       const site = data.siteMetrics;
       const max = Math.max(1, ...data.flow.map(({ value }) => value));
+      const website = [
+        can('website-analytics') && { label: 'Public page views', value: number(site.views), hint: `${number(site.visitors)} opted-in visitors`, href: adminPath(`analytics?days=${days}`) },
+        can('leads') && { label: 'Contact enquiries', value: number(site.enquiries), hint: `${number(site.unread)} unread across all dates`, href: adminPath(`leads?days=${days}`) },
+        can('directory') && { label: 'Verified users', value: number(data.users), hint: can('activity') ? `${number(data.active7)} active over 7 days` : 'Confirmed email accounts', href: adminPath('customers?view=users') },
+        can('directory') && { label: 'Organizations', value: number(data.organizations), hint: `${number(data.workspaces)} workspaces`, href: adminPath('customers?view=organizations') },
+        !can('directory') && can('activity') && { label: 'Active users', value: number(data.active30), hint: 'Past 30 days', href: adminPath('activity') },
+      ].filter(Boolean);
+      const payments = [
+        can('directory') && { label: 'Active trials', value: number(data.trials), hint: data.conversion == null ? 'Current trial access' : `${data.conversion}% of period trials converted`, href: adminPath(can('billing') ? `subscriptions?access=trial${subscriptionFilter}` : 'customers') },
+        can('directory') && { label: 'Paid organizations', value: number(data.paid), hint: 'Within a paid period', href: adminPath(can('billing') ? `subscriptions?access=paid${subscriptionFilter}` : 'customers?view=organizations') },
+        can('billing') && { label: 'Confirmed payments', value: cash(data.payments?.amount), hint: `${number(data.payments?.count)} payments in period`, href: adminPath(`billing?state=paid&days=${days}${subscriptionFilter}`) },
+      ].filter(Boolean);
       return <>
         {can('incidents') && <IncidentSummary alerts={data.alerts} total={data.openErrors} />}
-        <div className="ops-metrics">
-          {can('website-analytics') && <Metric label="Public page views" value={number(site.views)} hint={`${number(site.visitors)} opted-in visitors`}
-            to={`analytics?days=${days}`} request={`/admin/website/analytics?days=${days}&period=day`} />}
-          {can('leads') && <Metric label="Contact enquiries" value={number(site.enquiries)} hint={`${number(site.unread)} unread across all dates`}
-            to={`leads?days=${days}`} request={`/admin/leads?days=${days}`} />}
-          {can('directory') && <Metric label="Verified users" value={number(data.users)} hint={can('activity') ? `${number(data.active7)} active over 7 days` : 'Confirmed email accounts'}
-            to="customers?view=users" request="/admin/directory?q=&page=1&view=users" />}
-          {can('directory') && <Metric label="Organizations" value={number(data.organizations)} hint={`${number(data.workspaces)} workspaces`}
-            to="customers?view=organizations" request="/admin/directory?q=&page=1&view=organizations" />}
-          {can('directory') && <Metric label="Active trials" value={number(data.trials)} hint={data.conversion == null ? 'Current trial access' : `${data.conversion}% of period trials converted`}
-            to={can('billing') ? `subscriptions?access=trial${subscriptionFilter}` : 'customers'} />}
-          {can('directory') && <Metric label="Paid organizations" value={number(data.paid)} hint="Within a paid period"
-            to={can('billing') ? `subscriptions?access=paid${subscriptionFilter}` : 'customers?view=organizations'} />}
-          {can('billing') && <Metric label="Confirmed payments" value={cash(data.payments?.amount)} hint={`${number(data.payments?.count)} payments in period`}
-            to={`billing?state=paid&days=${days}${subscriptionFilter}`} />}
-          {!can('directory') && can('activity') && <Metric label="Active users" value={number(data.active30)} hint={`${number(data.active7)} active over 7 days`} to="activity" />}
-        </div>
+        {website.length > 0 && <MetricSummary label="Website and customers" items={website} />}
+        {payments.length > 0 && <MetricSummary label="Subscription and payment activity" items={payments} />}
         <div className="ops-quick-links" role="group" aria-label="Operations shortcuts">
           {can('directory') && <a href={adminPath('customers')}><Users size={16} strokeWidth={1.7} aria-hidden="true" />Users & workspaces<ArrowUpRight className="ops-shortcut-arrow" size={14} aria-hidden="true" /></a>}
           {can('billing') && <a href={adminPath('subscriptions')}><CreditCard size={16} strokeWidth={1.7} aria-hidden="true" />Subscriptions<ArrowUpRight className="ops-shortcut-arrow" size={14} aria-hidden="true" /></a>}

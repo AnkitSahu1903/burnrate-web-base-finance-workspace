@@ -50,6 +50,38 @@ export function ErrorBox({ children }) {
   return children ? <div className="error-box" role="alert"><AlertCircle size={17} />{children}</div> : null;
 }
 
+export function useNavigationDrawer(isOpen, setOpen) {
+  const trigger = useRef(null);
+  const sidebar = useRef(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (!isOpen) {
+      if (wasOpen.current) trigger.current?.focus();
+      wasOpen.current = false;
+      return;
+    }
+    wasOpen.current = true;
+    const drawer = sidebar.current;
+    const focusClose = () => {
+      if (!drawer?.contains(document.activeElement)) drawer?.querySelector('[data-close-navigation]')?.focus();
+    };
+    const focusFrame = requestAnimationFrame(focusClose);
+    drawer?.addEventListener('transitionend', focusClose);
+    const close = (event) => { if (event.key === 'Escape') setOpen(false); };
+    const viewport = window.matchMedia('(max-width: 820px)');
+    const resize = () => { if (!viewport.matches) setOpen(false); };
+    window.addEventListener('keydown', close);
+    viewport.addEventListener('change', resize);
+    return () => {
+      cancelAnimationFrame(focusFrame);
+      drawer?.removeEventListener('transitionend', focusClose);
+      window.removeEventListener('keydown', close);
+      viewport.removeEventListener('change', resize);
+    };
+  }, [isOpen, setOpen]);
+  return { trigger, sidebar };
+}
+
 export function Empty({ title, children }) {
   return <div className="empty"><strong>{title}</strong>{children && <p>{children}</p>}</div>;
 }

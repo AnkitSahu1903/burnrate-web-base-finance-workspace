@@ -1,52 +1,105 @@
 import { VerifyAction } from './security.jsx';
 import { useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
 import { AlertTriangle, Check, CircleGauge, Database, Mail, ScrollText } from 'lucide-react';
+import { MetricSummary } from '../MetricSummary.jsx';
+import { ViewTabs } from '../ViewTabs.jsx';
 import { PageTitle } from '../ui.jsx';
 import { adminPath, auditLabel, cash, date, DirectoryLink, number, PageBody, Pagination, Panel, Select, State, Table, time, titleCase, useAdminPage } from './common.jsx';
 import { describeIncident, incidentPriorityLabels, incidentStatusLabels, incidentTime } from './incidents.js';
 
+const paymentStates = ['open', 'pending', 'paid', 'failed', 'expired', 'cancelled'];
+const paymentViews = [
+  { key: 'checkout', label: 'Checkouts', title: 'Package checkouts' },
+  { key: 'renewal', label: 'Renewals', title: 'Recurring renewals' },
+];
+
 export function Billing({ query }) {
-  const [state, setState] = useState(query.get('state') ?? '');
+  const initialState = query.get('state');
+  const [state, setState] = useState(paymentStates.includes(initialState) ? initialState : '');
+  const [view, setView] = useState(query.get('view') === 'renewal' ? 'renewal' : 'checkout');
   const company = query.get('company') ?? '';
   const days = query.get('days') ?? '';
   const plan = query.get('plan') ?? '';
   const page = useAdminPage(`/admin/billing?${new URLSearchParams({ state, company, days, plan })}`);
+  const returnQuery = new URLSearchParams();
+  if (state) returnQuery.set('state', state);
+  if (company) returnQuery.set('company', company);
+  if (days) returnQuery.set('days', days);
+  if (plan) returnQuery.set('plan', plan);
+  const detailSearch = returnQuery.size ? `?${returnQuery}` : '';
+
+  function changeState(nextState) {
+    if (['failed', 'pending'].includes(nextState)) setView('renewal');
+    if (['open', 'expired'].includes(nextState)) setView('checkout');
+    setState(nextState);
+  }
+
   return <>
-    <PageTitle title="Billing & payments" description="Inspect checkout, renewal, and gateway reconciliation records.">
-      {(company || days || plan) && <a href={adminPath('billing')} className="button secondary">Clear dashboard filters</a>}
-      <Select label="Payment status" value={state} onChange={setState}>
-        <option value="">All statuses</option>{['open', 'pending', 'paid', 'failed', 'expired', 'cancelled'].map((status) => <option value={status} key={status}>{titleCase(status)}</option>)}
+    <PageTitle title="Payments" description="Review recent checkouts, renewals, and gateway activity.">
+      {(company || days || plan) && <Button label="Clear filters" href={adminPath('billing')} />}
+      <Select label="Payment status" value={state} onChange={changeState}>
+        <option value="">All statuses</option>{paymentStates.map((status) => <option value={status} key={status}>{titleCase(status)}</option>)}
       </Select>
     </PageTitle>
     {(days || plan) && <p className="muted">{[days && `Last ${days} days`, plan && titleCase(plan)].filter(Boolean).join(' · ')}</p>}
-    <PageBody page={page}>{({ checkouts, renewals, companies, overdue }) => <>
-      <div className="ops-callout"><AlertTriangle size={18} /><div><strong>{number(overdue)} older open checkouts across BurnRate</strong><p>Review open checkouts started more than 45 minutes ago.</p></div></div>
-      {[['checkout', 'Package checkouts', checkouts], ['renewal', 'Recurring renewals', renewals]].map(([kind, title, rows]) => <Panel title={title} key={kind}>
-        <Table headers={['Workspace', 'Plan', 'Amount', 'Status', 'Gateway reference', 'Created', 'Details']}>{rows.map((item) => {
-          const name = companies.find(({ _id }) => _id === item.company)?.name ?? 'Workspace';
-          return <tr key={item._id}><td><DirectoryLink id={item.company}>{name}</DirectoryLink></td><td>{titleCase(item.terms.plan)}<small>{titleCase(item.terms.cycle)}</small></td>
-            <td>{cash(item.terms.amountCents)}{item.promo?.code && <small>{item.promo.code}</small>}</td><td><State value={item.status} /></td>
-            <td><span className="ops-id">{item.gatewayOrderId ?? item.gatewayId ?? item.gatewayPaymentId ?? '—'}</span></td><td>{date(item.createdAt)}</td>
-            <td><a className="ops-inline-link" href={adminPath(`billing/${kind}/${item._id}`)}>Details</a></td></tr>;
-        })}</Table>
-      </Panel>)}
-    </>}</PageBody>
+    <PageBody page={page}>{({ checkouts, renewals, companies, overdue }) => {
+      const names = new Map(companies.map(({ _id, name }) => [_id, name]));
+      const rowsByView = { checkout: checkouts, renewal: renewals };
+      return <>
+        <MetricSummary label="Payment summary" items={[
+          { label: 'Checkouts shown', value: number(checkouts.length) },
+          { label: 'Renewals shown', value: number(renewals.length) },
+          { label: 'Older open checkouts', value: number(overdue), hint: 'Over 45 minutes · all workspaces' },
+        ]} />
+        <div>
+          <ViewTabs label="Payment records" value={view} onChange={setView} views={paymentViews.map(({ key, label, title }) => ({
+            key, label, content: <Panel title={title} subtitle={company ? `Workspace filter · ${names.get(company) ?? 'Selected workspace'}` : undefined}>
+              <Table label={title} className="ops-payments-table" headers={paymentColumns} empty={`No ${label.toLowerCase()} match these filters.`}>
+                {rowsByView[key].map((item) => {
+                  const name = names.get(item.company) ?? 'Workspace';
+                  const plan = `${titleCase(item.terms.plan)} · ${titleCase(item.terms.cycle)}`;
+                  return <tr key={item._id}>
+                    <td><DirectoryLink id={item.company}>{name}</DirectoryLink>
+                      <small className="ops-payment-compact">{plan}</small><small className="ops-payment-compact">{date(item.createdAt)}</small>
+                    </td>
+                    <td className="ops-payment-wide">{plan}</td>
+                    <td className="ops-numeric">{cash(item.terms.amountCents)}{item.promo?.code && <small>{item.promo.code}</small>}</td>
+                    <td><State value={item.status} /></td>
+                    <td className="ops-payment-wide">{date(item.createdAt)}</td>
+                    <td><Button size="sm" variant="ghost" label="Details" aria-label={`Payment details for ${name}`}
+                      href={adminPath(`billing/${key}/${item._id}${detailSearch}`)} /></td>
+                  </tr>;
+                })}
+              </Table>
+            </Panel>,
+          }))} />
+        </div>
+      </>;
+    }}</PageBody>
   </>;
 }
 
-export function PaymentDetails({ kind, id, staff }) {
+const paymentColumns = [
+  'Workspace', { name: 'Plan', className: 'ops-payment-wide' }, { name: 'Amount', className: 'ops-numeric' },
+  'Status', { name: 'Created', className: 'ops-payment-wide' }, 'Payment',
+];
+
+export function PaymentDetails({ kind, id, staff, query }) {
   const page = useAdminPage(`/admin/billing/${kind}/${id}`);
+  const returnQuery = new URLSearchParams(query);
+  if (kind === 'renewal') returnQuery.set('view', kind);
   return <>
-    <a className="ops-back" href={adminPath('billing')}>Billing & payments</a>
+    <a className="ops-back" href={adminPath(`billing${returnQuery.size ? `?${returnQuery}` : ''}`)}>Payments</a>
     <PageBody page={page}>{({ payment, company, events }) => <>
       <PageTitle title={kind === 'checkout' ? 'Checkout details' : 'Renewal details'} description={company?.name}>
         {((kind === 'checkout' && payment.status === 'open') || (kind === 'renewal' && payment.status === 'failed')) &&
-          <button className="button primary" type="button" onClick={() => page.setAction({
+          <Button variant="primary" label={kind === 'checkout' ? 'Check gateway status' : 'Queue renewal retry'} onClick={() => page.setAction({
             title: kind === 'checkout' ? 'Check gateway status' : 'Retry confirmed failed renewal', path: `/admin/billing/${kind}/${id}/reconcile`,
             description: staff.preview ? 'The local preview records this action against the sample payment.' :
               kind === 'checkout' ? 'Recheck settlement using the payment gateway and apply verified changes.' : 'Ask the billing worker to retry this confirmed failed payment.',
             confirm: kind === 'checkout' ? 'Check status' : 'Queue retry',
-          })}>{kind === 'checkout' ? 'Check gateway status' : 'Queue renewal retry'}</button>}
+          })} />}
       </PageTitle>
       <div className="ops-section-grid">
         <Panel title="Payment summary" action={<State value={payment.status} />}><dl className="ops-details">

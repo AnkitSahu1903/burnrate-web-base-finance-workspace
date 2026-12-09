@@ -2,6 +2,7 @@ import { DesignText, useDesign } from './VisualDesign.jsx';
 import { defaultWebsite } from '../../../shared/website.js';
 import { trialHref } from '../../../shared/billing.js';
 import { useEffect, useState } from 'react';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { ArrowDown, ArrowRight, ChartNoAxesCombined, Check, Users, Wallet } from 'lucide-react';
 import { MarketingFaq } from './FaqPage.jsx';
 import { OrbitRings } from './MarketingGraphics.jsx';
@@ -18,17 +19,13 @@ const pricingQuestions = [
 ];
 
 function BillingPeriod({ billing, onChange, savings }) {
-  return <fieldset className="pricing-billing" data-reveal>
-    <legend className="sr-only">Billing period</legend>
-    <label>
-      <input className="sr-only" type="radio" name="pricing-billing" value="monthly" checked={billing === 'monthly'} onChange={onChange} />
-      <span>Monthly</span>
-    </label>
-    <label>
-      <input className="sr-only" type="radio" name="pricing-billing" value="yearly" checked={billing === 'yearly'} onChange={onChange} />
-      <span>Yearly {savings > 0 && <small>Save up to {savings}%</small>}</span>
-    </label>
-  </fieldset>;
+  return <section className="pricing-billing" aria-label="Compare billing periods" data-reveal>
+    <SegmentedControl value={billing} onChange={onChange} label="Billing period">
+      <SegmentedControlItem label="Monthly" value="monthly" />
+      <SegmentedControlItem label="Yearly" value="yearly" />
+    </SegmentedControl>
+    {savings > 0 && <small>Save up to {savings}% with yearly billing</small>}
+  </section>;
 }
 
 function PlanCard({ plan, billing, trialEnabled, selected }) {
@@ -127,7 +124,7 @@ export function PricingPage({ site = defaultWebsite, ratesReady = true, ratesErr
           <p>{site.cms?.technical.registration === false ? site.cms.technical.registrationMessage :
             trialEnabled === false ? 'Trial enrollment is currently paused. Contact BurnRate about available plans.' : <DesignText target="copy.pricing.description">{copy.description}</DesignText>}</p>
         </div>
-        <BillingPeriod savings={savings} billing={billing} onChange={(event) => setBilling(event.target.value)} />
+        <BillingPeriod savings={savings} billing={billing} onChange={setBilling} />
       </div>
     </section>
     <section className="landing-wrap pricing-plans" aria-label="BurnRate plans">

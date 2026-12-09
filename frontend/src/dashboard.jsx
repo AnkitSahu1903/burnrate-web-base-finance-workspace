@@ -1,8 +1,13 @@
-import { ArrowDownToLine, ArrowRight, CalendarDays, Flame, Hourglass, IndianRupee, Plus, TrendingDown, Wallet } from 'lucide-react';
-import { useSyncExternalStore } from 'react';
+import { ArrowDownToLine, ArrowRight, CalendarDays, ChevronDown, Hourglass, Plus, Wallet } from 'lucide-react';
+import { useState, useSyncExternalStore } from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { cashFlowLabel, dateLabel, money, projectedMonthlyCashLabel, runwayLabel, shortMoney, signedMoney } from './api.js';
 import { OverviewSuggestions } from './recommendations.jsx';
+import { MetricSummary } from './MetricSummary.jsx';
+import { ViewTabs } from './ViewTabs.jsx';
 import { Delta, Empty, Forward, PageTitle } from './ui.jsx';
 import { Ledger, TransactionBreakdown } from './transactions.jsx';
 
@@ -44,27 +49,17 @@ function ForecastBanner({ stats, company, growth }) {
   const { gap = null, months: target } = forecast.target ?? {};
   const cashFlow = forecast.net === null ? null : -forecast.net;
   const thresholdLabel = gap < 0 ? 'Below threshold' : gap === 0 ? 'At threshold' : 'Above threshold';
-  const message = cashFlow === null ? 'Record operating transactions for a forecast.' :
-    `${projectedMonthlyCashLabel(cashFlow, company.currency)}.`;
-  return <section className="runway-banner">
-    <div className="runway-content">
-      <div className="runway-label"><span className="runway-icon"><Hourglass size={15} /></span><h2>Estimated cash runway</h2>
+  const message = cashFlow === null ? 'Record operating transactions for a forecast.' : projectedMonthlyCashLabel(cashFlow, company.currency);
+  return <Card className="runway-banner" padding={0}>
+    <section className="runway-content" aria-labelledby="dashboard-runway">
+      <div className="runway-label"><span className="runway-icon"><Hourglass size={15} aria-hidden="true" /></span><h2 id="dashboard-runway">Estimated cash runway</h2>
         {gap !== null && <span className={`health ${gap < 0 ? 'risk' : gap === 0 ? 'at-target' : ''}`}><i aria-hidden="true" />{thresholdLabel}</span>}
       </div>
       <div className="runway-value">{forecast.months === null ? runwayLabel(forecast) : <>{forecast.months.toFixed(1)} <span>months</span></>}</div>
-      <p>{message}{forecast.provisional && ' Based on this month’s pace.'}{gap !== null && ` Alert threshold ${target} months.`}</p>
-      <a className="button runway-button" href="#runway">View forecast <ArrowRight size={16} /></a>
-    </div>
-    {growth && forecast.net !== null && <ScenarioPreview scenarios={stats.scenarios} target={target} />}
-  </section>;
-}
-
-function Metric({ icon: Icon, color, title, value, children }) {
-  return <div className="metric panel">
-    <div className="metric-top"><span>{title}</span><span className={`metric-icon ${color}`}><Icon size={18} /></span></div>
-    <strong>{value}</strong>
-    <div className="metric-foot">{children}</div>
-  </div>;
+      <p>{message}{forecast.provisional && ' · Based on this month’s pace'}{gap !== null && ` · ${target}-month threshold`}</p>
+      {growth && <Button className="runway-button" label="View forecast" href="#runway" size="sm" icon={<ArrowRight size={15} aria-hidden="true" />} />}
+    </section>
+  </Card>;
 }
 
 function ChartTooltip({ active, payload, label, currency }) {
@@ -77,12 +72,12 @@ export function Trends({ trend, currency, range, onRangeChange, quarterly = fals
   const rows = quarterly ? trend : trend.map((row) => ({ ...row, label: dateLabel(row.month, { month: 'short' }) }));
   const axis = { fill: '#65647b', fontSize: 11 };
   return <section className="panel chart-panel">
-    <div className="panel-heading">
+    <div className="panel-heading trend-heading">
       <div><h2>Spending trend</h2><p>{quarterly ? 'Operating cash flow by calendar quarter' : 'Monthly cash outflow and inflow'}</p></div>
-      <label className="range-select"><CalendarDays size={14} /><select aria-label="Trend period" value={range} onChange={(event) => onRangeChange(Number(event.target.value))}>
-        {quarterly ? <><option value={1}>This quarter</option><option value={2}>Last 2 quarters</option><option value={4}>Last 4 quarters</option></> :
-          <><option value={3}>Last 3 months</option><option value={6}>Last 6 months</option><option value={12}>Last 12 months</option></>}
-      </select></label>
+      <SegmentedControl label="Trend period" value={String(range)} onChange={(value) => onRangeChange(Number(value))} size="sm">
+        {(quarterly ? [['1', 'This quarter'], ['2', '2 quarters'], ['4', '4 quarters']] : [['3', '3 months'], ['6', '6 months'], ['12', '12 months']])
+          .map(([value, label]) => <SegmentedControlItem key={value} value={value} label={label} />)}
+      </SegmentedControl>
     </div>
     <div className="trend-legend"><span><i />Expenses</span><span><i />Income</span></div>
     <div className="trend-chart" role="img" aria-label="Chart of expenses and income over time">
@@ -104,10 +99,10 @@ export function Trends({ trend, currency, range, onRangeChange, quarterly = fals
   </section>;
 }
 
-export function Categories({ values, total, period = 'This month', currency, bar = false, showDetails = false }) {
+export function Categories({ values, total, period = 'This month', currency, bar = false, showDetails = false, controls }) {
   const animate = useChartMotion();
   return <section className="panel category-panel">
-    <div className="panel-heading"><div><h2>Spend by category</h2><p>{period}</p></div>{showDetails && <Forward href="#analytics">Details</Forward>}</div>
+    <div className="panel-heading trend-heading"><div><h2>Spend by category</h2><p>{period}</p></div>{controls || (showDetails && <Forward href="#analytics">Details</Forward>)}</div>
     {values.length === 0 ? <Empty title="No operating expenses in this period" /> : <>
       {bar ? <div className="trend-chart" role="img" aria-label={period + ' expenses by category'}><ResponsiveContainer width="100%" height="100%"><BarChart data={values} margin={{ top: 8, left: -10, right: 10, bottom: 0 }}>
         <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 5" />
@@ -128,6 +123,7 @@ export function Categories({ values, total, period = 'This month', currency, bar
 }
 
 export function Dashboard({ stats, company, months, setMonths, canEdit, open, edit, features, refreshing }) {
+  const [detailView, setDetailView] = useState('recent');
   const { currency } = company;
   const { cash } = stats;
   const currentFlow = -stats.current.net;
@@ -135,50 +131,67 @@ export function Dashboard({ stats, company, months, setMonths, canEdit, open, ed
   const age = latestBalance ? Math.max(0, Math.round((+new Date(stats.asOf) - +new Date(latestBalance)) / 86_400_000)) : null;
   const missingAccounts = cash.accounts?.filter(({ asOf }) => !asOf).length ?? 0;
   const cashIncomplete = cash.source === 'accounts' && (missingAccounts > 0 || cash.unassigned > 0);
+  const monthLabel = dateLabel(stats.current.month, { month: 'long', year: 'numeric' });
+  const showBalanceNotice = !latestBalance || age > 14 || Boolean(stats.bankPending);
+  const balanceTitle = !latestBalance ? 'Confirm your cash balance' : age > 14 ? 'Refresh your closing balance' : 'Cash balance details';
+  const canCompare = features.growth && stats.forecast.net !== null;
+  const activeDetail = (detailView === 'scenarios' && !canCompare) || (detailView === 'movement' && !stats.transactionCategories?.length) ? 'recent' : detailView;
+  const recent = <section className="panel recent-panel">
+    <div className="panel-heading"><h2>Recent transactions</h2><Button label="Open ledger" size="sm" variant="ghost" href="#transactions" /></div>
+    <Ledger records={stats.recent} currency={currency} canEdit={canEdit} open={edit} />
+  </section>;
   return <>
-    <PageTitle title="Financial overview" description="Track spending, monitor cash, and plan your runway.">
-      <a className="button secondary" href="#reports"><ArrowDownToLine size={16} /> Reports</a>
-      {canEdit && <button className="button primary" onClick={() => open({ kind: 'entry' })}><Plus size={18} /> Add transaction</button>}
+    <PageTitle title="Financial overview" description={`Cash and operating activity for ${company.name}.`}>
+      {features.growth && <Button label="Reports" icon={<ArrowDownToLine size={16} aria-hidden="true" />} href="#reports" />}
+      {canEdit && <Button label="Add transaction" variant="primary" icon={<Plus size={17} aria-hidden="true" />} onClick={() => open({ kind: 'entry' })} />}
     </PageTitle>
-    <ForecastBanner stats={stats} company={company} growth={features.growth} />
-    <section className="panel cash-review">
-      <div><h2>{!latestBalance ? 'Confirm your cash balance' : age > 14 ? 'Refresh your closing balance' : 'Cash used for the runway estimate'}</h2>
-        <p>{!latestBalance ? 'Add a closing balance with your first statement. Until then, cash is estimated from recorded activity.' :
-          `${money(cash.reconciled, currency)} confirmed at close · ${signedMoney(cash.netChange, currency)} in recorded movement since then.`}</p>
-        {cashIncomplete && <p>Cash on hand uses confirmed accounts. Unconfirmed accounts and unassigned transactions are excluded from that balance.</p>}
-        {stats.bankPending > 0 && <p><a className="text-link" href="#transactions">{stats.bankPending} {stats.bankPending === 1 ? 'bank transaction needs' : 'bank transactions need'} review</a>.
-          {' '}Pending rows stay out of the ledger until reviewed.</p>}
-      </div>
-      <div className="cash-review-links">
-        {canEdit && <button className="button secondary" onClick={() => open({ kind: 'bank-import' })}>Import bank statement</button>}
-        {features.growth && <a href="#runway=scenarios" className="button secondary">Compare saved scenarios</a>}
-      </div>
+    <section className="dashboard-top" aria-label="Cash position and runway">
+      <ForecastBanner stats={stats} company={company} growth={features.growth} />
+      <Card className="dashboard-cash panel" padding={0}>
+        <section aria-labelledby="dashboard-cash-heading">
+          <header><Wallet size={17} aria-hidden="true" /><h2 id="dashboard-cash-heading">Estimated cash on hand</h2></header>
+          <strong data-flow={Math.sign(cash.balance)}>{money(cash.balance, currency)}</strong>
+          <p>{latestBalance ? `Closing balance dated ${dateLabel(latestBalance)}` : 'Closing balance unconfirmed'}</p>
+          <details className="dashboard-balance-details" open={showBalanceNotice || undefined}>
+            <summary>{balanceTitle}<ChevronDown size={15} aria-hidden="true" /></summary>
+            <p>{latestBalance ? `${money(cash.reconciled, currency)} at close · ${signedMoney(cash.netChange, currency)} since then.` :
+              'Cash is estimated from recorded activity. Add a closing balance with your first bank statement.'}</p>
+            {cashIncomplete && <p>Cash on hand excludes unconfirmed accounts and unassigned transactions.</p>}
+            {stats.bankPending > 0 && <p><a className="text-link" href="#transactions=bank">Review {stats.bankPending} pending bank {stats.bankPending === 1 ? 'transaction' : 'transactions'}</a></p>}
+            <section className="dashboard-balance-actions" aria-label="Cash balance actions">
+              <Button label="Balance source" size="sm" variant="ghost" href="#settings=cash" />
+              {canEdit && <Button label="Import statement" size="sm" onClick={() => open({ kind: 'bank-import' })} />}
+            </section>
+          </details>
+        </section>
+      </Card>
     </section>
     <section className="snapshot">
-      <div className="snapshot-heading"><h2>Monthly snapshot</h2><span><CalendarDays size={14} />{dateLabel(stats.current.month, { month: 'long', year: 'numeric' })}</span></div>
-      <div className="metrics-grid">
-        <Metric icon={Wallet} color="purple" title="Estimated cash on hand" value={<span data-flow={Math.sign(cash.balance)}>{money(cash.balance, currency)}</span>}>
-          <div className="metric-cash-detail">
-            <span>{latestBalance ? `Closing balance dated ${dateLabel(latestBalance)}` : 'Closing balance unconfirmed'}</span>
-            <a className="metric-link" href="#settings=cash">View cash balance source</a>
-          </div>
-        </Metric>
-        <Metric icon={Flame} color="orange" title="Operating expenses" value={money(stats.current.expense, currency)}>{features.growth && <Delta current={stats.current.expense} previous={stats.previous.expense} />}</Metric>
-        <Metric icon={TrendingDown} color="blue" title={currentFlow < 0 ? 'Net cash burn' : 'Net cash flow'} value={<span data-flow={Math.sign(currentFlow)}>{signedMoney(currentFlow, currency)}</span>}>
-          <span className="metric-detail">{currentFlow < 0 ? 'Month to date' : stats.current.count ? cashFlowLabel(currentFlow) : 'No activity this month'}</span>
-        </Metric>
-        <Metric icon={currency === 'INR' ? IndianRupee : Wallet} color="green" title="Operating income" value={money(stats.current.income, currency)}>{features.growth && <Delta current={stats.current.income} previous={stats.previous.income} goodWhenUp />}</Metric>
-      </div>
+      <header className="snapshot-heading"><h2>Monthly cash flow</h2><span><CalendarDays size={14} aria-hidden="true" />{monthLabel}</span></header>
+      <MetricSummary label={`Operating cash flow for ${monthLabel}`} items={[
+        { label: currentFlow < 0 ? 'Net cash burn' : 'Net cash flow', value: signedMoney(currentFlow, currency), flow: Math.sign(currentFlow),
+          hint: currentFlow < 0 ? 'Month to date' : stats.current.count ? cashFlowLabel(currentFlow) : 'No activity this month' },
+        { label: 'Operating income', value: money(stats.current.income, currency), hint: features.growth &&
+          <Delta current={stats.current.income} previous={stats.previous.income} goodWhenUp /> },
+        { label: 'Operating expenses', value: money(stats.current.expense, currency), hint: features.growth &&
+          <Delta current={stats.current.expense} previous={stats.previous.expense} /> },
+      ]} />
     </section>
-    <OverviewSuggestions stats={stats} currency={currency} refreshing={refreshing} canPlan={features.growth} />
-    <div className="dashboard-charts">
+    <section className="dashboard-charts" aria-label="Cash flow charts" data-single={!features.growth || undefined}>
       {features.growth && <Trends trend={stats.trend} currency={currency} range={months} onRangeChange={setMonths} />}
       <Categories values={stats.categories} total={stats.current.expense} currency={currency} showDetails={features.growth} />
-    </div>
-    <TransactionBreakdown rows={stats.transactionCategories} currency={currency} title="Cash movement by category" description="All recorded transactions" />
-    <section className="panel recent-panel">
-      <div className="panel-heading"><div><h2>Recent transactions</h2><p>The latest activity in your workspace</p></div><Forward href="#transactions">View all</Forward></div>
-      <Ledger records={stats.recent} currency={currency} canEdit={canEdit} open={edit} />
     </section>
+    <section className="dashboard-detail" aria-label="Workspace activity">
+      <ViewTabs label="Workspace activity views" value={activeDetail} onChange={setDetailView} views={[
+        { key: 'recent', label: 'Recent transactions', content: recent },
+        ...(stats.transactionCategories?.length ? [{ key: 'movement', label: 'Cash movement',
+          content: <TransactionBreakdown rows={stats.transactionCategories} currency={currency} title="Cash movement by category" description="All recorded transactions" /> }] : []),
+        ...(canCompare ? [{ key: 'scenarios', label: 'Runway scenarios', content: <section className="panel dashboard-scenarios">
+          <ScenarioPreview scenarios={stats.scenarios} target={stats.forecast.target?.months} />
+          <Button label="Compare saved scenarios" href="#runway=scenarios" />
+        </section> }] : []),
+      ]} />
+    </section>
+    <OverviewSuggestions stats={stats} currency={currency} refreshing={refreshing} canPlan={features.growth} />
   </>;
 }

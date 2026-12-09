@@ -1,4 +1,4 @@
-import { Building2, CircleCheck, FileUp, Plus } from 'lucide-react';
+import { Building2, ClipboardList, FileUp, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { currencies, expenseCategories, incomeCategories } from '../../shared/constants.js';
 import { currencyOptionLabel, currencyLabel } from '../../shared/finance.js';
@@ -44,7 +44,7 @@ export function BankAccounts({ data, company, canEdit, open }) {
         <p>{account.asOf ? `${money(account.foreignClosing?.cents ?? account.closing, account.currency ?? company.currency)} closing balance on ${dateLabel(account.asOf)}` : 'Closing balance awaiting confirmation'}</p>
         {account.foreignClosing && <p>{money(account.closing, company.currency)} in workspace currency</p>}
       </div></div>
-      {account.coverage.length > 0 && <p>Statements cover {dateLabel(account.coverage[0].start)} through {dateLabel(account.coverage.at(-1).end)}.</p>}
+      {account.coverage.length > 0 && <p>Statement dates on file range from {dateLabel(account.coverage[0].start)} to {dateLabel(account.coverage.at(-1).end)}{account.gaps.length > 0 && ', with gaps'}.</p>}
       {account.gaps.length > 0 && <details><summary>{account.gaps.length} {account.gaps.length === 1 ? 'gap' : 'gaps'} in statement coverage</summary>
         <ul>{account.gaps.map(({ start, end }) => <li key={start}>{dateLabel(start)} to {dateLabel(end)}</li>)}</ul>
       </details>}
@@ -78,7 +78,6 @@ export function BankImportModal({ company, multiCurrency, initialAccount, pendin
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState('');
   const [working, setWorking] = useState('');
-  const [checking, setChecking] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const accounts = bank.data?.accounts ?? [];
   const issues = validation?.issues ?? [];
@@ -110,18 +109,17 @@ export function BankImportModal({ company, multiCurrency, initialAccount, pendin
       ...(acceptClosing && closing !== '' && { closing: { date: period.end, amount: closing } }),
     }),
   }) : '';
+  const currentPreview = preview?.request === request && preview.refresh === refresh ? preview : null;
+  const checking = Boolean(request && !currentPreview);
   useEffect(() => {
     if (!request) return;
     const controller = new AbortController();
-    setChecking(true);
     const timeout = setTimeout(async () => {
       try {
         const data = await api('/bank/preview', { method: 'POST', body: JSON.parse(request), signal: controller.signal });
-        if (!controller.signal.aborted) setPreview({ ...data, request });
+        if (!controller.signal.aborted) setPreview({ ...data, request, refresh });
       } catch (failure) {
-        if (!controller.signal.aborted) setPreview({ error: failure.message, request });
-      } finally {
-        if (!controller.signal.aborted) setChecking(false);
+        if (!controller.signal.aborted) setPreview({ error: failure.message, request, refresh });
       }
     }, 220);
     return () => { clearTimeout(timeout); controller.abort(); };
@@ -133,6 +131,8 @@ export function BankImportModal({ company, multiCurrency, initialAccount, pendin
     setError('');
     try {
       const saved = await api('/bank/accounts', { method: 'POST', body: { name, currency: newCurrency } });
+      setPreview(null);
+      setChoices({});
       setAccount(saved.id);
       setNewAccount(false);
       setName('');
@@ -193,11 +193,11 @@ export function BankImportModal({ company, multiCurrency, initialAccount, pendin
     event.preventDefault();
     if (working) return;
     if (needsPassword) { await checkFile(file, password); return; }
-    if (!request || !preview?.checksum || preview.request !== request || checking) return;
+    if (!currentPreview?.checksum) return;
     setWorking('saving');
     setError('');
     try {
-      const result = await api('/bank/import', { method: 'POST', body: { ...JSON.parse(request), checksum: preview.checksum } });
+      const result = await api('/bank/import', { method: 'POST', body: { ...JSON.parse(request), checksum: currentPreview.checksum } });
       const messages = [`Imported ${result.imported} ${result.imported === 1 ? 'transaction' : 'transactions'}.`];
       if (result.skipped) messages.push(`Skipped ${result.skipped} already recorded.`);
       if (result.pending) messages.push(`${result.pending} left for review.`);
@@ -211,10 +211,10 @@ export function BankImportModal({ company, multiCurrency, initialAccount, pendin
   }
 
   const rows = preview?.statuses ?? [];
-  const reviewRows = rows.filter(({ kind }, index) => kind === 'review' && (choices[index] ?? 'pending') === 'pending').length;
-  const impact = preview?.request === request ? preview.impact : null;
+  const counts = currentPreview?.counts;
+  const impact = currentPreview?.impact;
   const effects = new Map(impact?.effects.map((item) => [item.index, item]) ?? []);
-  const previewError = preview?.request === request ? preview.error : '';
+  const previewError = currentPreview?.error;
   return <Modal title={pending ? 'Review pending transactions' : approved ? 'Review bank statement' : 'Import a bank statement'}
     description={pending ? selected?.name : file?.name ?? 'Choose an account and upload a CSV, Excel, or text-based PDF statement.'}
     className="bank-import-preview" close={() => { if (working !== 'saving') close(); }}>
@@ -273,13 +273,13 @@ export function BankImportModal({ company, multiCurrency, initialAccount, pendin
         </>}
       </>}
       {approved && <>
-        <div className="bank-approval" role="status"><CircleCheck size={18} /><div>
-          <strong>{records.length} {records.length === 1 ? 'transaction' : 'transactions'} to review</strong>
+        <div className="bank-review-status" role="status"><ClipboardList size={18} aria-hidden="true" /><div>
+          <strong>{records.length} {records.length === 1 ? 'row' : 'rows'} in this review</strong>
           {checking && request && <p>Checking the account ledger…</p>}
           {!account && <p>Choose an account to check for overlapping transactions.</p>}
-          {Boolean(rows.length) && !checking && <p>{rows.filter(({ kind }) => kind === 'duplicate').length} already recorded · {reviewRows} pending</p>}
+          {counts && <p>{counts.duplicate} already recorded · {counts.new} to import · {counts.pending} pending review</p>}
         </div></div>
-        <ImportImpact impact={impact} currency={company.currency} reviewing={reviewRows > 0} />
+        <ImportImpact impact={impact} currency={company.currency} reviewing={counts?.pending > 0} />
         {!pending && <Breakdown rows={[...categories.values()]} currency={currency}
           title="Statement totals" description="All rows in the file before overlap decisions" />}
         <div className="table-scroll bank-preview-table" tabIndex={0} role="region" aria-label="Statement review rows">
@@ -314,7 +314,7 @@ export function BankImportModal({ company, multiCurrency, initialAccount, pendin
       <div className="modal-actions">
         <button type="button" className="button secondary" disabled={working === 'saving'} onClick={close}>Close</button>
         {needsPassword ? <button className="button primary" disabled={!!working || !password}>Unlock PDF</button> :
-          approved && <button className="button primary" disabled={!!working || checking || !request || preview?.request !== request || !preview?.checksum}>
+          approved && <button className="button primary" disabled={!!working || !currentPreview?.checksum}>
             {working === 'saving' ? 'Saving…' : pending ? 'Save review' : 'Save statement review'}
           </button>}
       </div>

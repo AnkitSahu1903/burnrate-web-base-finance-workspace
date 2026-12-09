@@ -1,61 +1,114 @@
 import { monthsOfYear } from '../../shared/onboarding.js';
 import { AlertTriangle, ArrowRight, Bell, CheckCircle2, Hourglass, SlidersHorizontal, Trash2, UserPlus, UserRound, Users, Wallet } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { Table } from '@astryxdesign/core/Table';
 import { roles } from '../../shared/constants.js';
 import { currencyLabel, project } from '../../shared/finance.js';
 import { api, cashFlowLabel, dateLabel, money, projectedMonthlyCashLabel, runwayLabel, signedMoney, today, useData } from './api.js';
 import { Categories, Trends } from './dashboard.jsx';
+import { MetricSummary } from './MetricSummary.jsx';
+import { ViewTabs } from './ViewTabs.jsx';
 import { Planning, RunwayNavigation, runwayScreens } from './planning.jsx';
 import { Recommendations } from './recommendations.jsx';
 import { TransactionBreakdown } from './transactions.jsx';
-import { Empty, ErrorBox, Forward, Modal, PageTitle } from './ui.jsx';
+import { Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
 
 const quarterLabel = (date) => `Q${Math.ceil(Number(date.slice(5, 7)) / 3)} ${date.slice(0, 4)}`;
 
+function CashFlowTable({ rows, quarterly, current, currency }) {
+  const heading = quarterly ? 'Quarterly cash flow' : 'Monthly cash flow';
+  return <section className="panel recent-panel">
+    <header className="panel-heading"><h2>{heading}</h2></header>
+    <Table className="analytics-cash-table" aria-label={heading} density="compact" hasHover>
+      <thead><tr><th scope="col">{quarterly ? 'Quarter' : 'Month'}</th><th scope="col" className="numeric analytics-wide-cell">Income</th>
+        <th scope="col" className="numeric analytics-wide-cell">Expenses</th><th scope="col" className="numeric">Net cash flow</th></tr></thead>
+      <tbody>{rows.toReversed().map((row) => {
+        const net = row.income - row.expense;
+        const income = money(row.income, currency, 2);
+        const expense = money(row.expense, currency, 2);
+        return <tr key={row.start ?? row.month}>
+          <th scope="row">
+            {quarterly ? <>{row.label}<small className="table-note">{dateLabel(row.start)} to {dateLabel(row.end)}{row.partial && ' · Quarter to date'}</small></> :
+              <>{dateLabel(row.month, { month: 'long', year: 'numeric' })}{row.month === current && <small className="table-note">Month to date</small>}</>}
+            <small className="table-note analytics-compact-cell">Income {income} · Expenses {expense}</small>
+          </th>
+          <td className="numeric amount analytics-wide-cell">{income}</td>
+          <td className="numeric amount analytics-wide-cell">{expense}</td>
+          <td className="numeric amount" data-flow={Math.sign(net)}>{money(net, currency, 2)}</td>
+        </tr>;
+      })}</tbody>
+    </Table>
+  </section>;
+}
+
 export function Analytics({ stats, company, months, setMonths, version, refreshing, section }) {
-  const [quarterly, setQuarterly] = useState(false);
-  const [bar, setBar] = useState(false);
+  const [period, setPeriod] = useState('month');
+  const [chart, setChart] = useState('donut');
+  const [view, setView] = useState(section === 'insights' ? 'insights' : 'cash-flow');
   const [quarterCount, setQuarterCount] = useState(2);
   const [selectedQuarter, setSelectedQuarter] = useState('');
   const [retry, setRetry] = useState(0);
+  const quarterly = period === 'quarter';
   const quarterRequest = useData(quarterly ? `/analytics/quarters?count=${quarterCount}` : null, `${version}:${retry}:${company.timeZone}`);
-  const quarters = quarterly && quarterRequest.data?.quarters.length === quarterCount ? quarterRequest.data.quarters : [];
+  const quarters = quarterRequest.data?.quarters ?? [];
   const quarter = quarters.find(({ start }) => start === selectedQuarter) ?? quarters.at(-1);
   const quarterPeriod = quarter && `${quarterLabel(quarter.start)}${quarter.partial ? ' · Quarter to date' : ''}`;
-  const rows = quarterly ? quarters.map((period) => ({ ...period, label: quarterLabel(period.start) })) : stats.trend;
+  const rows = quarterly ? quarters.map((row) => ({ ...row, label: quarterLabel(row.start) })) : stats.trend;
+  const { currency } = company;
+  const totals = quarterly ? quarter : stats.current;
+  const net = totals ? totals.income - totals.expense : 0;
+  const movements = quarter?.transactionCategories ?? stats.transactionCategories;
+  const summaryLabel = quarterly ? quarterPeriod : `${dateLabel(stats.current.month, { month: 'long', year: 'numeric' })} · Month to date`;
+
+  useEffect(() => {
+    if (section === 'insights') {
+      setPeriod('month');
+      setView('insights');
+    }
+  }, [section]);
+
   return <>
-    <PageTitle title="Analytics" description="Explore cash trends and see where your money goes.">
-      <div className="segmented" role="group" aria-label="Analytics period"><button className={!quarterly ? 'selected' : ''} aria-pressed={!quarterly} onClick={() => setQuarterly(false)}>Monthly</button><button className={quarterly ? 'selected' : ''} aria-pressed={quarterly} onClick={() => setQuarterly(true)}>Quarterly</button></div>
+    <PageTitle title="Analytics" description="Compare operating income, expenses, and cash movement.">
+      <SegmentedControl label="Analytics period" value={period} onChange={setPeriod}>
+        <SegmentedControlItem value="month" label="Monthly" /><SegmentedControlItem value="quarter" label="Quarterly" />
+      </SegmentedControl>
     </PageTitle>
-    <div className="analytics-grid" aria-busy={quarterRequest.loading}>
-      <Trends trend={rows} currency={company.currency} range={quarterly ? quarterCount : months} onRangeChange={quarterly ? setQuarterCount : setMonths} quarterly={quarterly} />
-      {quarterly && !quarter ? <section className="panel panel-padding">
-        {quarterRequest.error ? <><ErrorBox>{quarterRequest.error}</ErrorBox><button type="button" className="button secondary" onClick={() => setRetry((value) => value + 1)}>Retry quarterly analytics</button></> :
-          <p role="status">Loading quarterly analytics…</p>}
-      </section> : <div className="analytics-category">
-        <div className="section-controls">
-          {quarter && <select aria-label="Expense breakdown quarter" value={quarter.start} onChange={(event) => setSelectedQuarter(event.target.value)}>
-            {[...quarters].reverse().map(({ start }) => <option key={start} value={start}>{quarterLabel(start)}</option>)}
-          </select>}
-          <div className="segmented" role="group" aria-label="Category chart style"><button className={!bar ? 'selected' : ''} aria-pressed={!bar} onClick={() => setBar(false)}>Donut</button><button className={bar ? 'selected' : ''} aria-pressed={bar} onClick={() => setBar(true)}>Bar</button></div>
-        </div>
-        <Categories values={quarter?.categories ?? stats.categories} total={quarter?.expense ?? stats.current.expense} period={quarterPeriod} currency={company.currency} bar={bar} />
-      </div>}
-    </div>
-    {(!quarterly || quarter) && <TransactionBreakdown rows={quarter?.transactionCategories ?? stats.transactionCategories} currency={company.currency} title="Cash movement by category"
-      description={quarter ? `${quarterPeriod} · ${dateLabel(quarter.start)} to ${dateLabel(quarter.end)}` : 'All recorded transactions'} />}
-    {rows.length > 0 && <section className="panel recent-panel"><div className="panel-heading"><div><h2>{quarterly ? 'Quarterly cash flow' : 'Monthly cash flow'}</h2><p>Operating income minus operating expenses</p></div></div>
-      <div className="table-scroll"><table><thead><tr><th>{quarterly ? 'Quarter' : 'Month'}</th><th className="numeric">Expenses</th><th className="numeric">Income</th><th className="numeric">Net cash flow</th></tr></thead>
-        <tbody>{[...rows].reverse().map((row) => {
-          const net = row.income - row.expense;
-          return <tr key={row.start ?? row.month}><td>
-            {quarterly ? <>{row.label}<small className="table-note">{dateLabel(row.start)} to {dateLabel(row.end)}{row.partial && ' · Quarter to date'}</small></> :
-              <>{dateLabel(row.month, { month: 'long', year: 'numeric' })}{row.month === stats.current.month && <small className="table-note">Month to date</small>}</>}
-          </td><td className="numeric amount">{money(row.expense, company.currency, 2)}</td><td className="numeric amount">{money(row.income, company.currency, 2)}</td><td className="numeric amount" data-flow={Math.sign(net)}>{money(net, company.currency, 2)}</td></tr>;
-        })}</tbody>
-      </table></div>
+    {totals && <section className="snapshot" aria-label="Period summary">
+      <header className="snapshot-heading"><h2>Operating cash flow</h2>
+        {quarter ? <label className="period-field"><span className="sr-only">Expense breakdown quarter</span>
+          <select aria-label="Expense breakdown quarter" value={quarter.start} onChange={(event) => setSelectedQuarter(event.target.value)}>
+            {quarters.toReversed().map(({ start, partial }) => <option key={start} value={start}>{quarterLabel(start)}{partial ? ' · To date' : ''}</option>)}
+          </select>
+        </label> : <span>{summaryLabel}</span>}
+      </header>
+      <MetricSummary label={summaryLabel} items={[
+        { label: 'Net cash flow', value: signedMoney(net, currency), flow: Math.sign(net) },
+        { label: 'Operating income', value: money(totals.income, currency) },
+        { label: 'Operating expenses', value: money(totals.expense, currency) },
+      ]} />
     </section>}
-    {!quarterly && <Recommendations stats={stats} currency={company.currency} refreshing={refreshing} showOnOpen={section === 'insights'} />}
+    <section className="analytics-grid" aria-label="Cash flow charts" aria-busy={quarterRequest.loading || refreshing}>
+      <Trends trend={rows} currency={currency} range={quarterly ? quarterCount : months} onRangeChange={quarterly ? setQuarterCount : setMonths} quarterly={quarterly} />
+      {quarterly && !quarter ? <section className="panel panel-padding">
+        {quarterRequest.error ? <><ErrorBox>{quarterRequest.error}</ErrorBox><Button label="Retry quarterly analytics" onClick={() => setRetry((value) => value + 1)} /></> :
+          <p role="status">Loading quarterly analytics…</p>}
+      </section> : <Categories values={quarter?.categories ?? stats.categories} total={totals.expense} period={quarterPeriod} currency={currency} bar={chart === 'bar'}
+        controls={<SegmentedControl label="Category chart style" value={chart} onChange={setChart} size="sm">
+          <SegmentedControlItem value="donut" label="Donut" /><SegmentedControlItem value="bar" label="Bar" />
+        </SegmentedControl>} />}
+    </section>
+    {rows.length > 0 && <section className="analytics-details" aria-label="Analytics details">
+      <ViewTabs label="Analytics details" value={quarterly && view === 'insights' ? 'cash-flow' : view} onChange={setView} views={[
+        { key: 'cash-flow', label: 'Cash flow table', content: <CashFlowTable {...{ rows, quarterly, currency }} current={stats.current.month} /> },
+        { key: 'movement', label: 'Cash movement', content: movements?.length ? <TransactionBreakdown rows={movements}
+          currency={currency} title="Cash movement by category" description={quarter ? `${quarterPeriod} · ${dateLabel(quarter.start)} to ${dateLabel(quarter.end)}` : 'All recorded transactions'} /> :
+          <Empty title="No cash movements in this period" /> },
+        ...(!quarterly ? [{ key: 'insights', label: 'Insights', content: <Recommendations stats={stats} currency={currency} refreshing={refreshing} showOnOpen={section === 'insights'} /> }] : []),
+      ]} />
+    </section>}
   </>;
 }
 
@@ -74,18 +127,18 @@ export function Runway({ stats, statsError, company, section, version, canEdit, 
   const selected = runwayScreens.some(({ id }) => id === section) ? section : 'estimate';
   const suggestedCost = section?.startsWith('cost/') && /^-?[0-9]+(?:\.[0-9]{1,2})?$/.test(section.slice(5)) ? section.slice(5) : '';
   let content;
-  if (selected !== 'estimate') content = <Planning {...{ company, version, canEdit, changed, notice }} />;
+  if (selected !== 'estimate') content = <Planning key={selected} {...{ company, version, canEdit, changed, notice, selected }} />;
   else if (statsError) content = <div className="panel panel-padding">
-    <ErrorBox>{statsError}</ErrorBox><button type="button" className="button secondary" onClick={changed}>Retry estimate</button>
+    <ErrorBox>{statsError}</ErrorBox><Button label="Retry estimate" onClick={changed} />
   </div>;
   else if (stats) content = <RunwayEstimate {...{ stats, company, suggestedCost }} />;
   else content = <div className="panel"><Empty title="Loading runway estimate…" /></div>;
   return <>
-    <PageTitle title="Runway forecast" description="See how long cash will last, plan upcoming payments, and test decisions.">
-      <a className="button secondary" href="#settings=cash"><SlidersHorizontal size={16} /> Cash settings</a>
+    <PageTitle title="Runway forecast" description="See how long cash may last and compare ways to extend it.">
+      <Button label="Cash settings" href="#settings=cash" icon={<SlidersHorizontal size={16} aria-hidden="true" />} />
     </PageTitle>
     <RunwayNavigation selected={selected} />
-    {content}
+    <section className="runway-view-content" aria-label={runwayScreens.find(({ id }) => id === selected).name}>{content}</section>
   </>;
 }
 
@@ -99,30 +152,17 @@ function RunwayEstimate({ stats, company, suggestedCost }) {
     ? projected === null ? 'No runway estimate to compare with this threshold.' : 'The runway alert threshold applies when projected expenses exceed income.'
     : gap === 0 ? 'Projected runway is at the alert threshold.' : `${Math.abs(gap).toFixed(1)} months ${gap < 0 ? 'below' : 'above'} the alert threshold.`;
   return <>
-    <section className="panel forecast-summary">
-      <span className="feature-icon orange"><Hourglass size={22} /></span>
-      <div>
-        <h2>{runwayLabel(forecast)}</h2>
-        {projected === null ? <p>Record an operating transaction to start forecasting.</p> : <ProjectedMonthlyCash net={forecast.net} currency={currency} />}
-        {forecast.months !== null && <p>{forecast.depletion ? `Estimated cash depletion on ${depletionLabel(forecast)}.` : 'Projected depletion is more than 100 years away.'}</p>}
-      </div>
-      <div className="forecast-cash">
-        <dl><div><dt>Estimated cash on hand</dt><dd data-flow={Math.sign(cash.balance)}>{money(cash.balance, currency)}</dd></div></dl>
-        <small>{cash.reconciledAsOf ? `Closing balance dated ${dateLabel(cash.reconciledAsOf)}` : 'Closing balance unconfirmed'}</small>
-        {stats.bankPending > 0 && <a className="text-link" href="#transactions">Review pending bank transactions</a>}
-      </div>
-    </section>
-    <div className="forecast-details">
-      <section className="panel explanatory">
-        <h2>Projected monthly cash flow</h2>
-        {forecast.provisional && <p>Early estimate based on the current month’s operating pace.</p>}
-        {projected === null ? <p>Waiting for operating transactions.</p> : <dl>
-          <div><dt>Income</dt><dd>{money(forecast.income, currency)}</dd></div>
-          <div><dt>Expenses</dt><dd>{money(forecast.expense, currency)}</dd></div>
-          <div><dt>{cashFlowLabel(projected)}</dt><dd data-flow={Math.sign(projected)}>{signedMoney(projected, currency)}</dd></div>
-        </dl>}
-      </section>
-      <section className="panel explanatory">
+    <section className="dashboard-top runway-estimate-top" aria-label="Cash runway and alert threshold">
+      <Card className="runway-banner" padding={0}>
+        <section className="runway-content" aria-labelledby="runway-estimate-value">
+          <header className="runway-label"><span className="runway-icon"><Hourglass size={15} aria-hidden="true" /></span><h2 id="runway-estimate-value">Estimated cash runway</h2></header>
+          <strong className="runway-value">{forecast.months === null ? runwayLabel(forecast) : <>{forecast.months.toFixed(1)} <span>months</span></>}</strong>
+          {projected === null ? <p>Record an operating transaction to start forecasting.</p> :
+            <p>{forecast.months !== null ? `Estimated depletion: ${depletionLabel(forecast)}` : projectedMonthlyCashLabel(projected, currency)}</p>}
+          {stats.bankPending > 0 && <Button className="runway-button" label="Review pending bank transactions" size="sm" href="#transactions=bank" />}
+        </section>
+      </Card>
+      <Card className="panel explanatory runway-threshold" padding={0}>
         <h2>{target}-month alert threshold</h2>
         <p>{thresholdText}</p>
         {gap !== null && <div className="threshold-graphic" data-risk={gap < 0} aria-hidden="true">
@@ -132,22 +172,44 @@ function RunwayEstimate({ stats, company, suggestedCost }) {
           </div>
           <div className="threshold-legend"><span><i />Projected runway</span><span><i />Alert threshold</span></div>
         </div>}
-        <Forward href="#settings">View threshold settings</Forward>
-      </section>
-    </div>
-    <div className="scenario-grid">{stats.scenarios.map((scenario) => <section className={`panel scenario ${scenario.change === 0 ? 'scenario-base' : ''}`} key={scenario.change}>
-      <h2>{scenario.change === 0 ? 'Current plan' : scenario.change > 0 ? 'Higher costs' : 'Reduced costs'}</h2>
-      <p>{scenario.change > 0 ? '+15% expenses' : scenario.change < 0 ? '−15% expenses' : 'Recent spending and income'}</p>
-      <strong className="scenario-status">{runwayLabel(scenario)}</strong>
-      <ProjectedMonthlyCash net={scenario.net} currency={currency} />
-      <dl><div><dt>Estimated depletion</dt><dd>{depletionLabel(scenario)}</dd></div></dl>
-    </section>)}</div>
-    {forecast.net !== null && <CustomScenario key={suggestedCost} stats={stats} currency={currency} initialCost={suggestedCost} />}
-    {current.net > 0 && <section className="panel explanatory burn-breakdown">
-      <h2>What drove this month’s cash burn</h2>
+        <Button label="Threshold settings" size="sm" variant="ghost" href="#settings" />
+      </Card>
+    </section>
+    <section className="snapshot" aria-label="Forecast inputs">
+      <header className="snapshot-heading"><h2>Forecast inputs</h2>{forecast.provisional && <span>Based on this month’s pace</span>}</header>
+      <MetricSummary label="Cash balance and projected monthly activity" items={[
+        { label: 'Estimated cash on hand', value: money(cash.balance, currency), flow: Math.sign(cash.balance),
+          hint: cash.reconciledAsOf ? `Closing balance dated ${dateLabel(cash.reconciledAsOf)}` : 'Closing balance unconfirmed' },
+        { label: 'Projected monthly income', value: projected === null ? '—' : money(forecast.income, currency) },
+        { label: 'Projected monthly expenses', value: projected === null ? '—' : money(forecast.expense, currency) },
+        { label: 'Projected net cash flow', value: projected === null ? '—' : signedMoney(projected, currency),
+          flow: projected === null ? undefined : Math.sign(projected), hint: projected === null ? undefined : cashFlowLabel(projected) },
+      ]} />
+    </section>
+    {forecast.net !== null && <section className="runway-scenarios-grid" aria-label="Scenario planning">
+      <Card className="panel runway-comparison" padding={0}>
+        <header className="panel-heading"><div><h2>Compare costs</h2><p>See how a 15% change in expenses affects runway.</p></div></header>
+        <Table aria-label="Cost scenario comparison" density="compact">
+          <thead><tr><th scope="col">Scenario</th><th scope="col" className="numeric">Runway</th></tr></thead>
+          <tbody>{stats.scenarios.map((scenario) => <tr key={scenario.change} data-baseline={scenario.change === 0 || undefined}>
+            <th scope="row">{scenario.change === 0 ? 'Current plan' : scenario.change > 0 ? 'Higher costs' : 'Reduced costs'}
+              <small className="table-note">{scenario.change > 0 ? '+15% expenses' : scenario.change < 0 ? '−15% expenses' : 'Recent operating pace'}</small>
+              <small className="table-note">Depletion: {depletionLabel(scenario)}</small>
+            </th>
+            <td className="numeric"><strong>{runwayLabel(scenario)}</strong><small className="table-note">
+              {scenario.net === null ? 'Cash flow unavailable' : projectedMonthlyCashLabel(-scenario.net, currency)}
+            </small></td>
+          </tr>)}</tbody>
+        </Table>
+        <footer><Button label="Open saved scenarios" size="sm" variant="ghost" href="#runway=scenarios" /></footer>
+      </Card>
+      <CustomScenario key={suggestedCost} stats={stats} currency={currency} initialCost={suggestedCost} />
+    </section>}
+    {current.net > 0 && <details className="panel explanatory runway-burn-details">
+      <summary>What drove this month’s cash burn</summary>
       <p>{money(current.expense, currency)} in expenses and {money(current.income, currency)} in income resulted in <b data-flow="-1">{signedMoney(-current.net, currency)}</b> in net cash flow this month.</p>
       <dl>{categories.map(({ name, cents }) => <div key={name}><dt>{name}</dt><dd>{money(cents, currency)}</dd></div>)}</dl>
-    </section>}
+    </details>}
   </>;
 }
 
@@ -167,7 +229,7 @@ function CustomScenario({ stats, currency, initialCost }) {
     expense: Math.max(0, stats.forecast.expense + Math.round(expenseChange * 100)),
     income: Math.round(stats.forecast.income * ((100 + revenueChange) / 100)),
   }, new Date(stats.asOf)) : null;
-  return <section ref={scenarioSection} className="panel explanatory burn-breakdown">
+  return <section ref={scenarioSection} className="panel explanatory runway-custom">
     <h2>Custom scenario</h2>
     <p>Model a monthly cost such as a new hire, a change in revenue, or both.</p>
     <div className="form-stack scenario-inputs"><div className="form-row">
@@ -186,15 +248,27 @@ function CustomScenario({ stats, currency, initialCost }) {
 }
 
 export function Alerts({ stats, company }) {
+  const waiting = stats.forecast.status === 'insufficient';
   return <>
     <PageTitle title="Alerts" description="Review changes that may affect your cash runway.">
-      <a className="button secondary" href="#settings"><SlidersHorizontal size={16} /> Alert settings</a>
+      <Button label="Alert settings" href="#settings" icon={<SlidersHorizontal size={16} aria-hidden="true" />} />
     </PageTitle>
-    <section className="panel alert-panel">
-      <div className="panel-heading"><div><h2>Active alerts</h2><p>Runway threshold of {company.threshold} months</p></div><Bell size={20} /></div>
-      {stats.alerts.length ? stats.alerts.map((alert) => <article className="alert-row" key={alert.id}><span className={`feature-icon ${alert.level === 'critical' ? 'orange' : 'purple'}`}><AlertTriangle size={20} /></span><div><h3>{alert.title}</h3><p>{alert.message}</p></div><Forward href={alert.id === 'runway' ? '#runway' : '#analytics'}>Review</Forward></article>) :
-        <Empty title={stats.forecast.status === 'insufficient' ? 'Waiting for forecast data' : 'No active alerts'}>{stats.forecast.status === 'insufficient' ? 'Record operating transactions to start calculating runway alerts.' : 'Runway and spending are within the alert limits.'}</Empty>}
-    </section>
+    <div className="alert-inbox">
+      <MetricSummary label="Alert summary" items={[
+        { label: 'Active alerts', value: stats.alerts.length },
+        { label: 'Runway threshold', value: `${company.threshold} ${company.threshold === 1 ? 'month' : 'months'}` },
+      ]} />
+      <Card className="panel alert-panel" padding={0}>
+        {stats.alerts.length ? <ul className="alert-list">{stats.alerts.map((alert) => <li className="alert-row" key={alert.id}>
+          <span className={`feature-icon ${alert.level === 'critical' ? 'orange' : 'purple'}`} aria-hidden="true"><AlertTriangle size={18} /></span>
+          <div><small>{alert.level === 'critical' ? 'Critical' : 'Warning'}</small><h2>{alert.title}</h2><p>{alert.message}</p></div>
+          <Button size="sm" variant="secondary" href={alert.id === 'runway' ? '#runway' : '#analytics'}
+            label={alert.id === 'runway' ? 'View runway' : 'View spending'} />
+        </li>)}</ul> : <Empty title={waiting ? 'Waiting for forecast data' : 'No active alerts'}>
+          {waiting ? 'Record operating transactions to start calculating runway alerts.' : 'Runway and spending are within the alert limits.'}
+        </Empty>}
+      </Card>
+    </div>
   </>;
 }
 

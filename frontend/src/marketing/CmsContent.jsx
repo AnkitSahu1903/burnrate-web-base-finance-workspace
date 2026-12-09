@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChartNoAxesCombined, Clock3, FileText, Link2, LockKeyhole, Users, Wallet, X } from 'lucide-react';
+import { ChartNoAxesCombined, ChevronDown, Clock3, FileText, Link2, LockKeyhole, Users, Wallet, X } from 'lucide-react';
 import { DesignText, useDesign } from './VisualDesign.jsx';
 import { assetUrl, inWindow } from '../../../shared/cms.js';
 import { api } from '../api.js';
@@ -89,7 +89,9 @@ export function SiteNavigation({ items, path }) {
   const { mark } = useDesign();
   return items.filter(({ enabled }) => enabled).map((item, index) => {
     const children = item.children?.filter(({ enabled }) => enabled) ?? [];
-    return children.length ? <details className="cms-nav-group" key={`${item.href}:${index}`}><summary {...mark(`nav.header.${item.index}`, { inline: true })}>{item.label}</summary>
+    return children.length ? <details className="cms-nav-group" key={`${item.href}:${index}`} data-current={path === item.href || children.some(({ href }) => href === path) || undefined}><summary>
+      <span {...mark(`nav.header.${item.index}`, { inline: true })}>{item.label}</span><ChevronDown size={14} aria-hidden="true" />
+    </summary>
       <div><a href={item.href} aria-current={path === item.href ? 'page' : undefined}>{item.label}</a>
         {children.map(({ href, label, index: child }, childIndex) => <a key={`${href}:${childIndex}`} {...mark(`nav.header.${item.index}.${child}`, { inline: true })} href={href} aria-current={path === href ? 'page' : undefined}>{label}</a>)}</div></details>
       : <a key={`${item.href}:${index}`} {...mark(`nav.header.${item.index}`, { inline: true })} href={item.href} aria-current={path === item.href ? 'page' : undefined}>{item.label}</a>;

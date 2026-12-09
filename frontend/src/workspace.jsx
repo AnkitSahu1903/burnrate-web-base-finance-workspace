@@ -11,7 +11,7 @@ import { Reports } from './reports.jsx';
 import { Profile } from './profile.jsx';
 import { EntryModal, ImportModal, TransactionBreakdown, Transactions } from './transactions.jsx';
 import { BankImportModal } from './bank-review.jsx';
-import { AccountTabs, Avatar, Brand, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
+import { AccountTabs, Avatar, Brand, Empty, ErrorBox, Modal, PageTitle, useNavigationDrawer } from './ui.jsx';
 import { native } from './native.js';
 import { WorkspaceList, workspaceHref } from './workspaces.jsx';
 import './planning.css';
@@ -39,12 +39,12 @@ function Navigation({ items, route, onNavigate, allowed, features }) {
   });
 }
 
-function Sidebar({ company, route, mobile, setMobile, allowed, features, workspaces, addWorkspace }) {
+function Sidebar({ company, route, mobile, setMobile, allowed, features, workspaces, addWorkspace, sidebarRef }) {
   const close = () => setMobile(false);
   return <>
-    {mobile && <button className="mobile-overlay" onClick={() => setMobile(false)} aria-label="Close navigation" />}
-    <aside className={`sidebar ${mobile ? 'sidebar-open' : ''}`}>
-      <div className="side-head"><a href="#overview" onClick={() => setMobile(false)} aria-label="BurnRate overview"><Brand /></a><button className="icon-button close-sidebar" onClick={() => setMobile(false)} aria-label="Close navigation"><X size={20} /></button></div>
+    {mobile && <button type="button" className="mobile-overlay" onClick={close} aria-label="Close navigation" tabIndex={-1} />}
+    <aside id="workspace-sidebar" ref={sidebarRef} className={`sidebar ${mobile ? 'sidebar-open' : ''}`}>
+      <div className="side-head"><a href="#overview" onClick={close} aria-label="BurnRate overview"><Brand /></a><button type="button" className="icon-button close-sidebar" onClick={close} aria-label="Close navigation" data-close-navigation><X size={20} /></button></div>
       {workspaces && (workspaces.canCreate || workspaces.items.length > 1 || company.billingSlot && workspaces.items.length > 0) ?
         <details className="workspace-picker">
           <summary className="workspace-card">
@@ -63,7 +63,7 @@ function Sidebar({ company, route, mobile, setMobile, allowed, features, workspa
         <p>Workspace</p>
         <Navigation items={['overview', 'transactions', 'analytics', 'runway']} {...{ route, allowed, features }} onNavigate={close} />
         <p>Management</p>
-        <Navigation items={native || company.demo ? ['reports', 'settings'] : ['reports', 'workspaces', 'billing', 'settings']}
+        <Navigation items={native || company.demo ? ['reports', 'alerts', 'settings'] : ['reports', 'alerts', 'workspaces', 'billing', 'settings']}
           {...{ route, allowed, features }} onNavigate={close} />
       </nav>
       {company.demo && <div className="feedback">
@@ -73,7 +73,7 @@ function Sidebar({ company, route, mobile, setMobile, allowed, features, workspa
   </>;
 }
 
-function Header({ route, user, company, count, logout, setMobile, showAlerts }) {
+function Header({ route, user, company, count, logout, mobile, setMobile, showAlerts, menuTrigger }) {
   const menu = useRef(null);
   useEffect(() => {
     const dismiss = (event) => { if (!menu.current?.contains(event.target)) menu.current?.removeAttribute('open'); };
@@ -84,7 +84,7 @@ function Header({ route, user, company, count, logout, setMobile, showAlerts }) 
   }, []);
   const close = () => menu.current?.removeAttribute('open');
   return <header className="topbar">
-    <div className="breadcrumb"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobile(true)}><Menu size={23} /></button>
+    <div className="breadcrumb"><button ref={menuTrigger} type="button" className="icon-button mobile-menu" aria-label="Open navigation" aria-controls="workspace-sidebar" aria-expanded={mobile} onClick={() => setMobile(true)}><Menu size={23} /></button>
       {route === 'billing' ? <a href="#profile">Profile</a> : <a href="#overview">Workspace</a>}
       <ChevronRight size={14} /><strong>{workspacePages[route].label}</strong></div>
     <div className="top-actions">
@@ -106,10 +106,11 @@ function Header({ route, user, company, count, logout, setMobile, showAlerts }) 
   </header>;
 }
 
-export default function Workspace({ route: requestedRoute, token, session, replace, logout, options, requestedPlan, clearTrial }) {
+export default function Workspace({ route: requestedRoute, token, session, replace, logout, options, accountError, requestedPlan, clearTrial }) {
   const { user, company } = session;
   const [months, setMonths] = useState(6);
   const [mobile, setMobile] = useState(false);
+  const drawer = useNavigationDrawer(mobile, setMobile);
   const [modal, setModal] = useState(null);
   const [toast, setToast] = useState('');
   const [billingVersion, setBillingVersion] = useState(0);
@@ -136,14 +137,14 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   const existing = requestedPlan && billing && allowed && (!billing.manageable ||
     (subscription?.accessPlan === requestedPlan.plan && subscription?.cycle === requestedPlan.cycle));
   const accountPage = ['profile', 'billing', 'workspaces'].includes(requestedRoute);
-  const waitingForBilling = !accountPage && !requestedPlan && managed && billingRequest.loading && !billing;
+  const pendingAccess = !accountPage && !requestedPlan && managed && !billing;
   const route = requestedPlan ? existing ? 'overview' : 'billing' :
-    (!allowed && !accountPage && !waitingForBilling) || (company.demo && requestedRoute === 'billing') ? 'profile' :
+    (!allowed && !accountPage && !pendingAccess) || (company.demo && requestedRoute === 'billing') ? 'profile' :
       Object.hasOwn(workspacePages, requestedRoute) && !(native && requestedRoute === 'workspaces') ? requestedRoute : 'overview';
   const lockedRoute = allowed && growthPages.includes(route) && !features.growth;
   const showWorkspaceData = allowed && !lockedRoute && !['billing', 'profile', 'workspaces'].includes(route);
   const [version, changed] = useLedgerRefresh(showWorkspaceData);
-  const stats = useData(showWorkspaceData ? `/analytics?months=${months}` : null, `${version}:${features.growth}`);
+  const stats = useData(showWorkspaceData ? `/analytics?months=${months}` : null, `${version}:${features.growth}`, { keepPreviousData: true });
   const canEdit = allowed && user.role !== 'viewer';
 
   useEffect(() => {
@@ -153,8 +154,8 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   }, [existing]);
 
   useEffect(() => {
-    if (billingRequest.status === 401) void logout();
-  }, [billingRequest.status]);
+    if (billingRequest.status === 401 || stats.status === 401) void logout();
+  }, [billingRequest.status, stats.status]);
 
   useEffect(() => {
     if (company.demo) return;
@@ -204,12 +205,19 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     return () => clearTimeout(timer);
   }, [toast]);
 
-  useEffect(() => { window.scrollTo(0, 0); }, [route]);
+  useEffect(() => {
+    document.title = `${workspacePages[route].label} | BurnRate`;
+    window.scrollTo(0, 0);
+  }, [route]);
+  useEffect(() => { setModal(null); setUpgradeFeature(null); setMobile(false); }, [requestedRoute, token]);
   const complete = (message) => { setModal(null); changed(); setToast(message); };
-  const profile = <Profile session={session} billing={billing} workspacePaused={Boolean(billing && !allowed)} replace={replace} notice={setToast}
+  const profile = <Profile session={session} billing={billing} billingError={billingRequest.error} workspacePaused={Boolean(billing && !allowed)} replace={replace} notice={setToast}
     googleEnabled={!native && options.googleEnabled} result={requestedRoute === 'profile' ? token : undefined} embedded={route === 'settings'} />;
   let content;
-  if (waitingForBilling) content = <Empty title="Loading workspace…" />;
+  if (pendingAccess) content = billingRequest.error ? <div className="panel panel-padding">
+    <ErrorBox>{billingRequest.error}</ErrorBox>
+    <button type="button" className="button secondary" onClick={refreshBilling}>Retry billing status</button>
+  </div> : <Empty title="Loading workspace…" />;
   else if (route === 'billing' && native) content = billingRequest.error ? <div className="panel panel-padding"><ErrorBox>{billingRequest.error}</ErrorBox>
     <button type="button" className="button secondary" onClick={refreshBilling}>Retry</button></div> :
     billing ? <><PageTitle title="Plan and Billing" /><AccountTabs active="billing" />
@@ -221,7 +229,7 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     replace={replace} suggestedPlan={!token && isPlanUpgrade(subscription?.accessPlan, requestedPlan?.plan) ? requestedPlan.plan : null} />;
   else if (route === 'workspaces') content = <WorkspaceList {...{ company, workspaces, billing, isOwner, allowed, addWorkspace }} refresh={refreshBilling} />;
   else if (lockedRoute) content = <div className="panel panel-padding"><Empty title={workspacePages[route].label}>Included with Growth and Team.</Empty></div>;
-  else if (route === 'transactions') content = <Transactions key={token ?? 'ledger'} token={token} company={company} version={version} canEdit={canEdit} open={setModal} activity={features.team} showUpgrade={showUpgrade} />;
+  else if (route === 'transactions') content = <Transactions key={token ?? 'ledger'} token={token} company={company} version={version} retry={changed} canEdit={canEdit} open={setModal} multiCurrency={features.multiCurrency} activity={features.team} showUpgrade={showUpgrade} />;
   else if (route === 'reports') content = <Reports company={company} version={version} passwordProtection={features.team} showUpgrade={showUpgrade} />;
   else if (route === 'settings') content = <Settings section={token} session={session} cash={stats.data?.cash} cashError={stats.error}
     replace={replace} refreshed={changed} notice={setToast} features={features} showUpgrade={showUpgrade} profile={profile} />;
@@ -238,10 +246,11 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   }
   const count = stats.data?.alerts?.length ?? 0;
   return <div className="app-shell">
-    <Sidebar {...{ company, route, mobile, setMobile, allowed, features, addWorkspace }} workspaces={subscription?.access ? workspaces.data : null} />
-    <div className="workspace-main">
-      <Header {...{ route, user, company, count, logout, setMobile }} showAlerts={allowed} />
+    <Sidebar {...{ company, route, mobile, setMobile, allowed, features, addWorkspace }} sidebarRef={drawer.sidebar} workspaces={subscription?.access ? workspaces.data : null} />
+    <div className="workspace-main" inert={mobile}>
+      <Header {...{ route, user, company, count, logout, mobile, setMobile }} menuTrigger={drawer.trigger} showAlerts={allowed} />
       <main className="content route-content" id="main-content" key={route}>
+        <ErrorBox>{accountError}</ErrorBox>
         <div className="workspace-greeting">
           <span className="workspace-icon" aria-hidden="true"><Building2 size={21} /></span>
           <div>

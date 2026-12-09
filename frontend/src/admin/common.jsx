@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, CircleCheck, LoaderCircle } from 'lucide-react';
+import { Button } from '@astryxdesign/core/Button';
+import { Table as AstryxTable } from '@astryxdesign/core/Table';
 import { api, money } from '../api.js';
 import { Empty, ErrorBox, Modal } from '../ui.jsx';
 import { useAdminCache, useAdminData } from './data.jsx';
@@ -42,20 +44,24 @@ export function Panel({ title, subtitle, action, children, className = '' }) {
   </section>;
 }
 
-export function Table({ headers, children, empty = 'No records match these filters.' }) {
-  return children?.length ? <div className="ops-table-scroll" tabIndex="0" aria-label="Scrollable table">
-    <table className="ops-table"><thead><tr>{headers.map((name) => <th scope="col" key={name}>{name}</th>)}</tr></thead><tbody>{children}</tbody></table>
-  </div> : <Empty title={empty} />;
+export function Table({ headers, children, empty = 'No records match these filters.', label = 'Results', className = '' }) {
+  return children?.length ? <AstryxTable className={`ops-table ${className}`} aria-label={label} density="compact" hasHover>
+    <thead><tr>{headers.map((header) => {
+      const { name, className } = typeof header === 'string' ? { name: header } : header;
+      return <th scope="col" key={name} className={className}>{name}</th>;
+    })}</tr></thead>
+    <tbody>{children}</tbody>
+  </AstryxTable> : <Empty title={empty} />;
 }
 
 export function Pagination({ data, setPage }) {
   const first = (data.page - 1) * data.size + 1;
   const last = Math.min(data.page * data.size, data.total);
   if (!data.total || data.total <= data.size) return null;
-  return <div className="ops-pagination"><small>{first}–{last} of {number(data.total)}</small>
-    <div><button type="button" className="icon-button" onClick={() => setPage(data.page - 1)} disabled={data.page === 1} aria-label="Previous page"><ChevronLeft size={17} /></button>
-      <button type="button" className="icon-button" onClick={() => setPage(data.page + 1)} disabled={last >= data.total} aria-label="Next page"><ChevronRight size={17} /></button></div>
-  </div>;
+  return <nav className="ops-pagination" aria-label="Result pages"><small>{first}–{last} of {number(data.total)}</small>
+    <div><Button label="Previous page" size="sm" variant="ghost" isIconOnly isDisabled={data.page === 1} onClick={() => setPage(data.page - 1)} icon={<ChevronLeft size={17} aria-hidden="true" />} />
+      <Button label="Next page" size="sm" variant="ghost" isIconOnly isDisabled={last >= data.total} onClick={() => setPage(data.page + 1)} icon={<ChevronRight size={17} aria-hidden="true" />} /></div>
+  </nav>;
 }
 
 export function Select({ label, value, onChange, children }) {
@@ -99,11 +105,11 @@ export function ReasonModal({ action, close, completed }) {
   </Modal>;
 }
 
-export function useAdminPage(path) {
+export function useAdminPage(path, options) {
   const [revision, setRevision] = useState(0);
   const [action, setAction] = useState(null);
   const [message, setMessage] = useState('');
-  const status = useAdminData(path, revision);
+  const status = useAdminData(path, revision, options);
   const cache = useAdminCache();
   const refresh = () => { if (path) cache.invalidate(path); setRevision((current) => current + 1); };
   return { ...status, refresh, action, setAction, message, note: setMessage, completed: (value) => {

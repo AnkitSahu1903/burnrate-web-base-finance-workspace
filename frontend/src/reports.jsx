@@ -1,16 +1,22 @@
-import { ArrowDownLeft, ArrowDownToLine, ArrowUpRight, CalendarDays, FileSpreadsheet, FileText, Layers } from 'lucide-react';
+import { ArrowDownToLine, FileSpreadsheet, FileText } from 'lucide-react';
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { useEffect, useRef, useState } from 'react';
 import { monthStart } from '../../shared/finance.js';
-import { reportScopes } from '../../shared/report-scopes.js';
 import { apiResponse, dateLabel, money, useData } from './api.js';
 import { native, shareNativeFile } from './native.js';
 import { ErrorBox, PageTitle } from './ui.jsx';
 
 const scopeOptions = [
-  { key: 'all', Icon: Layers, color: 'purple', description: 'Income, expenses, cash balance, and runway' },
-  { key: 'income', Icon: ArrowDownLeft, color: 'green', description: 'All credits, including sales and funding' },
-  { key: 'expense', Icon: ArrowUpRight, color: 'purple', description: 'All recorded debits' },
+  { key: 'all', label: 'All', previewLabel: 'All transactions', description: 'Income, expenses, cash balance, and runway.' },
+  { key: 'income', label: 'Credits', previewLabel: 'Credits only', description: 'All credits, including sales and funding.' },
+  { key: 'expense', label: 'Debits', previewLabel: 'Debits only', description: 'All recorded debits.' },
 ];
+const reportContentType = {
+  pdf: 'application/pdf',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
 
 function previewReport(history, months, scope) {
   if (!history) return null;
@@ -43,7 +49,8 @@ export function Reports({ company, version, passwordProtection = true, showUpgra
   const maxMonths = history?.maxMonths ?? 0;
   const months = duration === 'all' || !maxMonths ? 'all' : String(Math.min(duration ?? 3, maxMonths));
   const preview = previewReport(history, months, scope);
-  const canDownload = !loading && preview && (scope === 'all' || preview.count > 0) && !busy;
+  const canDownload = Boolean(!loading && preview && (scope === 'all' || preview.count > 0));
+  const selectedScope = scopeOptions.find(({ key }) => key === scope);
 
   useEffect(() => () => pendingDownload.current?.abort(), []);
 
@@ -64,7 +71,9 @@ export function Reports({ company, version, passwordProtection = true, showUpgra
         throw new Error(data?.message || 'Could not download the report.');
       }
       const password = res.headers.get('X-Report-Password');
-      if (encrypted && (!/^[A-Za-z0-9]{8}$/.test(password || '') || !res.headers.get('content-type')?.startsWith('application/pdf'))) {
+      const contentType = res.headers.get('content-type')?.split(';')[0].trim();
+      if (contentType !== reportContentType[format]) throw new Error('The server returned an unexpected report format. Try again.');
+      if (encrypted && !/^[A-Za-z0-9]{8}$/.test(password || '')) {
         throw new Error('Could not download a password-protected PDF. Try again.');
       }
       const filename = res.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] || `burnrate-financial-report.${format}`;
@@ -92,88 +101,80 @@ export function Reports({ company, version, passwordProtection = true, showUpgra
   }
 
   return <>
-    <PageTitle title="Reports" description="Choose a period and transaction type, then download a PDF or Excel report." />
-    <div className="reports-layout">
-      <section className="panel report-card" aria-labelledby="report-filters-title">
-        <h2 id="report-filters-title">Report filters</h2>
-        <div className="report-period">
-          <span className="feature-icon purple" aria-hidden="true"><CalendarDays size={21} /></span>
-          <div>
-            <label htmlFor="report-duration">Reporting period</label>
-            <p id="report-history">
-              {loading && 'Checking transaction history…'}
-              {!loading && history?.firstDate && <>Records start on <time dateTime={history.firstDate}>{dateLabel(history.firstDate)}</time>.</>}
-              {!loading && history && !maxMonths && 'There are no recorded transactions yet.'}
-            </p>
-          </div>
-          <select id="report-duration" aria-describedby="report-history" value={months} onChange={(event) => setDuration(event.target.value)} disabled={loading || !maxMonths || Boolean(busy)}>
-            {Array.from({ length: maxMonths }, (_, index) => index + 1).map((count) => (
-              <option key={count} value={count}>{count === 1 ? 'This month' : `Last ${count} months`}</option>
-            ))}
-            <option value="all">All history</option>
-          </select>
-        </div>
-        {historyError && <div className="report-history-error">
-          <ErrorBox>{historyError}</ErrorBox>
-          <button type="button" className="button secondary" onClick={() => setRetry((value) => value + 1)}>Retry</button>
-        </div>}
-        <fieldset className="report-scope" disabled={Boolean(busy)}>
-          <legend>Transactions to include</legend>
-          <div className="report-scope-options">
-            {scopeOptions.map(({ key, Icon, color, description }) => <label key={key} className="report-scope-option">
-              <span className={`feature-icon ${color}`} aria-hidden="true"><Icon size={18} /></span>
-              <input type="radio" name="report-scope" value={key} checked={scope === key} onChange={() => setScope(key)} />
-              <span className="report-scope-copy"><strong>{reportScopes[key]}</strong><span>{description}</span></span>
-            </label>)}
-          </div>
-        </fieldset>
-      </section>
-      <div className="report-output">
+    <PageTitle title="Reports" description="Export your financial records as a PDF or Excel workbook." />
+    <section className="reports-layout" aria-label="Report builder">
+      <Card className="panel report-card" padding={0}>
+        <section aria-labelledby="report-filters-title">
+          <h2 id="report-filters-title">Configure report</h2>
+          <label className="report-field">
+            <span>Reporting period</span>
+            <select aria-describedby="report-history" value={months} onChange={(event) => setDuration(event.target.value)} disabled={loading || !maxMonths || Boolean(busy)}>
+              {Array.from({ length: maxMonths }, (_, index) => index + 1).map((count) => (
+                <option key={count} value={count}>{count === 1 ? 'This month' : `Last ${count} months`}</option>
+              ))}
+              <option value="all">All history</option>
+            </select>
+          </label>
+          <p className="report-help" id="report-history">
+            {loading && 'Checking transaction history…'}
+            {!loading && history?.firstDate && <>Records start on <time dateTime={history.firstDate}>{dateLabel(history.firstDate)}</time>.</>}
+            {!loading && history && !maxMonths && 'There are no recorded transactions yet.'}
+          </p>
+          {historyError && <section className="report-history-error" aria-label="Report history error">
+            <ErrorBox>{historyError}</ErrorBox><Button label="Retry" size="sm" onClick={() => setRetry((value) => value + 1)} />
+          </section>}
+          <section className="report-field" aria-label="Transaction selection">
+            <p className="report-field-label" aria-hidden="true">Transactions to include</p>
+            <SegmentedControl label="Transactions to include" value={scope} onChange={setScope} isDisabled={Boolean(busy)}>
+              {scopeOptions.map(({ key, label }) => <SegmentedControlItem key={key} value={key} label={label} />)}
+            </SegmentedControl>
+            <p className="report-help">{selectedScope.description}</p>
+          </section>
+          <section className="report-security" aria-label="PDF security">
+            {passwordProtection ? <label className="report-protection"><input type="checkbox" checked={encryptPdf} onChange={(event) => setEncryptPdf(event.target.checked)} disabled={Boolean(busy)} /> Password-protect PDF</label> :
+              <Button label="Password-protect PDF" size="sm" variant="ghost" onClick={() => showUpgrade('Password-protect PDF', 'team')} />}
+            <p className="report-help">Applies to PDF downloads.</p>
+          </section>
+        </section>
+      </Card>
+      <Card className="panel report-output" padding={0}>
         <section className="report-preview" aria-labelledby="report-preview-title">
           <h2 id="report-preview-title">Export preview</h2>
-          <div aria-live="polite" aria-busy={loading}>
+          <section aria-live="polite" aria-busy={loading} aria-label="Selected report contents">
             {preview ? <>
-              <p className="report-preview-scope">{reportScopes[scope]}</p>
               <p className="report-coverage">
                 {preview.start && preview.start !== preview.end && <><time dateTime={preview.start}>{dateLabel(preview.start)}</time> to </>}
                 {!preview.start && 'Through '}
-                <time dateTime={preview.end}>{dateLabel(preview.end)}</time>
+                <time dateTime={preview.end}>{dateLabel(preview.end)}</time> · {selectedScope.previewLabel}
               </p>
-              <dl>
-                <div><dt>Matching transactions</dt><dd>{preview.count.toLocaleString()}</dd></div>
+              <dl className="report-preview-metrics">
                 <div><dt>{scope === 'all' ? 'Net cash movement' : 'Total amount'}</dt><dd>{money(preview.cents, company.currency)}</dd></div>
+                <div><dt>Matching transactions</dt><dd>{preview.count.toLocaleString()}</dd></div>
               </dl>
               {!preview.count && maxMonths > 0 && <p className="report-no-matches">
                 {scope === 'all' ? 'No transactions in this period.' : 'No matches. Choose a different period or transaction type.'}
               </p>}
             </> : <p className="report-preview-message">{historyError ? 'Reload transaction history to preview the export.' : 'Loading transaction history…'}</p>}
-          </div>
+          </section>
         </section>
-        <section className="panel report-downloads" aria-labelledby="report-download-title" aria-busy={Boolean(busy)}>
+        <section className="report-downloads" aria-labelledby="report-download-title" aria-busy={Boolean(busy)}>
           <h2 id="report-download-title">Download report</h2>
-          <div className="report-format">
-            <span className="feature-icon purple" aria-hidden="true"><FileText size={19} /></span>
-            <div><h3>PDF</h3><p>For sharing or printing</p></div>
-            <button type="button" className="button primary" disabled={!canDownload} onClick={() => download('pdf')}>
-              <ArrowDownToLine size={16} aria-hidden="true" />{busy === 'pdf' ? 'Preparing PDF…' : 'Download PDF'}
-            </button>
-            {passwordProtection ? <label className="report-protection"><input type="checkbox" checked={encryptPdf} onChange={(event) => setEncryptPdf(event.target.checked)} disabled={Boolean(busy)} /> Password-protect PDF</label> :
-              <button type="button" className="button secondary" onClick={() => showUpgrade('Password-protect PDF', 'team')}>Password-protect PDF</button>}
-          </div>
-          <div className="report-format">
-            <span className="feature-icon green" aria-hidden="true"><FileSpreadsheet size={19} /></span>
-            <div><h3>Excel</h3><p>Editable workbook</p></div>
-            <button type="button" className="button secondary" disabled={!canDownload} onClick={() => download('xlsx')}>
-              <ArrowDownToLine size={16} aria-hidden="true" />{busy === 'xlsx' ? 'Preparing Excel…' : 'Download Excel'}
-            </button>
-          </div>
+          <ul className="report-formats">
+            {[{ key: 'pdf', Icon: FileText, title: 'PDF', help: 'For sharing or printing' },
+              { key: 'xlsx', Icon: FileSpreadsheet, title: 'Excel', help: 'Editable workbook' }].map(({ key, Icon, title, help }) => <li className="report-format" key={key}>
+              <Icon size={19} aria-hidden="true" />
+              <div><h3>{title}</h3><p>{help}</p></div>
+              <Button label={`Download ${title}`} variant={key === 'pdf' ? 'primary' : 'secondary'} isLoading={busy === key}
+                isDisabled={!canDownload || Boolean(busy && busy !== key)} onClick={() => download(key)} icon={<ArrowDownToLine size={15} aria-hidden="true" />} />
+            </li>)}
+          </ul>
           {protectedReport && <div className="report-password" role="status">
             <div><strong>PDF password</strong><p>Enter this password to open {protectedReport.filename}.</p></div>
             <code>{protectedReport.password}</code>
           </div>}
           <ErrorBox>{error}</ErrorBox>
         </section>
-      </div>
-    </div>
+      </Card>
+    </section>
   </>;
 }

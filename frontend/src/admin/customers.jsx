@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { Building2, LockKeyhole, Search, StickyNote } from 'lucide-react';
 import { api } from '../api.js';
 import { ErrorBox, PageTitle } from '../ui.jsx';
@@ -22,15 +25,17 @@ export function Directory({ staff, view }) {
   });
   return <>
     <PageTitle title="Users & workspaces" description="Find a customer, check their plan, or resolve an access issue." />
-    <nav className="ops-directory-views" aria-label="Directory view">
-      {[['', 'All workspaces'], ['organizations', 'Organizations'], ['users', 'Verified users']].map(([key, label]) =>
-        <a key={key} href={adminPath(key ? `customers?view=${key}` : 'customers')} aria-current={(users || organizations ? view : '') === key ? 'page' : undefined}>{label}</a>)}
-    </nav>
+    <TabList aria-label="Directory view" value={users || organizations ? view : 'workspaces'} onChange={() => {}} hasDivider>
+      <Tab value="workspaces" label="All workspaces" href={adminPath('customers')} />
+      <Tab value="organizations" label="Organizations" href={adminPath('customers?view=organizations')} />
+      <Tab value="users" label="Verified users" href={adminPath('customers?view=users')} />
+    </TabList>
     <PageBody page={page}>{(data) => <>
       <Panel title={users ? 'Verified users' : organizations ? 'Organizations' : 'Workspace directory'} subtitle={`${number(data.total)} matching ${users ? 'users' : organizations ? 'organizations' : 'workspaces'}`} action={
         <form className="ops-search" onSubmit={(event) => { event.preventDefault(); setQuery(search.trim()); setIndex(1); }}>
-          <label><Search size={16} /><span className="sr-only">{users ? 'Search verified users' : 'Search workspaces'}</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, email, or ID" /></label>
-          <button className="button secondary" type="submit">Search</button>
+          <TextInput type="search" isLabelHidden label={users ? 'Search verified users' : 'Search workspaces'}
+            value={search} onChange={setSearch} placeholder="Name, email, or ID" startIcon={<Search size={16} aria-hidden="true" />} />
+          <Button type="submit" label="Search" />
         </form>
       }>
         {users ? <Table headers={['Account', 'Workspace', 'Role', 'Access', ...(canSupport ? ['Action'] : [])]}>{data.items.map((item) =>

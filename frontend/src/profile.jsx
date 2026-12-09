@@ -32,7 +32,7 @@ async function preparePhoto(file) {
   }
 }
 
-export function Profile({ session, billing, workspacePaused, replace, notice, googleEnabled, result, embedded }) {
+export function Profile({ session, billing, billingError, workspacePaused, replace, notice, googleEnabled, result, embedded }) {
   const { user, company } = session;
   const [editing, setEditing] = useState(result === 'edit');
   const [emailOpen, setEmailOpen] = useState(false);
@@ -117,7 +117,7 @@ export function Profile({ session, billing, workspacePaused, replace, notice, go
       {!company.demo && <a className="panel settings-card profile-section profile-plan-link" href="#profile=billing">
         <div className="settings-heading"><span className="feature-icon purple"><CreditCard size={20} aria-hidden="true" /></span><h2>Workspace plan</h2>
           <span className="profile-plan-action">Plan and Billing <ArrowRight size={16} aria-hidden="true" /></span></div>
-        {billing ? <PlanDetails subscription={billing.subscription} /> : <p className="plan-empty">Loading plan…</p>}
+        {billing ? <PlanDetails subscription={billing.subscription} /> : <p className="plan-empty">{billingError || 'Loading plan…'}</p>}
       </a>}
       <section className="panel settings-card profile-section">
         <div className="settings-heading"><span className="feature-icon purple"><UserRound size={20} /></span><h2>Personal details</h2></div>

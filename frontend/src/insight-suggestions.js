@@ -47,7 +47,7 @@ function cashInsight(stats, options) {
     key: 'cash', tone: 'risk', title: 'Operating records show a sustained cash shortfall',
     summary: `${format(-totalNet)} operating shortfall over the last three completed months. Review upcoming costs and receipts.`,
     detail: `From ${historicalRange}, expenses exceeded income in ${deficits.length} of ${active.length} months with operating activity. The total operating shortfall was ${format(-totalNet)}. ${forecast.net > 0 && !forecast.provisional ? `Recent records project ${format(forecast.net)} in monthly burn. ` : ''}Check which costs can be delayed or reduced and which receipts are expected next.`,
-    ...plan(canPlan, 'Review upcoming cash commitments', '#runway=scenarios'),
+    ...plan(canPlan, 'Review upcoming cash commitments', '#runway=payments'),
   };
 
   const sustainedSurplus = recentMonths.every(({ net, income, expense }) => net > 0 && income > 0 && expense > 0);

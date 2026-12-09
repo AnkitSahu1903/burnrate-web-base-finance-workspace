@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Activity, Bell, ChevronRight, CircleAlert, CreditCard, FileText, Globe2, House, LayoutDashboard, Link2, LockKeyhole, LogOut, Mail, Megaphone, Menu, Package, PanelLeftClose, PanelLeftOpen, Palette, Search, ScrollText, Settings2, ShieldCheck, Tags, UserRoundPlus, Users, X } from 'lucide-react';
+import { Button } from '@astryxdesign/core/Button';
+import { Activity, Bell, ChevronRight, CircleAlert, CreditCard, FileText, Globe2, House, LayoutDashboard, Link2, LockKeyhole, LogOut, Mail, Megaphone, Menu, Package, PanelLeftClose, PanelLeftOpen, Palette, ReceiptText, Search, ScrollText, Settings2, ShieldCheck, Tags, UserRoundPlus, Users, X } from 'lucide-react';
 import { api } from '../api.js';
-import { Avatar, Brand, ErrorBox, Modal } from '../ui.jsx';
+import { Avatar, Brand, ErrorBox, Modal, useNavigationDrawer } from '../ui.jsx';
 import { AdminLink, adminPath, Wait } from './common.jsx';
 import { AdminDataProvider, useAdminData } from './data.jsx';
 import Overview from './overview.jsx';
@@ -24,6 +25,7 @@ const groups = [
   { label: 'Operations', items: [
     { key: 'customers', label: 'Users & workspaces', Icon: Users, permission: 'directory' },
     { key: 'subscriptions', label: 'Subscriptions', Icon: CreditCard, permission: 'billing' },
+    { key: 'billing', label: 'Payments', Icon: ReceiptText, permission: 'billing' },
     { key: 'leads', label: 'Enquiry inbox', Icon: Mail, permission: 'leads' },
     { key: 'health', label: 'Service health', Icon: CircleAlert, permission: 'incidents' },
   ] },
@@ -53,16 +55,24 @@ const groups = [
 ];
 const shortcuts = [
   { key: 'activity', label: 'Product activity', Icon: Activity, permission: 'activity' },
-  { key: 'billing', label: 'Payments', Icon: CreditCard, permission: 'billing' },
   { key: 'settings', label: 'Feature flags', Icon: Settings2, permission: 'settings' },
 ];
 
 function NavigationSearch({ items, close }) {
   const [query, setQuery] = useState('');
-  const results = items.filter(({ label }) => label.toLowerCase().includes(query.trim().toLowerCase()));
+  const words = query.trim().toLowerCase().split(/\s+/);
+  const results = items.filter(({ key, label }) => words.every((word) => `${label} ${key}`.toLowerCase().includes(word)));
   return <Modal title="Find an admin module" close={close} className="ops-search-modal">
-    <label className="ops-search"><span className="sr-only">Search admin modules</span>
-      <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search" /></label>
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      if (!results.length) return;
+      window.location.assign(adminPath(results[0].key));
+      close();
+    }}>
+      <label className="ops-search"><Search size={17} aria-hidden="true" /><span className="sr-only">Search admin modules</span>
+        <input type="search" autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search modules" /></label>
+    </form>
+    <p className="sr-only" role="status">{results.length} {results.length === 1 ? 'module matches' : 'modules match'}</p>
     <div className="ops-search-results">{results.length ? results.map(({ key, label, Icon }) => <a className="nav-link" key={key} href={adminPath(key)} onClick={close}>
       <Icon size={17} />{label}</a>) : <p>No matching modules</p>}</div>
   </Modal>;
@@ -156,7 +166,7 @@ function Content({ route, staff, navigation, updateStaff }) {
     case 'customers': return first ? <WorkspaceDetails id={first} staff={staff} /> : <Directory staff={staff} view={query.get('view')} />;
     case 'activity': return <ActivityPage staff={staff} />;
     case 'promotions': return first ? <NewPromotion id={first === 'new' ? null : first} /> : <Promotions />;
-    case 'billing': return first && second ? <PaymentDetails kind={first} id={second} staff={staff} /> : <Billing query={query} />;
+    case 'billing': return first && second ? <PaymentDetails kind={first} id={second} staff={staff} query={query} /> : <Billing query={query} />;
     case 'health': return first ? <IncidentDetails id={first} /> : <ServiceHealth initialState={query.get('state') ?? ''} key={route.key} />;
     case 'invitations': return <StaffAccess />;
     case 'leads': return <Leads id={first} query={query} staff={staff} />;
@@ -175,9 +185,22 @@ export default function AdminApp() {
   const [options, setOptions] = useState(null);
   const [route, setRoute] = useState(readSection);
   const [menu, setMenu] = useState(false);
+  const drawer = useNavigationDrawer(menu, setMenu);
   const [collapsed, setCollapsed] = useState(false);
   const [dialog, setDialog] = useState('');
   const [error, setError] = useState('');
+  const signedIn = Boolean(staff);
+  useEffect(() => {
+    if (!signedIn) return;
+    const openSearch = (event) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
+          !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      setDialog((open) => open === 'notifications' ? open : 'search');
+    };
+    window.addEventListener('keydown', openSearch);
+    return () => window.removeEventListener('keydown', openSearch);
+  }, [signedIn]);
   useEffect(() => {
     document.title = 'BurnRate Admin';
     const update = () => { setRoute(readSection()); setMenu(false); window.scrollTo(0, 0); };
@@ -218,10 +241,10 @@ export default function AdminApp() {
   const navigation = [...sideGroups.flatMap(({ items }) => items), ...shortcuts.filter(visible)];
   const active = navigation.find(({ key }) => route.section === key);
   return <AdminDataProvider key={staff.email}><div className={`app-shell ops-shell ${collapsed ? 'ops-sidebar-collapsed' : ''}`}>
-    {menu && <button className="mobile-overlay" aria-label="Close navigation" type="button" onClick={() => setMenu(false)} />}
-    <aside className={`sidebar ops-sidebar ${menu ? 'sidebar-open' : ''}`}>
+    {menu && <button className="mobile-overlay" aria-label="Close navigation" tabIndex={-1} type="button" onClick={() => setMenu(false)} />}
+    <aside id="admin-sidebar" ref={drawer.sidebar} className={`sidebar ops-sidebar ${menu ? 'sidebar-open' : ''}`}>
       <div className="side-head"><a href={adminPath()} onClick={() => setMenu(false)} aria-label="BurnRate admin dashboard"><Brand /></a>
-        <button type="button" className="icon-button ops-mobile-toggle" onClick={() => setMenu(false)} aria-label="Close navigation"><X size={20} /></button></div>
+        <button type="button" className="icon-button ops-mobile-toggle" onClick={() => setMenu(false)} aria-label="Close navigation" data-close-navigation><X size={20} /></button></div>
       <div className="ops-workspace"><span><ShieldCheck size={17} /></span><div><strong>Admin portal</strong><small>{staff.preview ? 'Local preview' : 'Management workspace'}</small></div></div>
       <nav aria-label="Admin navigation">{sideGroups.map(({ label, items }) => <div className="ops-nav-group" key={label}>
         <p>{label}</p>{items.map(({ key, label: itemLabel, Icon, mode }) => <AdminLink to={key} request={mode ? '/admin/website' : undefined} title={itemLabel}
@@ -232,15 +255,16 @@ export default function AdminApp() {
         <button type="button" className="nav-link" title="Sign out" onClick={logout}><LogOut size={17} /><span>Sign out</span></button>
       </div>
     </aside>
-    <div className="workspace-main">
+    <div className="workspace-main" inert={menu}>
       <header className="topbar ops-topbar"><div className="breadcrumb">
-        <button type="button" className="icon-button ops-mobile-toggle" onClick={() => setMenu(true)} aria-label="Open navigation"><Menu size={20} /></button>
+        <button ref={drawer.trigger} type="button" className="icon-button ops-mobile-toggle" onClick={() => setMenu(true)} aria-label="Open navigation" aria-controls="admin-sidebar" aria-expanded={menu}><Menu size={20} /></button>
         <button type="button" className="icon-button ops-desktop-toggle" onClick={() => setCollapsed(!collapsed)} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
           {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
         <a href={adminPath()}>Admin portal</a><ChevronRight size={15} aria-hidden="true" /><strong>{route.section === 'profile' ? 'My profile' : active?.label ?? 'Unavailable'}</strong>
       </div>
       <div className="ops-top-actions">
-        <button type="button" className="button secondary ops-top-search" onClick={() => setDialog('search')} aria-label="Search admin modules"><Search size={17} /><span>Search</span></button>
+        <Button className="ops-top-search" label="Search admin modules" aria-label="Search admin modules" aria-keyshortcuts="Control+K Meta+K"
+          icon={<Search size={17} aria-hidden="true" />} onClick={() => setDialog('search')}><span className="ops-search-label">Search</span></Button>
         <a className="icon-button" href="/" target="_blank" rel="noreferrer" aria-label="Open public website" title="Open public website"><Globe2 size={18} /></a>
         <button type="button" className="icon-button" onClick={() => setDialog('notifications')} aria-label="Notifications"><Bell size={18} /></button>
         <a className="ops-staff" href={adminPath('profile')} aria-label="Open profile">

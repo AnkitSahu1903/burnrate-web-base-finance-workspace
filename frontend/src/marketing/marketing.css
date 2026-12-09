@@ -11,6 +11,13 @@
   line-height: 1.6;
 }
 .landing-heading-accent { color: var(--landing-heading-accent); }
+:where(h1, h2) > .landing-heading-accent:where(:not(.landing-feature *, [data-design-style~="font"])) {
+  font-family: 'Playball', var(--heading);
+  font-size: 1.1em;
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: 0;
+}
 .landing-dark { --landing-heading-accent: var(--landing-lavender); color: #fff; }
 .landing-dark :focus-visible { outline-color: var(--landing-lavender); }
 .landing-wrap { width: min(100% - 7rem, 1260px); margin-inline: auto; }

@@ -1,21 +1,27 @@
-import { ArrowDownToLine, ChevronLeft, ChevronRight, Edit3, FileUp, Plus, Search, Trash2, Upload } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowDownToLine, Building2, ChevronLeft, ChevronRight, Edit3, FileUp, History, ListFilter, Plus, ReceiptText, Search, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { currencies, expenseCategories, incomeCategories } from '../../shared/constants.js';
 import { currencyOptionLabel, currencyLabel, nonOperatingCategories } from '../../shared/finance.js';
 import { api, cashFlowLabel, dateLabel, money, signedMoney, today, useData } from './api.js';
 import { BankAccounts } from './bank-review.jsx';
 import { CategoryIcon, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
+import { ViewTabs } from './ViewTabs.jsx';
 
 export function Ledger({ records, currency, canEdit, open }) {
   if (!records?.length) return <Empty title="No transactions to show">Transactions will appear here as you record them.</Empty>;
-  return <div className="table-scroll"><table><thead><tr><th>Transaction</th><th>Category</th><th>Date</th><th className="numeric">Amount</th>{canEdit && <th className="table-action"><span className="sr-only">Edit</span></th>}</tr></thead>
+  return <div className="table-scroll"><table className="ledger-table"><thead><tr><th>Transaction</th><th className="ledger-detail-column">Category</th><th className="ledger-detail-column">Date</th><th className="numeric">Amount</th>{canEdit && <th className="table-action"><span className="sr-only">Edit</span></th>}</tr></thead>
     <tbody>{records.map((item) => <tr key={item.id}>
-      <td><div className="table-description"><CategoryIcon category={item.category} /><span>{item.description}{item.notes && <small>{item.notes}</small>}</span></div></td>
-      <td><span className="category-tag">{item.category}</span>{item.excludeFromBurn && <small className="table-note">Excluded from burn</small>}</td>
-      <td className="muted nowrap">{dateLabel(item.date)}</td>
+      <td><div className="table-description"><CategoryIcon category={item.category} /><span>{item.description}{item.notes && <small>{item.notes}</small>}
+        <small className="ledger-compact-detail">{item.category} · {dateLabel(item.date)}{item.excludeFromBurn && ' · Excluded from burn'}</small>
+      </span></div></td>
+      <td className="ledger-detail-column"><span className="category-tag">{item.category}</span>{item.excludeFromBurn && <small className="table-note">Excluded from burn</small>}</td>
+      <td className="ledger-detail-column muted nowrap">{dateLabel(item.date)}</td>
       <td className={`numeric amount ${item.type === 'income' ? 'positive' : ''}`}>{item.type === 'income' ? '+' : '−'}{money(item.foreignAmount?.cents ?? item.cents, item.foreignAmount?.currency ?? currency, 2)}
         {item.foreignAmount && <small className="table-note">{money(item.cents, currency, 2)} in workspace currency</small>}</td>
-      {canEdit && <td className="table-action"><button className="icon-button" title="Edit transaction" aria-label={`Edit ${item.description}`} onClick={() => open(item)}><Edit3 size={16} /></button></td>}
+      {canEdit && <td className="table-action"><Button size="sm" variant="ghost" isIconOnly label={`Edit ${item.description}`}
+        icon={<Edit3 size={15} aria-hidden="true" />} onClick={() => open(item)} /></td>}
     </tr>)}</tbody>
   </table></div>;
 }
@@ -69,7 +75,9 @@ function transactionFilters(token, company) {
   };
 }
 
-export function Transactions({ company, token, version, canEdit, open, activity = true, showUpgrade }) {
+export function Transactions({ company, token, version, retry, canEdit, open, activity = true, showUpgrade }) {
+  const filtersId = useId();
+  const [view, setView] = useState(token === 'bank' ? 'bank' : 'ledger');
   const [initial] = useState(() => transactionFilters(token, company));
   const [q, setQ] = useState(initial.q);
   const [type, setType] = useState(initial.type);
@@ -79,8 +87,10 @@ export function Transactions({ company, token, version, canEdit, open, activity 
   const [page, setPage] = useState(1);
   const [range, setRange] = useState(initial.range);
   const [showActivity, setShowActivity] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
   const bank = useData('/bank', version);
   const history = useData(activity && showActivity ? '/transactions/activity' : null, version);
+  const invalidRange = Boolean(range.from && range.to && range.from > range.to);
   const query = new URLSearchParams({ page, size: 15 });
   if (q.trim()) query.set('q', q.trim());
   if (type) query.set('type', type);
@@ -88,55 +98,100 @@ export function Transactions({ company, token, version, canEdit, open, activity 
   if (entry) query.set('entry', entry);
   if (category) query.set('category', category);
   Object.entries(range).forEach(([key, value]) => { if (value) query.set(key, value); });
-  const { data, loading, error } = useData(`/transactions?${query}`, version);
+  const { data, loading, error } = useData(view !== 'ledger' || invalidRange ? null : `/transactions?${query}`, version);
   const totals = data?.totals;
   const pages = Math.max(1, Math.ceil((data?.total || 0) / 15));
   useEffect(() => {
     if (!loading && data?.page === page && page > pages) setPage(pages);
   }, [data, loading, page, pages]);
-  const filter = (setter) => (e) => { setter(e.target.value); setEntry(''); setPage(1); };
+  const filter = (setter) => (value) => { setter(value); setEntry(''); setPage(1); };
+  const filtered = Boolean(q || type || account || category || entry || range.from || range.to);
+  const activeFilters = [type === 'income' ? 'Income' : type === 'expense' ? 'Expenses' : '', category,
+    bank.data?.accounts.find(({ id }) => id === account)?.name || (account ? 'Bank account selected' : ''),
+    range.from || range.to ? [range.from && `From ${dateLabel(range.from)}`, range.to && `Through ${dateLabel(range.to)}`].filter(Boolean).join(' · ') : ''].filter(Boolean);
+  function clearFilters() {
+    setQ('');
+    setType('');
+    setAccount('');
+    setCategory('');
+    setEntry('');
+    setRange({ from: '', to: '' });
+    setPage(1);
+    if (token && token !== 'bank') window.location.hash = 'transactions';
+  }
   const choices = [...new Set([...(type !== 'income' ? expenseCategories : []), ...(type !== 'expense' ? incomeCategories : [])])];
   const fields = { description: 'Description', category: 'Category', type: 'Type', date: 'Date', cents: 'Amount', notes: 'Notes', excludeFromBurn: 'Exclude from burn' };
   const auditValue = (key, value) => value == null || value === '' ? '—' : key === 'cents' ? money(value, company.currency) :
     key === 'date' ? dateLabel(value) : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value;
 
-  return <>
-    <PageTitle title="Transactions" description="Record and organize expenses and income for your company.">
-      <button className="button secondary" onClick={() => activity ? setShowActivity(true) : showUpgrade('Transaction activity', 'team')}>Activity</button>
-      {canEdit && <>
-        <button className="button secondary" onClick={() => open({ kind: 'import' })}><Upload size={16} /> Import CSV</button>
-        <button className="button secondary bank-import-button" onClick={() => open({ kind: 'bank-import' })}><FileUp size={16} /> Import bank file</button>
-        <button className="button primary" onClick={() => open({ kind: 'entry' })}><Plus size={18} /> Add transaction</button>
-      </>}
-    </PageTitle>
-    <BankAccounts data={bank.data} {...{ company, canEdit, open }} />
-    <section className="panel ledger-panel">
-      {token && <div className="panel-padding insight-ledger-note"><span>{entry ? 'Showing the transaction linked from an insight.' : 'Filters from the insight are applied.'}</span>
-        <a className="text-link" href="#transactions">Clear insight filters</a></div>}
-      <div className="filters">
-        <label className="search-field"><Search size={17} /><input value={q} maxLength={120} onChange={filter(setQ)} aria-label="Search transactions" placeholder="Search transactions" /></label>
-        <select aria-label="Transaction type" value={type} onChange={(e) => { filter(setType)(e); setCategory(''); }}><option value="">All types</option><option value="expense">Expenses</option><option value="income">Income</option></select>
-        <select aria-label="Category" value={category} onChange={filter(setCategory)}><option value="">All categories</option>{choices.map((name) => <option key={name}>{name}</option>)}</select>
-        {bank.data?.accounts.length > 0 && <select aria-label="Bank account" value={account} onChange={filter(setAccount)}>
+  const ledger = <section className="panel ledger-panel" aria-label="Transaction ledger">
+      {token && token !== 'bank' && filtered && <p className="panel-padding insight-ledger-note">{entry ? 'Showing the transaction linked from an insight.' : 'Filters from the insight are applied.'}</p>}
+      <section className="ledger-toolbar" aria-label="Search and filters">
+        <TextInput type="search" label="Search transactions" isLabelHidden value={q} onChange={(value) => filter(setQ)(value.slice(0, 120))}
+          placeholder="Search transactions" startIcon={<Search size={16} aria-hidden="true" />} hasClear containerClassName="ledger-search" />
+        <Button label={activeFilters.length ? `Filters (${activeFilters.length})` : 'Filters'} aria-expanded={showFilters} aria-controls={filtersId}
+          icon={<ListFilter size={16} aria-hidden="true" />} onClick={() => setShowFilters(!showFilters)} />
+        {filtered && <Button label="Clear filters" size="sm" variant="ghost" icon={<X size={14} aria-hidden="true" />} onClick={clearFilters} />}
+        {data && <p className="ledger-result-count" role="status">{data.total} {data.total === 1 ? 'transaction' : 'transactions'}</p>}
+      </section>
+      {!showFilters && activeFilters.length > 0 && <p className="ledger-active-filters">Filtered by {activeFilters.join(' · ')}</p>}
+      <fieldset id={filtersId} className="ledger-filter-fields" hidden={!showFilters}>
+        <legend className="sr-only">Transaction filters</legend>
+        <label>Type<select aria-label="Transaction type" value={type} onChange={(event) => { filter(setType)(event.target.value); setCategory(''); }}>
+          <option value="">All types</option><option value="expense">Expenses</option><option value="income">Income</option>
+        </select></label>
+        <label>Category<select aria-label="Category" value={category} onChange={(event) => filter(setCategory)(event.target.value)}>
+          <option value="">All categories</option>{choices.map((name) => <option key={name}>{name}</option>)}
+        </select></label>
+        {bank.data?.accounts.length > 0 && <label>Bank account<select aria-label="Bank account" value={account} onChange={(event) => filter(setAccount)(event.target.value)}>
           <option value="">All accounts</option>{bank.data.accounts.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-        </select>}
-        <label className="date-filter">From<input aria-label="From date" type="date" value={range.from} onChange={(e) => { setRange({ ...range, from: e.target.value }); setEntry(''); setPage(1); }} /></label>
-        <label className="date-filter">To<input aria-label="To date" type="date" value={range.to} onChange={(e) => { setRange({ ...range, to: e.target.value }); setEntry(''); setPage(1); }} /></label>
-      </div>
+        </select></label>}
+        <label>From date<input type="date" value={range.from} onChange={(event) => filter(setRange)({ ...range, from: event.target.value })} /></label>
+        <label>To date<input type="date" value={range.to} onChange={(event) => filter(setRange)({ ...range, to: event.target.value })} /></label>
+      </fieldset>
       {totals && <div className="transaction-totals" aria-label="Totals across matching transactions" aria-busy={loading}>
         <div><span>Operating income</span><strong>{money(totals.income, company.currency)}</strong></div>
         <div><span>Operating expenses</span><strong>{money(totals.expense, company.currency)}</strong></div>
         <div><span>{data.total ? cashFlowLabel(totals.netChange) : 'Net cash flow'}</span><strong data-flow={Math.sign(totals.netChange)}>{money(totals.netChange, company.currency)}</strong></div>
       </div>}
       {totals && data.cashMovement !== totals.netChange && <p className="form-note panel-padding">Net cash movement including funding and other exclusions {money(data.cashMovement, company.currency)}</p>}
-      {error ? <div className="panel-padding"><ErrorBox>{error}</ErrorBox></div> : loading && !data ? <Empty title="Loading transactions…" /> : (
-        <Ledger records={data?.records} currency={company.currency} canEdit={canEdit} open={(record) => open({ kind: 'entry', record })} />
+      {invalidRange ? <div className="panel-padding"><ErrorBox>The start date must be on or before the end date.</ErrorBox></div> :
+        error ? <div className="panel-padding"><ErrorBox>{error}</ErrorBox><button type="button" className="button secondary" onClick={retry}>Retry transactions</button></div> : loading && !data ? <Empty title="Loading transactions…" /> : (
+        !data?.records.length && filtered ? <Empty title="No matching transactions">Change or clear the filters to see more results.</Empty> :
+          <Ledger records={data?.records} currency={company.currency} canEdit={canEdit} open={(record) => open({ kind: 'entry', record })} />
       )}
-      <div className="pagination"><span>{data?.total ?? 0} {data?.total === 1 ? 'transaction' : 'transactions'}</span><div><button className="icon-button" onClick={() => setPage(page - 1)} disabled={page <= 1 || loading} aria-label="Previous page"><ChevronLeft size={18} /></button><span>Page {page} of {Math.max(pages, page)}</span><button className="icon-button" onClick={() => setPage(page + 1)} disabled={page >= pages || loading} aria-label="Next page"><ChevronRight size={18} /></button></div></div>
-    </section>
+      {data && pages > 1 && <nav className="pagination" aria-label="Transaction pages">
+        <span>Page {page} of {pages}</span>
+        <div><Button label="Previous page" size="sm" variant="ghost" isIconOnly isDisabled={page <= 1 || loading}
+          icon={<ChevronLeft size={17} aria-hidden="true" />} onClick={() => setPage(page - 1)} />
+          <Button label="Next page" size="sm" variant="ghost" isIconOnly isDisabled={page >= pages || loading}
+            icon={<ChevronRight size={17} aria-hidden="true" />} onClick={() => setPage(page + 1)} /></div>
+      </nav>}
+    </section>;
+  const bankAccounts = bank.error ? <section className="panel panel-padding">
+    <ErrorBox>{bank.error}</ErrorBox><Button label="Retry bank accounts" onClick={retry} />
+  </section> : bank.loading ? <Empty title="Loading bank accounts…" /> : bank.data?.accounts.length ?
+    <BankAccounts data={bank.data} {...{ company, canEdit, open }} /> : <section className="panel panel-padding">
+      <Empty title="No bank accounts yet">Import a statement to track balances, coverage and transactions by account.</Empty>
+      {canEdit && <Button label="Import bank statement" variant="primary" icon={<FileUp size={16} aria-hidden="true" />} onClick={() => open({ kind: 'bank-import' })} />}
+    </section>;
+
+  return <>
+    <PageTitle title="Transactions" description="Record money in and out, import statements, and review your bank accounts.">
+      <Button label="Activity" variant="ghost" icon={<History size={16} aria-hidden="true" />} onClick={() => activity ? setShowActivity(true) : showUpgrade('Transaction activity', 'team')} />
+      {canEdit && <>
+        <Button label="Import CSV" icon={<Upload size={16} aria-hidden="true" />} onClick={() => open({ kind: 'import' })} />
+        <Button label="Import bank file" icon={<FileUp size={16} aria-hidden="true" />} onClick={() => open({ kind: 'bank-import' })} />
+        <Button label="Add transaction" variant="primary" icon={<Plus size={18} aria-hidden="true" />} onClick={() => open({ kind: 'entry' })} />
+      </>}
+    </PageTitle>
+    <ViewTabs label="Transaction views" value={view} onChange={setView} views={[
+      { key: 'ledger', label: 'Ledger', icon: <ReceiptText size={16} aria-hidden="true" />, content: ledger },
+      { key: 'bank', label: 'Bank accounts', icon: <Building2 size={16} aria-hidden="true" />, content: bankAccounts },
+    ]} />
     {activity && showActivity && <Modal title="Transaction activity" description="The 50 most recent recorded changes, including deleted transactions." close={() => setShowActivity(false)}>
       <ErrorBox>{history.error}</ErrorBox>
-      {history.loading ? <p>Loading activity…</p> : history.data?.activity.length ? <ol className="activity-list">
+      {history.error ? <button type="button" className="button secondary" onClick={retry}>Retry activity</button> : history.loading ? <p>Loading activity…</p> : history.data?.activity.length ? <ol className="activity-list">
         {history.data.activity.map((item, index) => <li key={`${item.id}-${item.at}-${index}`}>
           <strong>{item.description}</strong>
           <small>{item.by.name} {item.action} · {new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short', timeZone: company.timeZone || 'UTC' }).format(new Date(item.at))}</small>
