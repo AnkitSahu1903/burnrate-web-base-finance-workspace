@@ -31,21 +31,24 @@ export async function submitLead(req, res) {
   if (!contact.enabled) throw missing();
   const input = req.body ?? {};
   if (input.website) return res.status(201).json({ message: contact.success });
-  if (input.consent !== true) throw new HttpError(400, 'Confirm consent before sending your enquiry.');
+  if (input.consent !== undefined && input.consent !== true) {
+    throw new HttpError(400, 'Confirm consent before sending your enquiry.');
+  }
   const values = {};
   for (const { key, label, enabled, required } of contact.fields) {
     if (!enabled || !leadFields.some((field) => field.key === key)) continue;
     const value = string(input[key], label, key === 'message' ? 5000 : 254, required ? 1 : 0);
     values[key] = key === 'email' ? emailAddress(value) : key === 'phone' && value ? phoneNumber(value) : value;
   }
-  const category = choice(input.category, contact.categories, 'enquiry category');
+  const category = input.category === undefined ? 'Uncategorized' : choice(input.category, contact.categories, 'enquiry category');
   const date = new Date();
   const requestKey = typeof input.requestKey === 'string' && /^[a-f\d-]{36}$/i.test(input.requestKey) ? input.requestKey : null;
   const dedupe = hash(JSON.stringify([values.email, values.subject, values.message, requestKey ?? Math.floor(+date / (5 * 60_000))]));
   let saved = false;
   try {
-    const record = await ContactLead.create({ ...values, category, source: 'Contact page', consent: contact.consent,
-      consentAt: date, dedupe, expiresAt: expires(date, 365), history: [{ action: 'new', at: date }] });
+    const record = await ContactLead.create({ ...values, category, source: 'Contact page',
+      ...(input.consent === true && { consent: contact.consent, consentAt: date }),
+      dedupe, expiresAt: expires(date, 365), history: [{ action: 'new', at: date }] });
     saved = Boolean(record);
   } catch (error) {
     if (error.code !== 11000) throw error;

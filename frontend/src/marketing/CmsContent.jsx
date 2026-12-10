@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChartNoAxesCombined, ChevronDown, Clock3, FileText, Link2, LockKeyhole, Users, Wallet, X } from 'lucide-react';
+import { Stack } from '@astryxdesign/core/Stack';
 import { DesignText, useDesign } from './VisualDesign.jsx';
 import { assetUrl, inWindow } from '../../../shared/cms.js';
 import { api } from '../api.js';
@@ -163,7 +164,7 @@ export function PublicContactForm({ site, preview, record, initialSubject }) {
     const body = Object.fromEntries(new FormData(form));
     try {
       requestKey.current ??= crypto.randomUUID();
-      const result = await api('/website/contact', { method: 'POST', body: { ...body, consent: body.consent === 'on', requestKey: requestKey.current } });
+      const result = await api('/website/contact', { method: 'POST', body: { ...body, requestKey: requestKey.current } });
       if (result.created !== false) record('contact');
       requestKey.current = null;
       form.reset();
@@ -175,21 +176,19 @@ export function PublicContactForm({ site, preview, record, initialSubject }) {
   return <section className="landing-wrap cms-section cms-contact"><h2>Send an enquiry</h2>
     {config.instructions && <p>{config.instructions}</p>}
     <form className="cms-form" onSubmit={submit}>
-      <div className="cms-form-grid">{config.fields.filter(({ enabled }) => enabled).map((field) => <label key={field.key} className={field.key === 'message' ? 'cms-wide' : undefined}>
+      <Stack className="cms-form-grid">{config.fields.filter(({ enabled }) => enabled).map((field) => <label key={field.key} className={field.key === 'message' ? 'cms-wide' : undefined}>
         {field.label}{field.key === 'message' ? <textarea rows={5} name={field.key} required={field.required} maxLength={5000} placeholder={field.placeholder} /> :
           <input name={field.key} type={field.key === 'email' ? 'email' : field.key === 'phone' ? 'tel' : 'text'} required={field.required} maxLength={254} placeholder={field.placeholder}
             defaultValue={field.key === 'subject' ? initialSubject : undefined} />}
-      </label>)}
-      <label>Enquiry type<select name="category" required>{config.categories.map((category) => <option key={category}>{category}</option>)}</select></label></div>
+      </label>)}</Stack>
       <input className="sr-only" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" />
-      <label className="cms-consent"><input type="checkbox" name="consent" required />{config.consent}</label>
       {error && <ErrorBox>{error}</ErrorBox>}
       <button className="landing-button" type="submit" disabled={busy} ref={submitButton}>{busy ? 'Sending…' : 'Send enquiry'}</button>
     </form>
     {submission && <ContactSuccess message={submission.message} preview={preview} close={() => setSubmission(null)} returnFocusRef={submitButton} />}
-    {(config.supportEmail || config.businessPhone || config.address || config.hours) && <div className="cms-contact-details">
+    {(config.supportEmail || config.businessPhone || config.address || config.hours) && <Stack className="cms-contact-details">
       {config.supportEmail && <p>Support · {config.supportEmail}</p>}{config.businessPhone && <p>{config.businessPhone}</p>}
       {config.address && <p>{config.address}</p>}{config.hours && <p>{config.hours}</p>}
-    </div>}
+    </Stack>}
   </section>;
 }

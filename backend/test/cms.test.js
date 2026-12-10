@@ -137,6 +137,15 @@ test('master portal publishes CMS revisions, receives enquiries, and records opt
   assert.equal((await admin('/admin/leads?state=new')).total, 0);
   assert.match(await admin('/admin/leads/export', { raw: true }), /'=Demo sample/);
 
+  const simplifiedEnquiry = { name: 'General enquiry', email: 'enquiry@example.test', message: 'Can you tell me more?' };
+  await visitor('/website/contact', { status: 201, body: simplifiedEnquiry });
+  await visitor('/website/contact', { body: simplifiedEnquiry });
+  const simplifiedLead = await ContactLead.findOne({ email: simplifiedEnquiry.email }).lean();
+  assert.equal(simplifiedLead.category, 'Uncategorized');
+  assert.ok(simplifiedLead.consent == null);
+  assert.ok(simplifiedLead.consentAt == null);
+  assert.equal(await ContactLead.countDocuments({ email: simplifiedEnquiry.email }), 1);
+
   const event = { type: 'view', visitor: randomUUID(), visit: randomUUID(), page: '/pricing', device: 'Desktop' };
   await visitor('/website/events', { status: 204, body: { ...event, consent: false } });
   assert.equal(await WebsiteTraffic.countDocuments(), 0);
