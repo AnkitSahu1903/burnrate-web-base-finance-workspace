@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ChartNoAxesCombined, ChevronDown, Clock3, FileText, Link2, LockKeyhole, Send, Users, Wallet, X } from 'lucide-react';
 import { Button } from '@astryxdesign/core/Button';
+import { Field } from '@astryxdesign/core/Field';
+import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Stack } from '@astryxdesign/core/Stack';
 import { DesignText, useDesign } from './VisualDesign.jsx';
 import { assetUrl, inWindow, publicContactFields } from '../../../shared/cms.js';
@@ -151,6 +153,7 @@ export function Announcements({ items, pageId, placement, preview, hasSession, r
 
 export function PublicContactForm({ site, preview, record, planSubject }) {
   const config = site.cms.contact;
+  const fieldId = useId();
   const requestKey = useRef(null);
   const submitButton = useRef(null);
   const [error, setError] = useState('');
@@ -178,13 +181,19 @@ export function PublicContactForm({ site, preview, record, planSubject }) {
   return <section className="cms-contact" aria-labelledby="enquiry-title"><h2 id="enquiry-title">Send an enquiry</h2>
     {config.instructions && <p>{config.instructions}</p>}
     <form className="cms-form" onSubmit={submit}>
-      <Stack className="cms-form-grid">
-        {publicContactFields(config.fields).map(({ key, label, placeholder }) => <label key={key} className={key === 'message' ? 'cms-wide' : undefined}>
-          {label}
-          {key === 'message' ? <textarea rows={5} name={key} required maxLength={5000} placeholder={placeholder} /> :
-            <input name={key} type={key === 'email' ? 'email' : 'text'} autoComplete={key} required maxLength={254} placeholder={placeholder} />}
-        </label>)}
-      </Stack>
+      <FormLayout defaultOptionality="required">
+        <Stack className="cms-form-grid">
+          {publicContactFields(config.fields).map(({ key, label, placeholder }) => {
+            const inputId = `${fieldId}-${key}`;
+            const isMessage = key === 'message';
+            return <Field key={key} inputID={inputId} label={label} isRequired className={isMessage ? 'cms-wide' : undefined}>
+              {isMessage ? <textarea id={inputId} rows={5} name={key} required maxLength={5000} placeholder={placeholder} /> :
+                <input id={inputId} name={key} type={key === 'email' ? 'email' : 'text'} autoComplete={key}
+                  required maxLength={254} placeholder={placeholder} />}
+            </Field>;
+          })}
+        </Stack>
+      </FormLayout>
       <input className="sr-only" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" />
       {error && <ErrorBox>{error}</ErrorBox>}
       <Button variant="primary" size="lg" width="100%" type="submit" label={busy ? 'Sending…' : 'Send enquiry'} isLoading={busy}

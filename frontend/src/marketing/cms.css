@@ -46,7 +46,7 @@
   --contact-field-border: color-mix(in srgb, var(--cms-ink) 52%, var(--contact-field-surface));
   --contact-focus: var(--cms-primary);
   display: grid;
-  align-content: center;
+  align-content: start;
   gap: var(--spacing-4);
   min-inline-size: 0;
   padding: var(--contact-inset);
@@ -59,15 +59,23 @@
   --contact-field-surface: color-mix(in srgb, var(--cms-dark) 85%, white);
   --contact-focus: var(--cms-accent);
 }
-.landing .cms-contact h2 { font-size: clamp(1.75rem, 3vw, 2.5rem); font-weight: 720; text-align: start; text-wrap: wrap; }
+.landing .cms-contact h2 {
+  font-family: var(--cms-body-font);
+  font-size: clamp(1.625rem, 2.8vw, 2.125rem);
+  font-weight: 720;
+  letter-spacing: -.035em;
+  text-align: start;
+  text-wrap: wrap;
+}
 .cms-contact > p, .cms-contact-details {
   color: color-mix(in srgb, var(--contact-form-ink) 78%, var(--contact-form-surface));
   overflow-wrap: anywhere;
 }
 .cms-form { display: grid; gap: var(--spacing-6); margin-block-start: var(--spacing-2); }
 .cms-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--spacing-4); }
-.cms-form label { display: grid; gap: var(--spacing-2); min-inline-size: 0; font-size: .9375rem; font-weight: 630; }
-.cms-form label :is(input, textarea) {
+.cms-form .astryx-field { min-inline-size: 0; }
+.cms-form .astryx-field-label { color: var(--contact-form-ink); font-size: .9375rem; font-weight: 630; }
+.cms-form .astryx-field :is(input, textarea) {
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: var(--spacing-12);
@@ -78,8 +86,8 @@
   color: var(--contact-form-ink);
   font-size: 1rem;
 }
-.cms-form label :is(input, textarea):focus { border-color: var(--contact-focus); outline-color: var(--contact-focus); }
-.cms-form label :is(input, textarea)::placeholder {
+.cms-form .astryx-field :is(input, textarea):focus { border-color: var(--contact-focus); outline-color: var(--contact-focus); }
+.cms-form .astryx-field :is(input, textarea)::placeholder {
   color: color-mix(in srgb, var(--contact-form-ink) 70%, var(--contact-field-surface));
 }
 .cms-form textarea { resize: vertical; }

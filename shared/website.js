@@ -70,7 +70,7 @@ export const defaultWebsite = {
     features: { title: 'Features for your', accent: 'finance workflow', description: 'Bring your ledger, cash balance, and runway forecast into one workspace.' },
     calculator: { title: 'Runway', accent: 'calculator', description: 'Estimate how long your company cash will last at the same income and spending each month. Enter your amounts in Indian rupees.' },
     faq: { title: 'Frequently asked', accent: 'questions', ...Object.fromEntries(allFaq.flatMap(([question, answer], index) => [[`question${index}`, question], [`answer${index}`, answer]])) },
-    contact: { title: 'Contact BurnRate', description: 'Send us your questions about BurnRate, share product feedback, or get help with your workspace.', email: 'contact@editjoymedia.in' },
+    contact: { title: 'Talk to our team', description: 'Send us your questions about BurnRate, share product feedback, or get help with your workspace.', email: 'contact@editjoymedia.in' },
   },
   plans: Object.fromEntries(plans.map(({ id, monthly, yearly, title, description }) => [id, { monthly, yearly, title, description }])),
 };

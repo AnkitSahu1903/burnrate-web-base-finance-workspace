@@ -164,16 +164,22 @@
 .landing-faq summary svg { color: var(--landing-violet); }
 .landing-faq details[open] svg { transform: rotate(180deg); }
 .landing-faq details p { margin-bottom: .85rem; color: var(--landing-muted); }
-.landing-contact {
+.landing .landing-contact-hero-title {
+  margin: 0;
+  color: var(--cms-primary);
+  font: 400 clamp(2.75rem, 5vw, 4.125rem)/1.12 'Playball', cursive;
+}
+.cms-site[data-cms-theme='dark'] .landing-contact-hero-title { color: var(--cms-accent); }
+.landing-contact-panel {
   --contact-inset: clamp(var(--spacing-6), 4vw, var(--spacing-12));
   overflow: hidden;
-  margin-block: clamp(var(--spacing-6), 5vw, calc(2 * var(--spacing-8)));
+  margin-block-end: clamp(var(--spacing-6), 4vw, var(--spacing-12));
   border: thin solid var(--cms-border);
   border-radius: var(--radius-container);
 }
-.landing-contact[data-has-form] {
+.landing-contact-panel[data-has-form] {
   display: grid;
-  grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
 }
 .landing-contact-intro { position: relative; isolation: isolate; background-color: var(--cms-dark); color: white; }
 .landing-contact-copy {
@@ -186,9 +192,10 @@
 }
 .landing-contact-copy .landing-page-title {
   max-inline-size: 20ch;
-  font-size: clamp(2.5rem, 4.6vw, 4.25rem);
+  font-family: var(--cms-body-font);
+  font-size: clamp(2.375rem, 4vw, 3.5rem);
   font-weight: 720;
-  text-wrap: wrap;
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 .landing-contact-copy > p { max-inline-size: 39ch; color: color-mix(in srgb, white 90%, var(--cms-accent)); }
@@ -207,15 +214,15 @@
   display: block;
   flex: 1 0 auto;
   inline-size: 100%;
-  block-size: clamp(13rem, 25vw, 22rem);
+  block-size: clamp(11rem, 20vw, 19rem);
   object-fit: cover;
   object-position: center 64%;
   mask-image: linear-gradient(to bottom, transparent, black 22%);
 }
-.landing-contact:not([data-has-form]) .landing-contact-art { max-inline-size: 44rem; align-self: end; }
+.landing-contact-panel:not([data-has-form]) .landing-contact-art { max-inline-size: 44rem; align-self: end; }
 @media (max-width: 52rem) {
-  .landing-contact[data-has-form] { grid-template-columns: minmax(0, 1fr); }
-  .landing-contact-art { block-size: clamp(11rem, 40vw, 19rem); }
+  .landing-contact-panel[data-has-form] { grid-template-columns: minmax(0, 1fr); }
+  .landing-contact-art { block-size: clamp(8.5rem, 34vw, 15rem); }
 }
 .landing-orbit { position: absolute; inset: var(--orbit-inset); border: 1px solid var(--orbit-track, #a484d77a); border-radius: 50%; }
 .landing-orbit-outer { --orbit-inset: 0%; border-style: dashed; rotate: -27deg; }
