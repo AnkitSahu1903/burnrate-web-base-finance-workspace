@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Archive, ArrowDown, ArrowUp, Copy, ImagePlus, Plus, RotateCcw, Search } from 'lucide-react';
-import { brandingFonts, defaultCms, featureStatus, homeSections, legalKinds, productIcons, publicPages, publicPagePath } from '../../../shared/cms.js';
+import { brandingFonts, defaultCms, featureStatus, homeSections, legalKinds, productIcons, publicContactFields, publicPages, publicPagePath } from '../../../shared/cms.js';
 import { ErrorBox, Empty } from '../ui.jsx';
 import { Panel, State } from './common.jsx';
 
@@ -248,8 +248,8 @@ export function CmsModule({ mode, cms, change, assets }) {
       <label>Enquiry categories, one per line<textarea rows={4} value={cms.contact.categories.join('\n')}
         onChange={(event) => change('contact', { ...cms.contact, categories: event.target.value.split('\n') })} /></label>
     </div></Panel>
-    <Panel title="Form fields"><div className="ops-form ops-panel-form">{cms.contact.fields.map((item) => <fieldset key={item.key}>
-      <legend>{item.key}</legend><Controls items={fields(...(['name', 'email', 'message'].includes(item.key) ? [] : [['enabled', 'Show field', 'check'], ['required', 'Required', 'check']]), label, ['placeholder', 'Placeholder'])}
+    <Panel title="Form fields"><div className="ops-form ops-panel-form">{publicContactFields(cms.contact.fields).map((item) => <fieldset key={item.key}>
+      <legend>{item.key}</legend><Controls items={fields(label, ['placeholder', 'Placeholder'])}
         value={item} onChange={(value) => change('contact', { ...cms.contact, fields: cms.contact.fields.map((field) => field.key === item.key ? value : field) })} />
     </fieldset>)}</div></Panel>
   </>;

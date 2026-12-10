@@ -164,13 +164,59 @@
 .landing-faq summary svg { color: var(--landing-violet); }
 .landing-faq details[open] svg { transform: rotate(180deg); }
 .landing-faq details p { margin-bottom: .85rem; color: var(--landing-muted); }
-.landing-contact { position: relative; isolation: isolate; padding-block: clamp(3.25rem, 7vw, 6.5rem); background: radial-gradient(ellipse at 86% 0%, #553773, transparent 70%), radial-gradient(ellipse at 4% 110%, #2b454a, transparent 52%), var(--landing-deep); }
-.landing-contact .landing-section-heading { margin-bottom: 0; }
-.landing-contact .landing-section-heading > p { max-width: 52ch; margin-inline: auto; }
-.landing-contact .auth-orbit-violet { --orbit-line: #c6a6ef59; --orbit-dot: #d5b8ff; top: 0; right: 0; width: clamp(205px, 34vw, 510px); translate: 45% -44%; }
-.landing-contact .auth-orbit-mint { --orbit-line: #80ceb259; --orbit-dot: #9bead1; bottom: 0; left: 0; width: clamp(185px, 30vw, 460px); translate: -46% 44%; }
-.landing-contact .landing-button { margin-top: 1.4rem; background: #6748c4; border-color: #ab8fe8; }
-.landing-contact .landing-button:hover { background: #7654d0; }
+.landing-contact {
+  --contact-inset: clamp(var(--spacing-6), 4vw, var(--spacing-12));
+  overflow: hidden;
+  margin-block: clamp(var(--spacing-6), 5vw, calc(2 * var(--spacing-8)));
+  border: thin solid var(--cms-border);
+  border-radius: var(--radius-container);
+}
+.landing-contact[data-has-form] {
+  display: grid;
+  grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
+}
+.landing-contact-intro { position: relative; isolation: isolate; background-color: var(--cms-dark); color: white; }
+.landing-contact-copy {
+  position: relative;
+  z-index: 1;
+  min-inline-size: 0;
+  padding: var(--contact-inset);
+  padding-block-end: var(--spacing-3);
+  text-align: start;
+}
+.landing-contact-copy .landing-page-title {
+  max-inline-size: 20ch;
+  font-size: clamp(2.5rem, 4.6vw, 4.25rem);
+  font-weight: 720;
+  text-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.landing-contact-copy > p { max-inline-size: 39ch; color: color-mix(in srgb, white 90%, var(--cms-accent)); }
+.landing-contact-email { min-inline-size: 0; }
+.landing-contact-email > svg { inline-size: 1.1em; block-size: 1.1em; flex: none; color: var(--cms-accent); }
+.landing-contact-email > a {
+  color: inherit;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: var(--cms-accent);
+  text-underline-offset: .24em;
+}
+.landing-contact-email > a:hover { text-decoration-thickness: .12em; }
+.landing-contact-email > a:focus-visible { outline-color: var(--cms-accent); }
+.landing-contact-art {
+  display: block;
+  flex: 1 0 auto;
+  inline-size: 100%;
+  block-size: clamp(13rem, 25vw, 22rem);
+  object-fit: cover;
+  object-position: center 64%;
+  mask-image: linear-gradient(to bottom, transparent, black 22%);
+}
+.landing-contact:not([data-has-form]) .landing-contact-art { max-inline-size: 44rem; align-self: end; }
+@media (max-width: 52rem) {
+  .landing-contact[data-has-form] { grid-template-columns: minmax(0, 1fr); }
+  .landing-contact-art { block-size: clamp(11rem, 40vw, 19rem); }
+}
 .landing-orbit { position: absolute; inset: var(--orbit-inset); border: 1px solid var(--orbit-track, #a484d77a); border-radius: 50%; }
 .landing-orbit-outer { --orbit-inset: 0%; border-style: dashed; rotate: -27deg; }
 .landing-orbit-middle { --orbit-inset: 12%; border-color: var(--orbit-track-middle, #b89ce1); rotate: 68deg; }
@@ -303,6 +349,16 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .landing { --landing-ease: cubic-bezier(.22, 1, .36, 1); }
+  .cms-site:not(.cms-motion-off) :is(.landing-contact-copy, .cms-contact > :is(h2, p, .cms-form, .cms-contact-details)) {
+    animation: contact-enter .48s var(--contact-enter-delay, 0s) var(--landing-ease) backwards;
+  }
+  .cms-site:not(.cms-motion-off) .landing-contact-art { animation: contact-enter .65s .08s var(--landing-ease) backwards; }
+  .cms-contact { --contact-enter-delay: .1s; }
+  .cms-site:not(.cms-motion-off) :is(.landing-contact-copy, .cms-form):focus-within { animation: none; }
+  @keyframes contact-enter {
+    from { opacity: 0; transform: translateY(var(--spacing-3)); }
+    to { opacity: 1; transform: none; }
+  }
   .landing [data-motion] { --landing-play-state: paused; }
   .landing [data-in-view] { --landing-play-state: running; }
   .landing [data-reveal] { --reveal-delay: 0ms; --reveal-distance: 24px; }
@@ -345,7 +401,7 @@
   .landing-faq-orbit-icon { animation: landing-float 5.1s ease-in-out infinite; }
   .landing-balance-track i::after,
   .landing-burn-bar::after, .landing-spend-ring::after, .landing-orbit,
-  .landing-faq-orbit-icon, .landing-contact .auth-orbit { animation-play-state: var(--landing-play-state, paused); }
+  .landing-faq-orbit-icon { animation-play-state: var(--landing-play-state, paused); }
 
   @media (min-width: 721px) {
     .landing-burn-copy[data-reveal], .landing-feature:nth-child(even), .landing-projection[data-reveal], .landing-scenario-card:nth-child(2) { --reveal-delay: 100ms; }

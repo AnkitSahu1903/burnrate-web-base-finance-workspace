@@ -26,6 +26,15 @@ export const leadFields = [
   ['name', 'Full name', true], ['email', 'Email address', true], ['company', 'Company name', false],
   ['phone', 'Phone number', false], ['subject', 'Subject', false], ['message', 'Message', true],
 ].map(([key, label, required]) => ({ key, label, required, enabled: key !== 'phone', placeholder: '' }));
+const publicLeadFields = leadFields.filter(({ required }) => required);
+
+export function publicContactFields(fields) {
+  return publicLeadFields.map((field) => {
+    const saved = fields.find(({ key }) => key === field.key);
+    return saved ? { ...saved, enabled: true, required: true } : field;
+  });
+}
+
 export const legalKinds = ['Terms and Conditions', 'Privacy Policy', 'Cookie Policy', 'Refund Policy', 'Cancellation Policy',
   'Subscription Terms', 'Acceptable Use Policy', 'Data Retention Policy', 'Security Policy', 'Other disclosure'];
 export const defaultCms = {

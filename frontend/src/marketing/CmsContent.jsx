@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChartNoAxesCombined, ChevronDown, Clock3, FileText, Link2, LockKeyhole, Users, Wallet, X } from 'lucide-react';
+import { ChartNoAxesCombined, ChevronDown, Clock3, FileText, Link2, LockKeyhole, Send, Users, Wallet, X } from 'lucide-react';
+import { Button } from '@astryxdesign/core/Button';
 import { Stack } from '@astryxdesign/core/Stack';
 import { DesignText, useDesign } from './VisualDesign.jsx';
-import { assetUrl, inWindow } from '../../../shared/cms.js';
+import { assetUrl, inWindow, publicContactFields } from '../../../shared/cms.js';
 import { api } from '../api.js';
 import { Brand, ErrorBox, Modal } from '../ui.jsx';
 import { ContactSuccess } from './VisitorDialogs.jsx';
@@ -148,7 +149,7 @@ export function Announcements({ items, pageId, placement, preview, hasSession, r
   </>;
 }
 
-export function PublicContactForm({ site, preview, record, initialSubject }) {
+export function PublicContactForm({ site, preview, record, planSubject }) {
   const config = site.cms.contact;
   const requestKey = useRef(null);
   const submitButton = useRef(null);
@@ -162,6 +163,7 @@ export function PublicContactForm({ site, preview, record, initialSubject }) {
     setError('');
     const form = event.currentTarget;
     const body = Object.fromEntries(new FormData(form));
+    if (planSubject) body.subject = planSubject;
     try {
       requestKey.current ??= crypto.randomUUID();
       const result = await api('/website/contact', { method: 'POST', body: { ...body, requestKey: requestKey.current } });
@@ -173,17 +175,20 @@ export function PublicContactForm({ site, preview, record, initialSubject }) {
     finally { setBusy(false); }
   }
   if (!config.enabled) return null;
-  return <section className="landing-wrap cms-section cms-contact"><h2>Send an enquiry</h2>
+  return <section className="cms-contact" aria-labelledby="enquiry-title"><h2 id="enquiry-title">Send an enquiry</h2>
     {config.instructions && <p>{config.instructions}</p>}
     <form className="cms-form" onSubmit={submit}>
-      <Stack className="cms-form-grid">{config.fields.filter(({ enabled }) => enabled).map((field) => <label key={field.key} className={field.key === 'message' ? 'cms-wide' : undefined}>
-        {field.label}{field.key === 'message' ? <textarea rows={5} name={field.key} required={field.required} maxLength={5000} placeholder={field.placeholder} /> :
-          <input name={field.key} type={field.key === 'email' ? 'email' : field.key === 'phone' ? 'tel' : 'text'} required={field.required} maxLength={254} placeholder={field.placeholder}
-            defaultValue={field.key === 'subject' ? initialSubject : undefined} />}
-      </label>)}</Stack>
+      <Stack className="cms-form-grid">
+        {publicContactFields(config.fields).map(({ key, label, placeholder }) => <label key={key} className={key === 'message' ? 'cms-wide' : undefined}>
+          {label}
+          {key === 'message' ? <textarea rows={5} name={key} required maxLength={5000} placeholder={placeholder} /> :
+            <input name={key} type={key === 'email' ? 'email' : 'text'} autoComplete={key} required maxLength={254} placeholder={placeholder} />}
+        </label>)}
+      </Stack>
       <input className="sr-only" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" />
       {error && <ErrorBox>{error}</ErrorBox>}
-      <button className="landing-button" type="submit" disabled={busy} ref={submitButton}>{busy ? 'Sending…' : 'Send enquiry'}</button>
+      <Button variant="primary" size="lg" width="100%" type="submit" label={busy ? 'Sending…' : 'Send enquiry'} isLoading={busy}
+        icon={<Send aria-hidden="true" strokeWidth={1.75} />} ref={submitButton} />
     </form>
     {submission && <ContactSuccess message={submission.message} preview={preview} close={() => setSubmission(null)} returnFocusRef={submitButton} />}
     {(config.supportEmail || config.businessPhone || config.address || config.hours) && <Stack className="cms-contact-details">
