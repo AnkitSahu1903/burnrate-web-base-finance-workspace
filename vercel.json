@@ -5,36 +5,19 @@
   "outputDirectory": "frontend/dist",
   "proxy": {
     "entrypoint": "website-proxy.js",
-    "matcher": ["/p/:slug([a-z0-9-]+)", "/legal/:slug([a-z0-9-]+)"]
+    "matcher": [
+      "/p/:slug([a-z0-9-]+)",
+      "/legal/:slug([a-z0-9-]+)"
+    ]
   },
   "rewrites": [
     {
       "source": "/api/:path*",
-      "has": [
-        {
-          "type": "host",
-          "value": "(?:burnrate-web-base-finance-workspace|burnrate-web-base-finance-workspace-csankitsahu-1863|burnrate-web-base-finance-workspace-git-main-csankitsahu-1863)\\.vercel\\.app"
-        }
-      ],
       "destination": "https://ynjkzoyfbbpjykurfufe.supabase.co/functions/v1/burnrate-web-api/api/:path*"
     },
     {
-      "source": "/api/:path*",
-      "destination": "https://idgltuhoheuxnbbynkbp.supabase.co/functions/v1/burnrate-web-api/api/:path*"
-    },
-    {
       "source": "/sitemap.xml",
-      "has": [
-        {
-          "type": "host",
-          "value": "(?:burnrate-web-base-finance-workspace|burnrate-web-base-finance-workspace-csankitsahu-1863|burnrate-web-base-finance-workspace-git-main-csankitsahu-1863)\\.vercel\\.app"
-        }
-      ],
       "destination": "https://ynjkzoyfbbpjykurfufe.supabase.co/functions/v1/burnrate-web-api/api/website/sitemap"
-    },
-    {
-      "source": "/sitemap.xml",
-      "destination": "https://idgltuhoheuxnbbynkbp.supabase.co/functions/v1/burnrate-web-api/api/website/sitemap"
     },
     {
       "source": "/(190306(?:[$]|%24)shan(?:&|%26)admin(?:@|%40)2026(?:/.*)?)",
