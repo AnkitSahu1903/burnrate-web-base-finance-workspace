@@ -37,13 +37,12 @@
   .cms-legal-art.cms-legal-art {
     display: block;
     position: absolute;
-    inset-block: var(--spacing-10);
+    inset-block-start: var(--spacing-10);
     pointer-events: none;
   }
   .cms-legal-art-start { inset-inline-end: calc(100% + var(--spacing-6)); }
-  .cms-legal-art-end { inset-inline-start: calc(100% + var(--spacing-6)); }
-  .cms-legal-art .landing-faq-orbits { position: sticky; top: 10rem; margin: 0; }
-  .cms-legal-art-end .landing-faq-orbits { top: 18rem; }
+  .cms-legal-art-end { inset-block-start: 23rem; inset-inline-start: calc(100% + var(--spacing-6)); }
+  .cms-legal-art .landing-faq-orbits { margin: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .cms-site:not(.cms-motion-off) .cms-legal-art { --landing-play-state: running; }
