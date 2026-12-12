@@ -1,6 +1,6 @@
 import { scanCompanies } from './database.js';
 import { Company, Entry, ForecastSnapshot, PlannedPayment, SavedScenario } from './models.js';
-import { activeEntries, summarize } from './analytics.js';
+import { activeEntries, summarizeCurrentFiscalYear } from './analytics.js';
 import { businessDay } from '../../shared/finance.js';
 import { applyScenario, scheduledPayments, scenarioRunway, shiftDay, weekStart, weeklyForecast } from '../../shared/planning.js';
 import { cents, choice, dateValue, HttpError, string } from './validation.js';
@@ -122,7 +122,7 @@ function planFor(company, stats, payments, scenarios = []) {
 
 async function planner(company, includeLedger = false) {
   const [stats, payments, scenarios] = await Promise.all([
-    summarize(company, 3, new Date(), includeLedger),
+    summarizeCurrentFiscalYear(company, 3, new Date(), false, includeLedger),
     loadPayments(company),
     SavedScenario.find({ company: company._id }).sort({ createdAt: 1 }).lean(),
   ]);
@@ -137,7 +137,7 @@ export async function runForecastSnapshots() {
     if (await ForecastSnapshot.exists({ company: company._id, week })) continue;
     const access = await workspaceAccess(company);
     if (!access.allowed || !access.growth) continue;
-    const [stats, payments] = await Promise.all([summarize(company, 3), loadPayments(company)]);
+    const [stats, payments] = await Promise.all([summarizeCurrentFiscalYear(company), loadPayments(company)]);
     const { forecast } = planFor(company, stats, payments);
     await recordForecastSnapshot(company, stats, forecast);
   }

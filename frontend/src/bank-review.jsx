@@ -1,6 +1,9 @@
 import { Building2, ClipboardList, FileUp, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { currencies, expenseCategories, incomeCategories } from '../../shared/constants.js';
+import { Button } from '@astryxdesign/core/Button';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { categoryOptions } from '../../shared/transaction-category.js';
+import { currencies } from '../../shared/constants.js';
 import { currencyOptionLabel, currencyLabel } from '../../shared/finance.js';
 import { api, dateLabel, money, runwayLabel, today, useData } from './api.js';
 import { ErrorBox, Modal } from './ui.jsx';
@@ -32,15 +35,77 @@ function ImportImpact({ impact, currency, reviewing }) {
   </section>;
 }
 
+const emptyAccount = { bankName: '', name: '', accountNumber: '', ifsc: '' };
+
+function BankAccountFields({ draft, setDraft, busy, addAccount }) {
+  const field = (name, limit) => ({
+    value: draft[name], onChange: (value) => setDraft({ ...draft, [name]: value.slice(0, limit) }), isDisabled: busy,
+    onKeyDown: addAccount ? (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        void addAccount();
+      }
+    } : undefined,
+  });
+  return <>
+    <section className="form-row" aria-label="Bank account names">
+      <TextInput label="Bank name" isRequired placeholder="e.g. HDFC Bank" {...field('bankName', 100)} />
+      <TextInput label="Account name" isRequired placeholder="e.g. Business current account" {...field('name', 70)} />
+    </section>
+    <section className="form-row" aria-label="Bank account identifiers">
+      <TextInput label="Account number" isOptional inputMode="numeric" {...field('accountNumber', 50)} />
+      <TextInput label="IFSC code" isOptional autoCapitalize="characters" placeholder="e.g. HDFC0001234" {...field('ifsc', 11)} />
+    </section>
+  </>;
+}
+
+export function BankAccountModal({ company, multiCurrency, close, complete }) {
+  const [draft, setDraft] = useState({ ...emptyAccount, currency: company.currency });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || !draft.bankName.trim() || !draft.name.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api('/bank/accounts', { method: 'POST', body: draft });
+      complete('Bank account added.');
+    } catch (failure) {
+      setError(failure.message);
+      setBusy(false);
+    }
+  }
+  return <Modal title="Add bank account" close={() => { if (!busy) close(); }}>
+    <form className="form-stack" onSubmit={submit}>
+      <BankAccountFields {...{ draft, setDraft, busy }} />
+      {multiCurrency && <label>Account currency<select value={draft.currency} disabled={busy}
+        onChange={(event) => setDraft({ ...draft, currency: event.target.value })}>
+        {currencies.map((code) => <option key={code} value={code}>{currencyOptionLabel(code)}</option>)}
+      </select></label>}
+      <ErrorBox>{error}</ErrorBox>
+      <section className="modal-actions" aria-label="Bank account actions">
+        <Button label="Cancel" onClick={close} isDisabled={busy} />
+        <Button label="Add bank account" variant="primary" type="submit" isLoading={busy} isDisabled={!draft.bankName.trim() || !draft.name.trim()} />
+      </section>
+    </form>
+  </Modal>;
+}
+
 export function BankAccounts({ data, company, canEdit, open }) {
   if (!data?.accounts.length) return null;
   return <section className="panel panel-padding plan-panel bank-accounts">
     <div className="panel-heading">
       <div><h2>Bank accounts</h2><p>Confirmed closing balances, statement coverage, and rows still to review.</p></div>
+      {canEdit && <Button label="Add bank account" icon={<Plus size={16} aria-hidden="true" />} onClick={() => open({ kind: 'bank-account' })} />}
     </div>
     <div className="bank-account-grid">{data.accounts.map((account) => <article key={account.id} className="bank-account">
       <div className="bank-account-heading"><span className="feature-icon green"><Building2 size={17} /></span><div>
         <h3>{account.name}{account.currency && account.currency !== company.currency ? ` (${account.currency})` : ''}</h3>
+        {(account.bankName || account.accountLastFour || account.ifsc) && <p>
+          {[account.bankName, account.accountLastFour && `Ending in ${account.accountLastFour}`, account.ifsc].filter(Boolean).join(' · ')}
+        </p>}
+
         <p>{account.asOf ? `${money(account.foreignClosing?.cents ?? account.closing, account.currency ?? company.currency)} closing balance on ${dateLabel(account.asOf)}` : 'Closing balance awaiting confirmation'}</p>
         {account.foreignClosing && <p>{money(account.closing, company.currency)} in workspace currency</p>}
       </div></div>
@@ -63,7 +128,7 @@ export function BankImportModal({ company, multiCurrency, initialAccount, pendin
   const bank = useData('/bank', bankVersion);
   const [account, setAccount] = useState(initialAccount ?? '');
   const [newAccount, setNewAccount] = useState(false);
-  const [name, setName] = useState('');
+  const [draft, setDraft] = useState(emptyAccount);
   const [newCurrency, setNewCurrency] = useState(company.currency);
   const [rate, setRate] = useState('');
   const [file, setFile] = useState(null);
@@ -126,16 +191,16 @@ export function BankImportModal({ company, multiCurrency, initialAccount, pendin
   }, [request, refresh]);
 
   async function addAccount() {
-    if (!name.trim()) return;
+    if (working || !draft.bankName.trim() || !draft.name.trim()) return;
     setWorking('account');
     setError('');
     try {
-      const saved = await api('/bank/accounts', { method: 'POST', body: { name, currency: newCurrency } });
+      const saved = await api('/bank/accounts', { method: 'POST', body: { ...draft, currency: newCurrency } });
       setPreview(null);
       setChoices({});
       setAccount(saved.id);
       setNewAccount(false);
-      setName('');
+      setDraft(emptyAccount);
       setNewCurrency(company.currency);
       setRate('');
       setBankVersion((value) => value + 1);
@@ -228,13 +293,18 @@ export function BankImportModal({ company, multiCurrency, initialAccount, pendin
           </select></label>
           <button className="button secondary" type="button" onClick={() => setNewAccount(!newAccount)}><Plus size={16} /> Add account</button>
         </div>
-        {newAccount && <div className="bank-account-select">
-          <label>Account name<input value={name} maxLength={70} placeholder="e.g. Business checking" onChange={(event) => setName(event.target.value)} /></label>
+        {newAccount && <fieldset className="form-stack bank-account-fields">
+          <legend>New bank account</legend>
+          <BankAccountFields draft={draft} setDraft={setDraft} busy={Boolean(working)} addAccount={addAccount} />
           {multiCurrency && <label>Account currency<select value={newCurrency} onChange={(event) => setNewCurrency(event.target.value)}>
             {currencies.map((code) => <option key={code} value={code}>{currencyOptionLabel(code)}</option>)}
           </select></label>}
-          <button className="button primary" type="button" disabled={!!working || !name.trim()} onClick={addAccount}>{working === 'account' ? 'Creating…' : 'Create account'}</button>
-        </div>}
+          <section className="modal-actions" aria-label="New account actions">
+            <Button label="Cancel" onClick={() => setNewAccount(false)} isDisabled={Boolean(working)} />
+            <Button label="Create account" variant="primary" isLoading={working === 'account'}
+              isDisabled={Boolean(working) || !draft.bankName.trim() || !draft.name.trim()} onClick={addAccount} />
+          </section>
+        </fieldset>}
         <label>Statement file<input aria-label="Bank file" type="file" accept=".csv,.xlsx,.pdf" disabled={Boolean(working)}
           onChange={(event) => selectFile(event.target.files?.[0] ?? null)} />
           <small>{selected && `Use a statement in ${currency}. `}5 MB and 1,000 transactions per file. The source file and PDF password stay in your browser.</small>
@@ -294,9 +364,9 @@ export function BankImportModal({ company, multiCurrency, initialAccount, pendin
                 <td><div className="table-description"><span>{description}<small>{dateLabel(date)}</small></span></div></td>
                 <td>{pending ? category : <select aria-label={`Category for ${description}, row ${index + 1}`} value={category} disabled={!!working}
                   onChange={(event) => selectCategory(event.target.value)}>
-                  {(type === 'income' ? incomeCategories : expenseCategories).map((item) => <option key={item}>{item}</option>)}
+                  {categoryOptions(company, type).map((item) => <option key={item}>{item}</option>)}
                 </select>}
-                  {!pending && suggestion && (suggestion.category === category ?
+                  {!pending && suggestion && categoryOptions(company, type).includes(suggestion.category) && (suggestion.category === category ?
                     <small className="table-note">Saved merchant · {suggestion.merchant}</small> :
                     <button className="text-link" type="button" disabled={Boolean(working)} onClick={() => selectCategory(suggestion.category)}>
                       Use {suggestion.category} · {suggestion.merchant}

@@ -3,7 +3,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { useEffect, useRef, useState } from 'react';
-import { monthStart } from '../../shared/finance.js';
+import { fiscalYearLabel, monthStart } from '../../shared/finance.js';
 import { apiResponse, dateLabel, money, useData } from './api.js';
 import { native, shareNativeFile } from './native.js';
 import { ErrorBox, PageTitle } from './ui.jsx';
@@ -21,7 +21,7 @@ const reportContentType = {
 function previewReport(history, months, scope) {
   if (!history) return null;
   const { asOf: end } = history;
-  const since = months === 'all' ? null : monthStart(new Date(end), 1 - Number(months)).toISOString().slice(0, 10);
+  const since = months === 'all' ? history.fiscalStart : monthStart(new Date(end), 1 - Number(months)).toISOString().slice(0, 10);
   const firstMonth = since?.slice(0, 7);
   const matching = history.months.filter((row) => (
     (!firstMonth || row.month >= firstMonth) &&
@@ -36,7 +36,7 @@ function previewReport(history, months, scope) {
   return { start: since ?? matching[0]?.firstDate, end, count, cents };
 }
 
-export function Reports({ company, version, passwordProtection = true, showUpgrade }) {
+export function Reports({ company, version, passwordProtection = true, showUpgrade, fiscal, fiscalControl }) {
   const [duration, setDuration] = useState(null);
   const [scope, setScope] = useState('all');
   const [encryptPdf, setEncryptPdf] = useState(false);
@@ -45,9 +45,9 @@ export function Reports({ company, version, passwordProtection = true, showUpgra
   const [protectedReport, setProtectedReport] = useState(null);
   const [retry, setRetry] = useState(0);
   const pendingDownload = useRef(null);
-  const { data: history, loading, error: historyError } = useData('/reports/history', `${version}:${retry}:${company.timeZone}`);
+  const { data: history, loading, error: historyError } = useData(`/reports/history?fiscalYear=${fiscal.year}`, `${version}:${retry}:${company.timeZone}`);
   const maxMonths = history?.maxMonths ?? 0;
-  const months = duration === 'all' || !maxMonths ? 'all' : String(Math.min(duration ?? 3, maxMonths));
+  const months = !duration || duration === 'all' || !maxMonths ? 'all' : String(Math.min(duration, maxMonths));
   const preview = previewReport(history, months, scope);
   const canDownload = Boolean(!loading && preview && (scope === 'all' || preview.count > 0));
   const selectedScope = scopeOptions.find(({ key }) => key === scope);
@@ -60,7 +60,7 @@ export function Reports({ company, version, passwordProtection = true, showUpgra
     pendingDownload.current = controller;
     const { signal } = controller;
     const encrypted = format === 'pdf' && passwordProtection && encryptPdf;
-    const query = new URLSearchParams({ months, scope });
+    const query = new URLSearchParams({ months, scope, fiscalYear: fiscal.year });
     if (encrypted) query.set('encrypted', 'true');
     setError('');
     setBusy(format);
@@ -101,7 +101,7 @@ export function Reports({ company, version, passwordProtection = true, showUpgra
   }
 
   return <>
-    <PageTitle title="Reports" description="Export your financial records as a PDF or Excel workbook." />
+    <PageTitle title="Reports" description="Export your financial records as a PDF or Excel workbook.">{fiscalControl}</PageTitle>
     <section className="reports-layout" aria-label="Report builder">
       <Card className="panel report-card" padding={0}>
         <section aria-labelledby="report-filters-title">
@@ -109,16 +109,16 @@ export function Reports({ company, version, passwordProtection = true, showUpgra
           <label className="report-field">
             <span>Reporting period</span>
             <select aria-describedby="report-history" value={months} onChange={(event) => setDuration(event.target.value)} disabled={loading || !maxMonths || Boolean(busy)}>
-              {Array.from({ length: maxMonths }, (_, index) => index + 1).map((count) => (
-                <option key={count} value={count}>{count === 1 ? 'This month' : `Last ${count} months`}</option>
+              <option value="all">{fiscalYearLabel(fiscal.year)}</option>
+              {Array.from({ length: Math.max(0, maxMonths - 1) }, (_, index) => index + 1).map((count) => (
+                <option key={count} value={count}>{count === 1 ? 'Final month of period' : `Last ${count} months of period`}</option>
               ))}
-              <option value="all">All history</option>
             </select>
           </label>
           <p className="report-help" id="report-history">
             {loading && 'Checking transaction history…'}
             {!loading && history?.firstDate && <>Records start on <time dateTime={history.firstDate}>{dateLabel(history.firstDate)}</time>.</>}
-            {!loading && history && !maxMonths && 'There are no recorded transactions yet.'}
+            {!loading && history && !history.firstDate && 'There are no recorded transactions in this fiscal year.'}
           </p>
           {historyError && <section className="report-history-error" aria-label="Report history error">
             <ErrorBox>{historyError}</ErrorBox><Button label="Retry" size="sm" onClick={() => setRetry((value) => value + 1)} />

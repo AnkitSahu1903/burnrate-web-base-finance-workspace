@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Stack } from '@astryxdesign/core/Stack';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { expenseCategories, incomeCategories } from '../../shared/constants.js';
+import { categoryOptions } from '../../shared/transaction-category.js';
 import { api, dateLabel, money, useData } from './api.js';
 import { Empty, ErrorBox, Modal } from './ui.jsx';
 import { FinanceRequest, FinanceSection, SpendingChanges, entryLink, ledgerLink, postFinance, useFinanceAction } from './finance-ui.jsx';
@@ -53,15 +53,17 @@ export function TransactionInbox({ company, version, canEdit, retry }) {
         </Empty>}
       </FinanceSection>
     </Stack>}</FinanceRequest>
-    {modal?.kind === 'merchant' && <MerchantModal item={modal.item} close={() => setModal(null)} complete={complete} />}
+    {modal?.kind === 'merchant' && <MerchantModal company={company} item={modal.item} close={() => setModal(null)} complete={complete} />}
     {modal?.kind === 'settlement' && <SettlementModal item={modal.item} {...{ currency, canEdit, complete }} close={() => setModal(null)} />}
     {modal?.kind === 'matched' && <MatchedModal item={modal.item} {...{ currency, canEdit, complete }} close={() => setModal(null)} />}
   </>;
 }
 
-function MerchantModal({ item, close, complete }) {
+function MerchantModal({ company, item, close, complete }) {
   const [merchant, setMerchant] = useState(item.hint?.merchant ?? item.description.slice(0, 80));
-  const [category, setCategory] = useState(item.hint?.category ?? item.category);
+  const options = categoryOptions(company, item.type);
+  const suggested = item.hint?.category ?? item.category;
+  const [category, setCategory] = useState(options.includes(suggested) ? suggested : options[0]);
   const { busy, error, run } = useFinanceAction();
   return <Modal title="Teach BurnRate a merchant" description={item.description} close={() => { if (!busy) close(); }}>
     <form className="form-stack" onSubmit={(event) => {
@@ -73,7 +75,7 @@ function MerchantModal({ item, close, complete }) {
     }}>
       <TextInput containerClassName="finance-text-input" label="Merchant name" value={merchant} onChange={(value) => setMerchant(value.slice(0, 80))} isDisabled={busy} />
       <label>Suggested category<select value={category} onChange={(event) => setCategory(event.target.value)} disabled={busy}>
-        {(item.type === 'income' ? incomeCategories : expenseCategories).map((option) => <option key={option}>{option}</option>)}
+        {options.map((option) => <option key={option}>{option}</option>)}
       </select></label>
       <ErrorBox>{error}</ErrorBox>
       <Button label="Save suggestion" type="submit" variant="primary" isDisabled={!merchant.trim()} isLoading={busy} />

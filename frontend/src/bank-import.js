@@ -248,7 +248,7 @@ export function bankTransactions(tables, company) {
       if (!amount.cents) { skipped++; continue; }
       usedFallback ||= !orders.size && row.dmy && row.mdy && row.dmy !== row.mdy;
       const category = classifyTransaction({ type: amount.type, description, notes: sourceNotes,
-        sourceCategory: cells[columns.category], account: cells[columns.account], counterparty: cells[columns.counterparty] });
+        sourceCategory: cells[columns.category], account: cells[columns.account], counterparty: cells[columns.counterparty] }, company);
       records.push({ date, description: description.slice(0, 120).trim(), type: amount.type, amount: (amount.cents / 100).toFixed(2), notes, category });
       evidence.push({ reference, balance: statementBalance(cells[columns.balance], company.currency) });
     }

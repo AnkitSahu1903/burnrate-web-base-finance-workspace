@@ -247,33 +247,42 @@ function ScenarioModal({ item, plan, currency, close, complete }) {
   </EditorModal>;
 }
 
-function Scenarios({ plan, currency, canEdit, open, changed, notice, scenarioId }) {
+function Scenarios({ plan, currency, canEdit, open, changed, notice, scenarioId, compact }) {
   const [selection, setSelection] = useState(scenarioId ?? '');
   const selected = plan.variants.find(({ id }) => id === selection) ?? plan.variants[0];
   return <>
-    <GuidedDecisions {...{ plan, currency, canEdit, changed, notice }} />
-    <section className="panel panel-padding plan-panel">
-      <div className="panel-heading"><div><h2>Compare with the current plan</h2><p>Save a dated change to see when cash would get tight.</p></div>
-        {canEdit && <Button label="New scenario" variant="primary" icon={<Plus size={16} aria-hidden="true" />} onClick={() => open({ kind: 'scenario' })} />}
-      </div>
-      <div className="table-scroll"><table><thead><tr><th>Scenario</th><th className="numeric">Lowest cash</th><th>First below minimum</th><th>Monthly runway</th>{canEdit && <th><span className="sr-only">Actions</span></th>}</tr></thead>
-        <tbody><tr><td><strong>Current plan</strong></td><td className="numeric">{money(plan.forecast.lowest, currency)}</td>
-          <td>{weekLabel(plan.forecast.firstBelow)}</td><td>{runwayLabel(plan.baseline)}</td>{canEdit && <td />}</tr>
-          {plan.variants.map((item) => <tr key={item.id} data-selected={item.id === selected?.id}>
-            <td><button type="button" aria-pressed={item.id === selected?.id} className="text-link" onClick={() => setSelection(item.id)}>{item.name}</button></td>
-            <td className="numeric">{money(item.forecast.lowest, currency)}</td><td>{weekLabel(item.forecast.firstBelow)}</td>
-            <td>{runwayLabel(item.runway)}{item.runway.months !== null && plan.baseline.months !== null && item.runway.months !== plan.baseline.months &&
-              <small className="table-note">{(item.runway.months - plan.baseline.months).toFixed(1)} months vs current</small>}</td>
+    {!compact && <GuidedDecisions {...{ plan, currency, canEdit, changed, notice }} />}
+    <section className={compact ? 'settings-scenarios' : 'panel panel-padding plan-panel'}>
+      <header className="panel-heading">
+        {compact ? <Button label="Compare scenarios" size="sm" variant="ghost" href="#runway=scenarios" /> :
+          <section><h2>Compare with the current plan</h2><p>Save a dated change to see when cash would get tight.</p></section>}
+        {canEdit && <Button label="New scenario" variant={compact ? 'secondary' : 'primary'} size={compact ? 'sm' : 'md'}
+          icon={<Plus size={16} aria-hidden="true" />} onClick={() => open({ kind: 'scenario' })} />}
+      </header>
+      {(!compact || selected) && <section className="table-scroll" aria-label="Saved runway scenarios">
+        <table><thead><tr><th scope="col">Scenario</th>{!compact && <>
+          <th scope="col" className="numeric">Lowest cash</th><th scope="col">First below minimum</th><th scope="col">Monthly runway</th>
+        </>}{canEdit && <th scope="col">Actions</th>}</tr></thead>
+        <tbody>{!compact && <tr><td><strong>Current plan</strong></td><td className="numeric">{money(plan.forecast.lowest, currency)}</td>
+          <td>{weekLabel(plan.forecast.firstBelow)}</td><td>{runwayLabel(plan.baseline)}</td>{canEdit && <td />}</tr>}
+          {plan.variants.map((item) => <tr key={item.id} data-selected={!compact && item.id === selected?.id || undefined}>
+            <td>{compact ? item.name : <button type="button" aria-pressed={item.id === selected?.id} className="text-link"
+              onClick={() => setSelection(item.id)}>{item.name}</button>}</td>
+            {!compact && <><td className="numeric">{money(item.forecast.lowest, currency)}</td><td>{weekLabel(item.forecast.firstBelow)}</td>
+              <td>{runwayLabel(item.runway)}{item.runway.months !== null && plan.baseline.months !== null && item.runway.months !== plan.baseline.months &&
+                <small className="table-note">{(item.runway.months - plan.baseline.months).toFixed(1)} months vs current</small>}</td></>}
             {canEdit && <td className="plan-row-actions">
               <button className="icon-button" aria-label={`Edit ${item.name}`} onClick={() => open({ kind: 'scenario', item })}><Edit3 size={15} /></button>
               <button className="icon-button" aria-label={`Remove ${item.name}`} onClick={() => open({ kind: 'delete-scenario', item })}><Trash2 size={15} /></button>
             </td>}
           </tr>)}
         </tbody>
-      </table></div>
-      {!selected && <Empty title="No saved scenarios yet">Start with a new hire, a late invoice, or a payment you might defer.</Empty>}
+        </table>
+      </section>}
+      {!selected && (compact ? <p className="settings-note">No saved scenarios yet.</p> :
+        <Empty title="No saved scenarios yet">Start with a new hire, a late invoice, or a payment you might defer.</Empty>)}
     </section>
-    {selected && <section className="panel panel-padding plan-panel">
+    {selected && !compact && <section className="panel panel-padding plan-panel">
       <header className="panel-heading"><section><h2>{selected.name}</h2><p>Solid line shows the scenario. Dashed line shows the current plan.</p></section>
         <ShareDecision scenario={selected} {...{ plan, currency, notice }} /></header>
       <p className="plan-callout">Dated changes affect the weekly balance. Recurring additions also change the monthly runway estimate.</p>
@@ -296,7 +305,7 @@ function ConfirmPlanningChange({ modal, close, complete }) {
     }} />;
 }
 
-export function Planning({ company, version, canEdit, changed, notice, selected, scenarioId }) {
+export function Planning({ company, version, canEdit, changed, notice, selected, scenarioId, compact = false }) {
   const request = useData('/planning', version);
   const plan = request.data;
   const { currency } = company;
@@ -305,9 +314,9 @@ export function Planning({ company, version, canEdit, changed, notice, selected,
   const complete = (message) => { close(); changed(); notice(message); };
   const modalProps = { plan, item: modal?.item, currency, close, complete };
   if (request.error) return <div className="panel panel-padding"><ErrorBox>{request.error}</ErrorBox><Button label="Retry" onClick={changed} /></div>;
-  if (!plan) return <section className="panel plan-panel"><Empty title="Loading cash plan…"><CalendarDays size={18} /></Empty></section>;
+  if (!plan) return compact ? <p className="settings-note" role="status">Loading scenarios…</p> : <section className="panel plan-panel"><Empty title="Loading cash plan…"><CalendarDays size={18} /></Empty></section>;
   return <Stack gap={4} aria-busy={request.loading}>
-    {selected === 'scenarios' && <Scenarios key={scenarioId} {...{ plan, currency, canEdit, changed, notice, scenarioId }} open={setModal} />}
+    {selected === 'scenarios' && <Scenarios key={scenarioId} {...{ plan, currency, canEdit, changed, notice, scenarioId, compact }} open={setModal} />}
     {selected === 'ask' && <AskBurnRate currency={currency} />}
     {selected === 'payments' && <>
       <PaymentsList {...{ plan, currency, canEdit }} open={setModal} />

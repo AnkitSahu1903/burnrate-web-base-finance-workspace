@@ -11,6 +11,9 @@ const foreignAmount = new Schema({ currency: String, cents: Number, rate: String
 
 const bankAccount = new Schema({
   name: String,
+  bankName: String,
+  accountNumber: String,
+  ifsc: String,
   currency: String,
   foreignClosing: foreignAmount,
   cashCents: Number,
@@ -37,6 +40,7 @@ const company = new Schema({
   industry: String,
   country: String,
   financialYearStart: Number,
+  transactionCategories: Schema.Types.Mixed,
   address: String,
   taxId: { type: String, select: false },
   teamLock: String,

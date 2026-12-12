@@ -2,19 +2,20 @@ import { ArrowDownToLine, Building2, ChevronLeft, ChevronRight, Edit3, FileUp, H
 import { useEffect, useId, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { currencies, expenseCategories, incomeCategories } from '../../shared/constants.js';
-import { currencyOptionLabel, currencyLabel, nonOperatingCategories } from '../../shared/finance.js';
+import { categoryOptions } from '../../shared/transaction-category.js';
+import { currencies } from '../../shared/constants.js';
+import { currencyOptionLabel, currencyLabel, dateKey, nonOperatingCategories } from '../../shared/finance.js';
 import { api, cashFlowLabel, dateLabel, money, signedMoney, today, useData } from './api.js';
 import { BankAccounts } from './bank-review.jsx';
 import { CategoryIcon, Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
 import { ViewTabs } from './ViewTabs.jsx';
 import { TransactionInbox } from './transaction-inbox.jsx';
 
-export function Ledger({ records, currency, canEdit, open }) {
+export function Ledger({ records, currency, canEdit, open, compact = false }) {
   if (!records?.length) return <Empty title="No transactions to show">Transactions will appear here as you record them.</Empty>;
-  return <div className="table-scroll"><table className="ledger-table"><thead><tr><th>Transaction</th><th className="ledger-detail-column">Category</th><th className="ledger-detail-column">Date</th><th className="numeric">Amount</th>{canEdit && <th className="table-action"><span className="sr-only">Edit</span></th>}</tr></thead>
+  return <div className="table-scroll"><table className="ledger-table" data-compact={compact || undefined}><thead><tr><th>Transaction</th><th className="ledger-detail-column">Category</th><th className="ledger-detail-column">Date</th><th className="numeric">Amount</th>{canEdit && <th className="table-action"><span className="sr-only">Edit</span></th>}</tr></thead>
     <tbody>{records.map((item) => <tr key={item.id}>
-      <td><div className="table-description"><CategoryIcon category={item.category} /><span>{item.description}{item.notes && <small>{item.notes}</small>}
+      <td><div className="table-description"><CategoryIcon category={item.category} /><span>{item.description}{!compact && item.notes && <small>{item.notes}</small>}
         <small className="ledger-compact-detail">{item.category} · {dateLabel(item.date)}{item.excludeFromBurn && ' · Excluded from burn'}</small>
       </span></div></td>
       <td className="ledger-detail-column"><span className="category-tag">{item.category}</span>{item.excludeFromBurn && <small className="table-note">Excluded from burn</small>}</td>
@@ -27,27 +28,27 @@ export function Ledger({ records, currency, canEdit, open }) {
   </table></div>;
 }
 
-export function TransactionBreakdown({ rows, currency, title, description }) {
-  if (!rows?.length) return null;
+export function TransactionBreakdown({ rows = [], currency, title, description, embedded = false }) {
   const groups = ['income', 'expense'].map((type) => {
     const categories = rows.filter((row) => row.type === type).sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name));
     return { type, categories, total: categories.reduce((sum, category) => sum + category.cents, 0) };
   });
   const net = groups[0].total - groups[1].total;
-  return <section className="panel transaction-breakdown">
-    <div className="panel-heading">
-      <div><h2>{title}</h2><p>{description}</p></div>
-      <div className="breakdown-net"><span>Net cash movement</span><strong data-flow={Math.sign(net)}>{signedMoney(net, currency)}</strong></div>
-    </div>
-    <div className="breakdown-columns">
-      {groups.map(({ type, categories, total }) => <div className="breakdown-group" key={type}>
-        <h3>{type === 'income' ? 'Money in' : 'Money out'} <span>{money(total, currency)}</span></h3>
+  return <section className={embedded ? 'transaction-breakdown breakdown-embedded' : 'panel transaction-breakdown'}>
+    <header className="panel-heading">
+      <section><h2>{title}</h2><p>{description}</p></section>
+      {!!rows.length && <p className="breakdown-net">Net movement <strong data-flow={Math.sign(net)}>{signedMoney(net, currency)}</strong></p>}
+    </header>
+    {!rows.length ? <Empty title="No cash movement in this period" /> :
+    <section className="breakdown-columns" aria-label="Transaction totals by direction">
+      {groups.map(({ type, categories, total }) => <section className="breakdown-group" key={type}>
+        <h3>{type === 'income' ? 'Money in' : 'Money out'} <strong>{money(total, currency)}</strong></h3>
         {categories.length ? <ul>{categories.map(({ name, cents, count }) => <li key={name}>
-          <span>{name}<small>{count} {count === 1 ? 'transaction' : 'transactions'}{nonOperatingCategories.includes(name) && ' · Excluded from burn'}</small></span>
+          <p>{name}<small>{count} {count === 1 ? 'transaction' : 'transactions'}{nonOperatingCategories.includes(name) && ' · Excluded from burn'}</small></p>
           <strong>{money(cents, currency)}</strong>
         </li>)}</ul> : <p>No {type === 'income' ? 'inflows' : 'outflows'}</p>}
-      </div>)}
-    </div>
+      </section>)}
+    </section>}
   </section>;
 }
 
@@ -60,7 +61,7 @@ function transactionFilters(token, company) {
   }
   const type = ['income', 'expense'].includes(params.get('type')) ? params.get('type') : '';
   const category = params.get('category');
-  const categories = type === 'income' ? incomeCategories : type === 'expense' ? expenseCategories : [...expenseCategories, ...incomeCategories];
+  const categories = type ? categoryOptions(company, type, true) : ['expense', 'income'].flatMap((key) => categoryOptions(company, key, true));
   const date = (key) => {
     const value = params.get(key) ?? '';
     const parsed = new Date(value);
@@ -76,7 +77,7 @@ function transactionFilters(token, company) {
   };
 }
 
-export function Transactions({ company, token, version, retry, canEdit, open, activity = true, showUpgrade }) {
+export function Transactions({ company, token, version, retry, canEdit, open, activity = true, showUpgrade, fiscal, fiscalControl }) {
   const filtersId = useId();
   const [view, setView] = useState(['bank', 'inbox'].includes(token) ? token : 'ledger');
   const [initial] = useState(() => transactionFilters(token, company));
@@ -90,9 +91,10 @@ export function Transactions({ company, token, version, retry, canEdit, open, ac
   const [showActivity, setShowActivity] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const bank = useData('/bank', version);
-  const history = useData(activity && showActivity ? '/transactions/activity' : null, version);
+  const { year, start, day } = fiscal;
+  const history = useData(activity && showActivity ? `/transactions/activity?fiscalYear=${year}` : null, version);
   const invalidRange = Boolean(range.from && range.to && range.from > range.to);
-  const query = new URLSearchParams({ page, size: 15 });
+  const query = new URLSearchParams({ page, size: 15, fiscalYear: year });
   if (q.trim()) query.set('q', q.trim());
   if (type) query.set('type', type);
   if (account) query.set('account', account);
@@ -120,7 +122,7 @@ export function Transactions({ company, token, version, retry, canEdit, open, ac
     setPage(1);
     if (token && token !== 'bank') window.location.hash = 'transactions';
   }
-  const choices = [...new Set([...(type !== 'income' ? expenseCategories : []), ...(type !== 'expense' ? incomeCategories : [])])];
+  const choices = [...new Set((type ? [type] : ['expense', 'income']).flatMap((key) => categoryOptions(company, key, true)))];
   const fields = { description: 'Description', category: 'Category', type: 'Type', date: 'Date', cents: 'Amount', notes: 'Notes', excludeFromBurn: 'Exclude from burn' };
   const auditValue = (key, value) => value == null || value === '' ? '—' : key === 'cents' ? money(value, company.currency) :
     key === 'date' ? dateLabel(value) : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value;
@@ -147,8 +149,8 @@ export function Transactions({ company, token, version, retry, canEdit, open, ac
         {bank.data?.accounts.length > 0 && <label>Bank account<select aria-label="Bank account" value={account} onChange={(event) => filter(setAccount)(event.target.value)}>
           <option value="">All accounts</option>{bank.data.accounts.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </select></label>}
-        <label>From date<input type="date" value={range.from} onChange={(event) => filter(setRange)({ ...range, from: event.target.value })} /></label>
-        <label>To date<input type="date" value={range.to} onChange={(event) => filter(setRange)({ ...range, to: event.target.value })} /></label>
+        <label>From date<input type="date" min={dateKey(start)} max={dateKey(day)} value={range.from} onChange={(event) => filter(setRange)({ ...range, from: event.target.value })} /></label>
+        <label>To date<input type="date" min={dateKey(start)} max={dateKey(day)} value={range.to} onChange={(event) => filter(setRange)({ ...range, to: event.target.value })} /></label>
       </fieldset>
       {totals && <div className="transaction-totals" aria-label="Totals across matching transactions" aria-busy={loading}>
         <div><span>Operating income</span><strong>{money(totals.income, company.currency)}</strong></div>
@@ -174,11 +176,12 @@ export function Transactions({ company, token, version, retry, canEdit, open, ac
   </section> : bank.loading ? <Empty title="Loading bank accounts…" /> : bank.data?.accounts.length ?
     <BankAccounts data={bank.data} {...{ company, canEdit, open }} /> : <section className="panel panel-padding">
       <Empty title="No bank accounts yet">Import a statement to track balances, coverage and transactions by account.</Empty>
-      {canEdit && <Button label="Import bank statement" variant="primary" icon={<FileUp size={16} aria-hidden="true" />} onClick={() => open({ kind: 'bank-import' })} />}
+      {canEdit && <Button label="Add bank account" variant="primary" icon={<Plus size={16} aria-hidden="true" />} onClick={() => open({ kind: 'bank-account' })} />}
     </section>;
 
   return <>
     <PageTitle title="Transactions" description="Record money in and out, import statements, and review your bank accounts.">
+      {fiscalControl}
       <Button label="Activity" variant="ghost" icon={<History size={16} aria-hidden="true" />} onClick={() => activity ? setShowActivity(true) : showUpgrade('Transaction activity', 'team')} />
       {canEdit && <>
         <Button label="Import CSV" icon={<Upload size={16} aria-hidden="true" />} onClick={() => open({ kind: 'import' })} />
@@ -204,15 +207,16 @@ export function Transactions({ company, token, version, retry, canEdit, open, ac
   </>;
 }
 
-export function EntryModal({ record, company, multiCurrency, close, complete }) {
+export function EntryModal({ record, company, multiCurrency, fiscal, close, complete }) {
   const [type, setType] = useState(record?.type || 'expense');
   const [category, setCategory] = useState(record?.category || '');
-  const [date, setDate] = useState(record?.date ?? today(company));
+  const [date, setDate] = useState(record?.date ?? dateKey(fiscal.day));
   const [excludeFromBurn, setExcludeFromBurn] = useState(Boolean(record?.excludeFromBurn) && !nonOperatingCategories.includes(record?.category));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState(false);
-  const options = type === 'expense' ? expenseCategories : incomeCategories;
+  const options = categoryOptions(company, type);
+  if (record?.type === type && !options.includes(record.category)) options.push(record.category);
   const automaticExclusion = nonOperatingCategories.includes(category);
   const { data: bank } = useData('/bank');
   const [account, setAccount] = useState(record?.bankAccount ?? '');
@@ -256,7 +260,7 @@ export function EntryModal({ record, company, multiCurrency, close, complete }) 
 
   return <Modal title={record ? 'Edit transaction' : 'Add transaction'} close={close}>
     {confirm ? <div className="form-stack"><p>Delete “{record.description}” from your company ledger?</p><ErrorBox>{error}</ErrorBox><div className="modal-actions"><button className="button secondary" onClick={() => setConfirm(false)}>Keep transaction</button><button className="button danger" disabled={busy} onClick={() => mutate('DELETE')}>Delete transaction</button></div></div> :
-      <form className="form-stack" onSubmit={(e) => { e.preventDefault(); mutate(record ? 'PATCH' : 'POST', { ...Object.fromEntries(new FormData(e.currentTarget)), currency, excludeFromBurn }); }}>
+      <form className="form-stack" onSubmit={(e) => { e.preventDefault(); mutate(record ? 'PATCH' : 'POST', { ...Object.fromEntries(new FormData(e.currentTarget)), currency, excludeFromBurn, fiscalYear: String(fiscal.year) }); }}>
         <div className="form-row">
           <label>Type<select name="type" value={type} onChange={(e) => { setType(e.target.value); setCategory(''); }}><option value="expense">Expense</option><option value="income">Income</option></select></label>
           <label>Category<select name="category" value={category} onChange={(e) => setCategory(e.target.value)} required><option value="">Choose category</option>{options.map((name) => <option key={name}>{name}</option>)}</select></label>
@@ -267,7 +271,7 @@ export function EntryModal({ record, company, multiCurrency, close, complete }) 
         </select>{account && <small>Uses the selected bank account’s currency.</small>}</label>}
         <div className="form-row">
           <label>Amount ({currencyLabel(currency)})<input type="number" name="amount" min="0.01" max="999999999999.99" step="0.01" required placeholder="0.00" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
-          <label>Date<input type="date" name="date" min="1900-01-01" max={today(company)} value={date} onChange={(event) => setDate(event.target.value)} required /></label>
+          <label>Date<input type="date" name="date" min={dateKey(fiscal.start)} max={dateKey(fiscal.day)} value={date} onChange={(event) => setDate(event.target.value)} required /></label>
         </div>
         {bank?.accounts.length > 0 && <label>Bank account<select name="bankAccount" value={account} onChange={(event) => changeBankAccount(event.target.value)}>
           <option value="">Unassigned</option>{bank.accounts.map(({ id, name, currency: accountCurrency = company.currency }) =>

@@ -1,22 +1,23 @@
-import { monthsOfYear } from '../../shared/onboarding.js';
-import { AlertTriangle, ArrowRight, Bell, CheckCircle2, Hourglass, SlidersHorizontal, Trash2, UserPlus, UserRound, Users, Wallet } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, CheckCircle2, ChevronDown, Hourglass, SlidersHorizontal, Trash2, UserPlus, UserRound, Users, Wallet } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Table } from '@astryxdesign/core/Table';
 import { roles } from '../../shared/constants.js';
-import { currencyLabel, project } from '../../shared/finance.js';
+import { currencyLabel, fiscalYearLabel, project } from '../../shared/finance.js';
 import { api, cashFlowLabel, dateLabel, money, projectedMonthlyCashLabel, runwayLabel, signedMoney, today, useData } from './api.js';
 import { Categories, Trends } from './dashboard.jsx';
 import { MetricSummary } from './MetricSummary.jsx';
+import { RunwayTrack } from './RunwayTrack.jsx';
 import { ViewTabs } from './ViewTabs.jsx';
 import { Planning, RunwayNavigation, runwayScreens } from './planning.jsx';
 import { Recommendations } from './recommendations.jsx';
 import { TransactionBreakdown } from './transactions.jsx';
 import { Empty, ErrorBox, Modal, PageTitle } from './ui.jsx';
+import { WorkspaceCategories } from './workspace-categories.jsx';
 
-const quarterLabel = (date) => `Q${Math.ceil(Number(date.slice(5, 7)) / 3)} ${date.slice(0, 4)}`;
+const quarterLabel = (date) => `Q${Math.floor((Number(date.slice(5, 7)) + 8) % 12 / 3) + 1}`;
 
 function CashFlowTable({ rows, quarterly, current, currency }) {
   const heading = quarterly ? 'Quarterly cash flow' : 'Monthly cash flow';
@@ -44,24 +45,26 @@ function CashFlowTable({ rows, quarterly, current, currency }) {
   </section>;
 }
 
-export function Analytics({ stats, company, months, setMonths, version, refreshing, section }) {
+export function Analytics({ stats, company, months, setMonths, version, refreshing, section, fiscalControl }) {
   const [period, setPeriod] = useState('month');
   const [chart, setChart] = useState('donut');
   const [view, setView] = useState(section === 'insights' ? 'insights' : 'cash-flow');
-  const [quarterCount, setQuarterCount] = useState(2);
+  const [quarterCount, setQuarterCount] = useState(4);
   const [selectedQuarter, setSelectedQuarter] = useState('');
   const [retry, setRetry] = useState(0);
   const quarterly = period === 'quarter';
-  const quarterRequest = useData(quarterly ? `/analytics/quarters?count=${quarterCount}` : null, `${version}:${retry}:${company.timeZone}`);
+  const fiscal = stats.fiscalYear;
+  const fiscalLabel = fiscalYearLabel(fiscal.year);
+  const quarterRequest = useData(quarterly ? `/analytics/quarters?count=${quarterCount}&fiscalYear=${fiscal.year}` : null, `${version}:${retry}:${company.timeZone}`);
   const quarters = quarterRequest.data?.quarters ?? [];
   const quarter = quarters.find(({ start }) => start === selectedQuarter) ?? quarters.at(-1);
   const quarterPeriod = quarter && `${quarterLabel(quarter.start)}${quarter.partial ? ' · Quarter to date' : ''}`;
   const rows = quarterly ? quarters.map((row) => ({ ...row, label: quarterLabel(row.start) })) : stats.trend;
   const { currency } = company;
-  const totals = quarterly ? quarter : stats.current;
+  const totals = quarterly ? quarter : stats.fiscalTotals;
   const net = totals ? totals.income - totals.expense : 0;
-  const movements = quarter?.transactionCategories ?? stats.transactionCategories;
-  const summaryLabel = quarterly ? quarterPeriod : `${dateLabel(stats.current.month, { month: 'long', year: 'numeric' })} · Month to date`;
+  const movements = quarterly ? quarter?.transactionCategories : stats.transactionCategories;
+  const summaryLabel = quarterly ? quarterPeriod : `${fiscalLabel} · Through ${dateLabel(stats.asOf)}`;
 
   useEffect(() => {
     if (section === 'insights') {
@@ -72,6 +75,7 @@ export function Analytics({ stats, company, months, setMonths, version, refreshi
 
   return <>
     <PageTitle title="Analytics" description="Compare operating income, expenses, and cash movement.">
+      {fiscalControl}
       <SegmentedControl label="Analytics period" value={period} onChange={setPeriod}>
         <SegmentedControlItem value="month" label="Monthly" /><SegmentedControlItem value="quarter" label="Quarterly" />
       </SegmentedControl>
@@ -91,11 +95,12 @@ export function Analytics({ stats, company, months, setMonths, version, refreshi
       ]} />
     </section>}
     <section className="analytics-grid" aria-label="Cash flow charts" aria-busy={quarterRequest.loading || refreshing}>
-      <Trends trend={rows} currency={currency} range={quarterly ? quarterCount : months} onRangeChange={quarterly ? setQuarterCount : setMonths} quarterly={quarterly} />
+      <Trends trend={rows} currency={currency} range={quarterly ? quarterCount : months} onRangeChange={quarterly ? setQuarterCount : setMonths}
+        fiscalMonths={fiscal.months} quarterly={quarterly} />
       {quarterly && !quarter ? <section className="panel panel-padding">
         {quarterRequest.error ? <><ErrorBox>{quarterRequest.error}</ErrorBox><Button label="Retry quarterly analytics" onClick={() => setRetry((value) => value + 1)} /></> :
           <p role="status">Loading quarterly analytics…</p>}
-      </section> : <Categories values={quarter?.categories ?? stats.categories} total={totals.expense} period={quarterPeriod} currency={currency} bar={chart === 'bar'}
+      </section> : <Categories values={quarter?.categories ?? stats.categories} total={totals.expense} period={quarterPeriod ?? fiscalLabel} currency={currency} bar={chart === 'bar'}
         controls={<SegmentedControl label="Category chart style" value={chart} onChange={setChart} size="sm">
           <SegmentedControlItem value="donut" label="Donut" /><SegmentedControlItem value="bar" label="Bar" />
         </SegmentedControl>} />}
@@ -103,9 +108,9 @@ export function Analytics({ stats, company, months, setMonths, version, refreshi
     {rows.length > 0 && <section className="analytics-details" aria-label="Analytics details">
       <ViewTabs label="Analytics details" value={quarterly && view === 'insights' ? 'cash-flow' : view} onChange={setView} views={[
         { key: 'cash-flow', label: 'Cash flow table', content: <CashFlowTable {...{ rows, quarterly, currency }} current={stats.current.month} /> },
-        { key: 'movement', label: 'Cash movement', content: movements?.length ? <TransactionBreakdown rows={movements}
-          currency={currency} title="Cash movement by category" description={quarter ? `${quarterPeriod} · ${dateLabel(quarter.start)} to ${dateLabel(quarter.end)}` : 'All recorded transactions'} /> :
-          <Empty title="No cash movements in this period" /> },
+        { key: 'movement', label: 'Cash movement', content: <TransactionBreakdown rows={movements}
+          currency={currency} title="Cash movement by category" description={quarter ? `${quarterPeriod} · ${dateLabel(quarter.start)} to ${dateLabel(quarter.end)}` :
+            `${fiscalLabel} · ${dateLabel(fiscal.start)} to ${dateLabel(stats.asOf)}`} /> },
         ...(!quarterly ? [{ key: 'insights', label: 'Insights', content: <Recommendations stats={stats} currency={currency} refreshing={refreshing} showOnOpen={section === 'insights'} /> }] : []),
       ]} />
     </section>}
@@ -148,7 +153,6 @@ function RunwayEstimate({ stats, company, suggestedCost }) {
   const { currency } = company;
   const { months: target, gap } = forecast.target;
   const projected = forecast.net === null ? null : -forecast.net;
-  const thresholdScale = Math.max(target, forecast.months ?? 0) * 1.15;
   const thresholdText = gap === null
     ? projected === null ? 'No runway estimate to compare with this threshold.' : 'The runway alert threshold applies when projected expenses exceed income.'
     : gap === 0 ? 'Projected runway is at the alert threshold.' : `${Math.abs(gap).toFixed(1)} months ${gap < 0 ? 'below' : 'above'} the alert threshold.`;
@@ -167,10 +171,7 @@ function RunwayEstimate({ stats, company, suggestedCost }) {
         <h2>{target}-month alert threshold</h2>
         <p>{thresholdText}</p>
         {gap !== null && <div className="threshold-graphic" data-risk={gap < 0} aria-hidden="true">
-          <div className="threshold-rail">
-            <span className="threshold-fill" style={{ width: `${forecast.months / thresholdScale * 100}%` }} />
-            <span className="threshold-marker" style={{ left: `${target / thresholdScale * 100}%` }} />
-          </div>
+          <RunwayTrack months={forecast.months} threshold={target} />
           <div className="threshold-legend"><span><i />Projected runway</span><span><i />Alert threshold</span></div>
         </div>}
         <Button label="Threshold settings" size="sm" variant="ghost" href="#settings" />
@@ -280,12 +281,14 @@ const settingsSections = [
   { id: 'profile', label: 'Profile', Icon: UserRound },
 ];
 
-export function Settings({ section, session, cash, cashError, replace, refreshed, notice, features = { growth: true, team: true }, showUpgrade, profile }) {
+export function Settings({ section, session, cash, cashError, replace, refreshed, notice, version: ledgerVersion, features = { growth: true, team: true }, showUpgrade, profile }) {
   const { user, company } = session;
   const isAdmin = user.role === 'admin';
   const [version, setVersion] = useState(0);
   const sections = isAdmin ? settingsSections : settingsSections.filter(({ id }) => id !== 'team');
   const active = sections.find(({ id }) => id === section)?.id ?? 'workspace';
+  const [scenariosOpen, setScenariosOpen] = useState(section === 'scenarios');
+  const scenarioSummary = useRef(null);
   const team = useData(active === 'team' && features.growth ? '/team' : null, version);
   const ownerId = team.data?.ownerId ?? company.ownerId;
   const isOwner = ownerId === user.id;
@@ -297,6 +300,16 @@ export function Settings({ section, session, cash, cashError, replace, refreshed
   const [invite, setInvite] = useState(null);
   const [link, setLink] = useState('');
   const sync = () => setVersion((value) => value + 1);
+
+  useEffect(() => {
+    if (section !== 'scenarios') return;
+    setScenariosOpen(true);
+    const frame = requestAnimationFrame(() => {
+      scenarioSummary.current?.scrollIntoView({ block: 'start' });
+      scenarioSummary.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [section]);
 
   async function save(e, success) {
     e.preventDefault();
@@ -385,11 +398,21 @@ export function Settings({ section, session, cash, cashError, replace, refreshed
               </div>
               <dl className="settings-facts">
                 <div><dt>Base currency</dt><dd>{currencyLabel(company.currency)}</dd></div>
-                {company.financialYearStart && <div><dt>Financial year starts</dt><dd>{monthsOfYear[company.financialYearStart - 1]}</dd></div>}
+                <div><dt>Financial year</dt><dd>1 April – 31 March</dd></div>
               </dl>
               {isAdmin && <div><button className="button primary" disabled={busy}>Save workspace details</button></div>}
             </form>
           </section>
+          <WorkspaceCategories company={company} canEdit={isAdmin} showOnOpen={section === 'categories'} {...{ replace, refreshed, notice }} />
+          <details className="panel settings-card settings-disclosure" open={scenariosOpen} onToggle={(event) => setScenariosOpen(event.currentTarget.open)}>
+            <summary ref={scenarioSummary}><strong>Runway scenarios</strong><ChevronDown size={16} aria-hidden="true" /></summary>
+            {scenariosOpen && (features.growth ?
+              <Planning company={company} version={ledgerVersion} canEdit={user.role !== 'viewer'} changed={refreshed} notice={notice} selected="scenarios" compact /> :
+              <section className="settings-locked">
+                <p>Save and compare runway scenarios with Growth or Team.</p>
+                <Button label="Unlock runway scenarios" onClick={() => showUpgrade('Runway scenarios')} />
+              </section>)}
+          </details>
           <section className="panel settings-card">
             <div className="settings-heading"><span className="feature-icon green"><Bell size={20} /></span><h2>Runway alerts</h2></div>
             {features.growth ? <form className="form-stack" onSubmit={(event) => save(event, 'Runway alert settings saved.')}>
@@ -407,7 +430,7 @@ export function Settings({ section, session, cash, cashError, replace, refreshed
         {active === 'cash' && <section className="panel settings-card">
           <div className="settings-heading"><span className="feature-icon orange"><Wallet size={20} /></span><h2>Cash balance</h2></div>
           {cash ? <>
-            {!!cash.accounts?.length && <p className="plan-note">Bank account balances can be confirmed while importing a statement. <a href="#transactions" className="text-link">View bank accounts</a></p>}
+            {!!cash.accounts?.length && <p className="plan-note">Bank account balances can be confirmed while importing a statement. <a href="#transactions=bank" className="text-link">View bank accounts</a></p>}
             {isAdmin && company.cashAsOf && cash.accounts?.some(({ asOf }) => asOf) && <form className="form-stack" onSubmit={async (event) => {
               event.preventDefault();
               try {
@@ -424,9 +447,9 @@ export function Settings({ section, session, cash, cashError, replace, refreshed
               {cash.reconciledAsOf && <span>Recorded on {dateLabel(cash.reconciledAsOf)}</span>}
             </div>
             <dl className="settings-facts settings-cash-facts">
-              <div><dt>Net recorded cash movement</dt><dd data-flow={Math.sign(cash.ledger.balance)}>{signedMoney(cash.ledger.balance, company.currency)}</dd></div>
-              <div><dt>Cash in</dt><dd>{money(cash.ledger.income, company.currency)}</dd></div>
-              <div><dt>Cash out</dt><dd>{money(cash.ledger.expense, company.currency)}</dd></div>
+              <div><dt>Fiscal year net cash movement</dt><dd data-flow={Math.sign(cash.ledger.balance)}>{signedMoney(cash.ledger.balance, company.currency)}</dd></div>
+              <div><dt>Fiscal year cash in</dt><dd>{money(cash.ledger.income, company.currency)}</dd></div>
+              <div><dt>Fiscal year cash out</dt><dd>{money(cash.ledger.expense, company.currency)}</dd></div>
               {cash.reconciledAsOf && <div><dt>Statement-adjusted estimate</dt><dd data-flow={Math.sign(cash.balance)}>{signedMoney(cash.balance, company.currency)}</dd></div>}
             </dl>
           </> : cashError ? <div className="form-stack"><ErrorBox>{cashError}</ErrorBox><div><button type="button" className="button secondary" onClick={refreshed}>Retry cash balance</button></div></div> :

@@ -1,5 +1,5 @@
 import { workspaceAccess } from './billing-access.js';
-import { summarize } from './analytics.js';
+import { summarizeCurrentFiscalYear } from './analytics.js';
 import { digest } from './auth.js';
 import { Company, Integration } from './models.js';
 import { HttpError } from './validation.js';
@@ -27,7 +27,7 @@ async function authorizedWorkspace(req) {
 }
 
 async function financeSummary(company) {
-  const { asOf, cash, current, forecast } = await summarize(company);
+  const { asOf, cash, current, forecast } = await summarizeCurrentFiscalYear(company);
   const data = {
     asOf,
     currency: company.currency,

@@ -1,5 +1,6 @@
-import { currencies, expenseCategories, incomeCategories } from '../../shared/constants.js';
-import { businessDay, nonOperatingCategories } from '../../shared/finance.js';
+import { categoryLabels, categoryOptions } from '../../shared/transaction-category.js';
+import { currencies } from '../../shared/constants.js';
+import { businessDay, fiscalPeriod, fiscalYearOf, nonOperatingCategories } from '../../shared/finance.js';
 
 export class HttpError extends Error {
   constructor(status, message, code) {
@@ -63,6 +64,15 @@ export function cents(value, { allowZero = false, allowNegative = false } = {}) 
 
 export const earliestTransactionYear = 1900;
 
+export function requestedFiscalPeriod(value, company, now = new Date()) {
+  if (value === undefined) return null;
+  const today = businessDay(company, now);
+  const year = value === 'current' ? fiscalYearOf(today) : Number(value);
+  if (typeof value !== 'string' || (value !== 'current' && !/^\d{4}$/.test(value)) ||
+      year < earliestTransactionYear - 1 || year > fiscalYearOf(today)) invalid('Choose an available fiscal year.');
+  return fiscalPeriod(today, year);
+}
+
 export function dateValue(input) {
   if (typeof input !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input)) invalid('Use a date in YYYY-MM-DD format.');
   const date = new Date(`${input}T00:00:00.000Z`);
@@ -100,14 +110,18 @@ export function currencyAmount(amount, currencyInput, rateInput, baseCurrency, m
   };
 }
 
-export function entryFields(input, company, { multiCurrency = false, bankCurrency } = {}) {
+export function entryFields(input, company, { multiCurrency = false, bankCurrency, previous, historical = false } = {}) {
   const type = input.type || 'expense';
   if (!['income', 'expense'].includes(type)) invalid('Type must be expense or income.');
-  const options = type === 'expense' ? expenseCategories : incomeCategories;
-  const category = options.find((option) => option.toLowerCase() === String(input.category).trim().toLowerCase());
-  if (!category) invalid(`Category must be one of ${options.join(', ')}.`);
+  const { name: category } = categoryLabels(company, type, input.category);
+  const retained = previous?.type === type && previous.category === category;
+  if (!category || (!retained && !categoryOptions(company, type, historical).includes(category))) {
+    invalid(`Choose an available ${type === 'expense' ? 'spending' : 'income'} category in this workspace.`);
+  }
   const date = dateValue(input.date);
   if (date > businessDay(company)) invalid('Use today or an earlier date for recorded transactions.');
+  const fiscal = requestedFiscalPeriod(input.fiscalYear, company);
+  if (fiscal && (date < fiscal.start || date > fiscal.day)) invalid('Choose a date within the selected fiscal year.');
   if (bankCurrency && input.currency && input.currency !== bankCurrency) {
     invalid('The transaction currency must match the selected bank account.');
   }

@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { BankReview, Company, Entry } from './models.js';
-import { activeEntries, forecastWithEntries, summarize, workspaceCashAnchor } from './analytics.js';
+import { activeEntries, forecastWithEntries, summarizeCurrentFiscalYear, workspaceCashAnchor } from './analytics.js';
 import { digest, token } from './auth.js';
 import { currencies } from '../../shared/constants.js';
 import { merchantHints } from './merchant-rules.js';
@@ -39,8 +39,9 @@ export function bankCoverage(periods) {
   return merged;
 }
 
-const publicAccount = ({ _id, name, currency, foreignClosing, cashAsOf, cashCents, coverage = [] }, baseCurrency) => ({
-  id: String(_id), name, currency: currency ?? baseCurrency, asOf: day(cashAsOf), closing: cashCents ?? null,
+const publicAccount = ({ _id, name, bankName, accountNumber, ifsc, currency, foreignClosing, cashAsOf, cashCents, coverage = [] }, baseCurrency) => ({
+  id: String(_id), name,
+  ...(bankName && { bankName }), ...(accountNumber && { accountLastFour: accountNumber.slice(-4) }), ...(ifsc && { ifsc }), currency: currency ?? baseCurrency, asOf: day(cashAsOf), closing: cashCents ?? null,
   ...(foreignClosing && { foreignClosing }),
   coverage: coverage.map(({ start, end }) => ({ start: day(start), end: day(end) })),
   gaps: coverage.slice(1).map(({ start }, index) => ({ start: shiftDay(coverage[index].end, 1), end: shiftDay(start, -1) })),
@@ -253,13 +254,14 @@ async function inspect(company, request, { multiCurrency }) {
       { allowZero: true, allowNegative: true });
   }
   // Include every input used by the preview so edits between review and commit trigger a recheck.
-  const stats = await summarize(company, 3, new Date(), false, true);
+  const now = new Date();
+  const stats = await summarizeCurrentFiscalYear(company, 3, now, true);
   const projectedCompany = closing && !workspaceCashAnchor(company) ? {
     ...company, bankAccounts: company.bankAccounts.map((item) => item._id.equals(account._id) ?
       { ...item, cashAsOf: period.end, cashCents: closing.cents } : item),
   } : company;
   const projectedAccount = projectedCompany.bankAccounts.find((item) => item._id.equals(account._id));
-  const projectedStats = projectedCompany === company ? stats : await summarize(projectedCompany, 3, new Date(), false, true);
+  const projectedStats = projectedCompany === company ? stats : await summarizeCurrentFiscalYear(projectedCompany, 3, now, true);
   const impact = importImpact(projectedStats, projectedCompany, projectedAccount, rows, statuses, choices);
   const checksum = digest(JSON.stringify([keys, rows, statuses, choices, +period.start, +period.end, request.closing ?? null,
     stats.asOf, stats.cash, stats.forecastInputs, stats.current, impact]));
@@ -284,6 +286,11 @@ export function registerBankRoutes(api, { auth, editor, wrap, changed, notify })
 
   api.post('/bank/accounts', auth, editor, wrap(async (req, res) => {
     const name = string(req.body.name, 'Account name', 70);
+    const bankName = req.body.bankName === undefined ? '' : string(req.body.bankName, 'Bank name', 100);
+    const accountNumber = string(req.body.accountNumber ?? '', 'Account number', 50, 0).replace(/[\s-]/g, '');
+    const ifsc = string(req.body.ifsc ?? '', 'IFSC code', 11, 0).toUpperCase();
+    if (accountNumber && !/^\d{4,34}$/.test(accountNumber)) bad('Enter an account number with 4–34 digits.');
+    if (ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) bad('Enter a valid 11-character IFSC code.');
     const currency = choice(req.body.currency ?? req.company.currency, currencies, 'bank account currency');
     if (currency !== req.company.currency && !req.access.multiCurrency) {
       bad('Multiple currencies require the Team plan.', 403, 'PLAN_FEATURE_REQUIRED');
@@ -292,7 +299,8 @@ export function registerBankRoutes(api, { auth, editor, wrap, changed, notify })
       const accounts = company.bankAccounts ?? [];
       if (accounts.length >= 20) bad('This workspace can track up to 20 bank accounts.');
       if (accounts.some((item) => item.name.toLowerCase() === name.toLowerCase())) bad('An account with that name already exists.', 409);
-      const item = { _id: new ObjectId(), name, currency, coverage: [] };
+      const item = { _id: new ObjectId(), name, currency, coverage: [], ...(bankName && { bankName }),
+        ...(accountNumber && { accountNumber }), ...(ifsc && { ifsc }) };
       await Company.updateOne({ _id: company._id }, { $push: { bankAccounts: item } });
       return publicAccount(item, company.currency);
     });

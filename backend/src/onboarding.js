@@ -1,3 +1,4 @@
+import { fiscalStartMonth } from '../../shared/finance.js';
 import { currencies } from '../../shared/constants.js';
 import { businessTypes, countries, industries } from '../../shared/onboarding.js';
 import { BillingDraft } from './billing-models.js';
@@ -10,8 +11,7 @@ export function businessDetails(input) {
   const industry = choice(input?.industry, industries, 'industry');
   const country = choice(input?.country, Object.keys(countries), 'country');
   const currency = choice(input?.currency, currencies, 'currency');
-  const financialYearStart = input?.financialYearStart;
-  if (!Number.isInteger(financialYearStart) || financialYearStart < 1 || financialYearStart > 12) throw new HttpError(400, 'Choose the first month of the financial year.');
+  const financialYearStart = fiscalStartMonth;
   const address = string(input?.address ?? '', 'Company address', 300, 0);
   const taxId = string(input?.taxId ?? '', 'Tax identification number', 40, 0).toUpperCase();
   if (taxId && country === 'IN' && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(taxId)) {

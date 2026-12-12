@@ -3,7 +3,8 @@ import { ArrowLeft, ArrowRight, Check, CreditCard, LayoutGrid, LockKeyhole, Penc
 import { basePrice, discountedTerms, planById, plans, priceTerms, seatCount, trialDays, validWorkspaceCount, workspaceCount } from '../../shared/billing.js';
 import { currencies } from '../../shared/constants.js';
 import { currencyOptionLabel, defaultCurrency } from '../../shared/finance.js';
-import { businessTypes, countries, industries, monthsOfYear } from '../../shared/onboarding.js';
+import { fiscalStartMonth } from '../../shared/finance.js';
+import { businessTypes, countries, industries } from '../../shared/onboarding.js';
 import { api, money, useData } from './api.js';
 import { loadRazorpay, openRazorpay } from './razorpay-checkout.js';
 import { AccountTabs, Brand, CornerOrbits, ErrorBox, PageTitle } from './ui.jsx';
@@ -87,7 +88,7 @@ function CompanyStep({ draft, selection, complete }) {
   return <form className="form-stack" aria-busy={busy} onSubmit={(event) => {
     event.preventDefault();
     const business = Object.fromEntries(new FormData(event.currentTarget));
-    business.financialYearStart = Number(business.financialYearStart);
+    business.financialYearStart = fiscalStartMonth;
     void run(async () => complete(await api('/billing/onboarding', { method: 'POST', body: { business, selection } })));
   }}>
     <label>Company name<input name="name" autoComplete="organization" maxLength={80} defaultValue={business.name} required /></label>
@@ -103,9 +104,6 @@ function CompanyStep({ draft, selection, complete }) {
       <label>Country<select name="country" value={country} onChange={(event) => setCountry(event.target.value)}>{Object.entries(countries).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
       <label>Base currency<select name="currency" defaultValue={business.currency ?? defaultCurrency}>{currencies.map((currency) => <option key={currency} value={currency}>{currencyOptionLabel(currency)}</option>)}</select></label>
     </div>
-    <label>Financial year starts in<select name="financialYearStart" defaultValue={business.financialYearStart ?? 4}>
-      {monthsOfYear.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
-    </select></label>
     <details className="billing-optional" open={business.address || business.taxId ? true : undefined}>
       <summary>Optional billing details</summary>
       <div className="form-stack">

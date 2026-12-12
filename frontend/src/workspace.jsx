@@ -1,4 +1,4 @@
-import { currencyOptionLabel } from '../../shared/finance.js';
+import { businessDay, currencyOptionLabel, fiscalPeriod, fiscalYearOf } from '../../shared/finance.js';
 import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, ChevronRight, CreditCard, FileText, Hourglass, LayoutGrid, LockKeyhole, LogOut, Menu, Plus, ReceiptText, Settings as SettingsIcon, Sparkles, UserRound, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isPlanUpgrade, planAccess, planById } from '../../shared/billing.js';
@@ -6,11 +6,12 @@ import { paymentsHref, PlanDetails, SubscriptionBanner, SubscriptionPage } from 
 import { currencies } from '../../shared/constants.js';
 import { api, useData, useLedgerRefresh } from './api.js';
 import { Dashboard } from './dashboard.jsx';
+import { FiscalYearControl } from './FiscalYearControl.jsx';
 import { Alerts, Analytics, Runway, Settings } from './pages.jsx';
 import { Reports } from './reports.jsx';
 import { Profile } from './profile.jsx';
 import { EntryModal, ImportModal, TransactionBreakdown, Transactions } from './transactions.jsx';
-import { BankImportModal } from './bank-review.jsx';
+import { BankAccountModal, BankImportModal } from './bank-review.jsx';
 import { AccountTabs, Avatar, Brand, Empty, ErrorBox, Modal, PageTitle, useNavigationDrawer } from './ui.jsx';
 import { native } from './native.js';
 import { WorkspaceList, workspaceHref } from './workspaces.jsx';
@@ -108,7 +109,8 @@ function Header({ route, user, company, count, logout, mobile, setMobile, showAl
 
 export default function Workspace({ route: requestedRoute, token, session, replace, logout, options, accountError, requestedPlan, clearTrial }) {
   const { user, company } = session;
-  const [months, setMonths] = useState(6);
+  const [months, setMonths] = useState(12);
+  const [selectedYear, setSelectedYear] = useState(null);
   const [mobile, setMobile] = useState(false);
   const drawer = useNavigationDrawer(mobile, setMobile);
   const [modal, setModal] = useState(null);
@@ -144,7 +146,16 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   const lockedRoute = allowed && growthPages.includes(route) && !features.growth;
   const showWorkspaceData = allowed && !lockedRoute && !['billing', 'profile', 'workspaces'].includes(route);
   const [version, changed] = useLedgerRefresh(showWorkspaceData);
-  const stats = useData(showWorkspaceData ? `/analytics?months=${months}` : null, `${version}:${features.growth}`, { keepPreviousData: true });
+  const day = businessDay(company);
+  const currentYear = fiscalYearOf(day);
+  const periodPage = ['overview', 'analytics', 'transactions', 'reports'].includes(route);
+  const fiscal = fiscalPeriod(day, periodPage ? selectedYear ?? currentYear : currentYear);
+  const stats = useData(showWorkspaceData ? `/analytics?months=${route === 'overview' ? 12 : months}&fiscalYear=${fiscal.year}` : null, `${version}:${features.growth}`, { keepPreviousData: true });
+  const fiscalStats = stats.data?.fiscalYear?.year === fiscal.year ? stats.data : null;
+  const oldest = stats.data?.fiscalYear?.firstEntry;
+  const firstYear = oldest ? Math.min(currentYear - 1, fiscalYearOf(new Date(oldest)), fiscal.year) : Math.min(currentYear - 1, fiscal.year);
+  const fiscalControl = <FiscalYearControl {...{ fiscal, currentYear, firstYear }} compact={route === 'overview'}
+    onChange={(value) => setSelectedYear(value === currentYear ? null : value)} />;
   const canEdit = allowed && user.role !== 'viewer';
 
   useEffect(() => {
@@ -229,20 +240,23 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     replace={replace} suggestedPlan={!token && isPlanUpgrade(subscription?.accessPlan, requestedPlan?.plan) ? requestedPlan.plan : null} />;
   else if (route === 'workspaces') content = <WorkspaceList {...{ company, workspaces, billing, isOwner, allowed, addWorkspace }} refresh={refreshBilling} />;
   else if (lockedRoute) content = <div className="panel panel-padding"><Empty title={workspacePages[route].label}>Included with Growth and Team.</Empty></div>;
-  else if (route === 'transactions') content = <Transactions key={token ?? 'ledger'} token={token} company={company} version={version} retry={changed} canEdit={canEdit} open={setModal} multiCurrency={features.multiCurrency} activity={features.team} showUpgrade={showUpgrade} />;
-  else if (route === 'reports') content = <Reports company={company} version={version} passwordProtection={features.team} showUpgrade={showUpgrade} />;
-  else if (route === 'settings') content = <Settings section={token} session={session} cash={stats.data?.cash} cashError={stats.error}
-    replace={replace} refreshed={changed} notice={setToast} features={features} showUpgrade={showUpgrade} profile={profile} />;
+  else if (route === 'transactions') content = <Transactions key={`${token ?? 'ledger'}:${fiscal.year}`} token={token} company={company} version={version} retry={changed}
+    canEdit={canEdit} open={setModal} multiCurrency={features.multiCurrency} activity={features.team} showUpgrade={showUpgrade} {...{ fiscal, fiscalControl }} />;
+  else if (route === 'reports') content = <Reports key={fiscal.year} company={company} version={version} passwordProtection={features.team} showUpgrade={showUpgrade} {...{ fiscal, fiscalControl }} />;
+  else if (route === 'settings') content = <Settings section={token} session={session} cash={fiscalStats?.cash} cashError={stats.error}
+    replace={replace} refreshed={changed} notice={setToast} features={features} showUpgrade={showUpgrade} profile={profile} version={version} />;
   else if (route === 'profile') content = profile;
-  else if (route === 'runway') content = <Runway stats={stats.data?.trend ? stats.data : null} statsError={stats.error}
+  else if (route === 'runway') content = <Runway stats={fiscalStats?.trend ? fiscalStats : null} statsError={stats.error}
     company={company} section={token} version={version} canEdit={canEdit} changed={changed} notice={setToast} />;
+  else if (route === 'overview') content = <Dashboard stats={features.growth && !fiscalStats?.trend ? null : fiscalStats}
+    {...{ company, canEdit, features, fiscalControl }} error={stats.error} retry={changed} refreshing={stats.loading}
+    open={setModal} edit={(record) => setModal({ kind: 'entry', record })} />;
   else if (stats.error) content = <div className="panel panel-padding"><ErrorBox>{stats.error}</ErrorBox><button className="button secondary" onClick={changed}>Retry</button></div>;
-  else if (!stats.data || (features.growth && !stats.data.trend)) content = <div className="panel"><Empty title="Loading workspace…" /></div>;
+  else if (!fiscalStats || (features.growth && !fiscalStats.trend)) content = <section className="panel panel-padding"><Empty title="Loading workspace…" /></section>;
   else {
-    const props = { stats: stats.data, company, months, setMonths, features, refreshing: stats.loading };
+    const props = { stats: fiscalStats, company, months, setMonths, features, refreshing: stats.loading, fiscalControl };
     if (route === 'analytics') content = <Analytics {...props} version={version} section={token} />;
-    else if (route === 'alerts') content = <Alerts {...props} />;
-    else content = <Dashboard {...props} canEdit={canEdit} open={setModal} edit={(record) => setModal({ kind: 'entry', record })} />;
+    else content = <Alerts {...props} />;
   }
   const count = stats.data?.alerts?.length ?? 0;
   return <div className="app-shell">
@@ -262,8 +276,9 @@ export default function Workspace({ route: requestedRoute, token, session, repla
         {content}
       </main>
     </div>
-    {canEdit && modal?.kind === 'entry' && <EntryModal record={modal.record} company={company} multiCurrency={features.multiCurrency} close={() => setModal(null)} complete={complete} />}
+    {canEdit && modal?.kind === 'entry' && <EntryModal fiscal={fiscal} record={modal.record} company={company} multiCurrency={features.multiCurrency} close={() => setModal(null)} complete={complete} />}
     {canEdit && modal?.kind === 'import' && <ImportModal multiCurrency={features.multiCurrency} close={() => setModal(null)} complete={complete} />}
+    {canEdit && modal?.kind === 'bank-account' && <BankAccountModal company={company} multiCurrency={features.multiCurrency} close={() => setModal(null)} complete={complete} />}
     {canEdit && modal?.kind === 'bank-import' && <BankImportModal Breakdown={TransactionBreakdown} company={company} multiCurrency={features.multiCurrency} initialAccount={modal.account} pending={modal.pending} close={() => setModal(null)} complete={complete} />}
     {modal?.kind === 'workspace' && <Modal title="Create workspace" description="Start a separate ledger, team, and set of workspace connections under the same subscription." close={() => { if (!addingWorkspace) setModal(null); }}>
       <form className="form-stack" onSubmit={createWorkspace}>

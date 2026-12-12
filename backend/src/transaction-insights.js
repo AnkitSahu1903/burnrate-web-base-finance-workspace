@@ -12,7 +12,7 @@ const sum = (rows) => {
   return { ...totals, net: totals.income - totals.expense };
 };
 
-export function transactionInsightFacets(today, tomorrow, months) {
+export function transactionInsightFacets(today, tomorrow, months, fiscalStart) {
   const previous = monthStart(today, -1);
   const previousDays = new Date(+monthStart(today) - 86_400_000).getUTCDate();
   const comparableDay = Math.min(today.getUTCDate(), previousDays);
@@ -25,7 +25,7 @@ export function transactionInsightFacets(today, tomorrow, months) {
     { $and: [{ $gte: ['$date', previous] }, { $lte: ['$date', priorThrough] }] },
   ] };
   const repeatPipeline = (type, limit) => [
-    { $match: { type, date: { $gte: monthStart(today, -3), $lt: current },
+    { $match: { type, date: { $gte: fiscalStart > monthStart(today, -3) ? fiscalStart : monthStart(today, -3), $lt: current },
       excludeFromBurn: { $ne: true }, category: { $nin: [fundingCategory, transferCategory] } } },
     { $group: {
       _id: { description: { $toLower: { $trim: { input: '$description' } } }, type: '$type', category: '$category',
@@ -43,7 +43,7 @@ export function transactionInsightFacets(today, tomorrow, months) {
   ];
   return {
     insightMonths: [
-      { $match: { date: { $lt: tomorrow } } },
+      { $match: { date: { $lt: tomorrow, ...(fiscalStart && { $gte: fiscalStart }) } } },
       { $group: {
         _id: {
           month: { $cond: [inReviewWindow, { $dateToString: { format: '%Y-%m', date: '$date' } }, ''] },
@@ -94,7 +94,7 @@ function largest(rows, type) {
 const comparableRows = (rows, month) => rows.filter((row) => row._id.month === month && row.comparableCount)
   .map((row) => ({ ...row, count: row.comparableCount, cents: row.comparableCents }));
 
-export function transactionInsights(rows, repeats, today, months) {
+export function transactionInsights(rows, repeats, today, months, fiscalStart) {
   let first;
   let last;
   let count = 0;
@@ -106,7 +106,7 @@ export function transactionInsights(rows, repeats, today, months) {
   const recorded = rows.filter(operating);
   const current = dateKey(today).slice(0, 7);
   const previous = dateKey(monthStart(today, -1)).slice(0, 7);
-  const recentMonths = [-3, -2, -1].map((offset) => {
+  const recentMonths = [-3, -2, -1].filter((offset) => !fiscalStart || monthStart(today, offset) >= fiscalStart).map((offset) => {
     const month = dateKey(monthStart(today, offset)).slice(0, 7);
     return { month, ...sum(recorded.filter((row) => row._id.month === month)) };
   });

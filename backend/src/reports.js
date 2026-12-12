@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
-import { categories, roles } from '../../shared/constants.js';
+import { categoryColor } from '../../shared/transaction-category.js';
+import { roles } from '../../shared/constants.js';
 import { businessDay, countsInBurn } from '../../shared/finance.js';
 import { reportScopes } from '../../shared/report-scopes.js';
 import { activeEntries, monthStart, nextUtcDay, summarize } from './analytics.js';
@@ -11,10 +12,10 @@ const netCash = ({ income, expense }) => income - expense;
 const salesCategory = 'Sales';
 const scopeFilters = { all: {}, sales: { type: 'income', category: salesCategory }, income: { type: 'income' }, expense: { type: 'expense' } };
 
-export async function reportHistory(company, now = new Date()) {
-  const day = businessDay(company, now);
+export async function reportHistory(company, now = new Date(), fiscal = null) {
+  const day = fiscal?.day ?? businessDay(company, now);
   const groups = await Entry.aggregate([
-    { $match: { company: company._id, ...activeEntries, date: { $lt: nextUtcDay(day) } } },
+    { $match: { company: company._id, ...activeEntries, date: { $lt: nextUtcDay(day), ...(fiscal && { $gte: fiscal.start }) } } },
     { $group: {
       _id: {
         month: { $dateToString: { format: '%Y-%m', date: '$date' } },
@@ -27,19 +28,21 @@ export async function reportHistory(company, now = new Date()) {
   const first = groups[0]?.firstDate;
   return {
     asOf: isoDate(day),
+    ...(fiscal && { fiscalStart: isoDate(fiscal.start) }),
     firstDate: first ? isoDate(first) : null,
-    maxMonths: first ? (day.getUTCFullYear() - first.getUTCFullYear()) * 12 + day.getUTCMonth() - first.getUTCMonth() + 1 : 0,
+    maxMonths: fiscal?.months ?? (first ? (day.getUTCFullYear() - first.getUTCFullYear()) * 12 + day.getUTCMonth() - first.getUTCMonth() + 1 : 0),
     months: groups.map(({ _id, firstDate, count, cents }) => ({ ..._id, firstDate: isoDate(firstDate), count, cents })),
   };
 }
 
-export async function buildReport(company, months, now = new Date(), scope = 'all') {
-  const day = businessDay(company, now);
-  const start = months === 'all' ? null : monthStart(day, 1 - months);
+export async function buildReport(company, months, now = new Date(), scope = 'all', fiscal = null) {
+  const day = fiscal?.day ?? businessDay(company, now);
+  const count = fiscal ? Math.min(months === 'all' ? fiscal.months : months, fiscal.months) : months;
+  const start = count === 'all' ? null : monthStart(day, 1 - count);
   const dateFilter = { $lt: nextUtcDay(day) };
   if (start) dateFilter.$gte = start;
   const [snapshot, records] = await Promise.all([
-    scope === 'all' ? summarize(company, 3, now) : null,
+    scope === 'all' ? summarize(company, 3, now, false, false, fiscal) : null,
     Entry.find({ company: company._id, ...activeEntries, ...scopeFilters[scope], date: dateFilter })
       .sort({ date: 1, createdAt: 1, _id: 1 })
       .select('date description category type cents foreignAmount notes excludeFromBurn createdBy updatedBy -_id').lean(),
@@ -49,7 +52,7 @@ export async function buildReport(company, months, now = new Date(), scope = 'al
   const monthly = new Map();
   const spending = new Map();
   if (start) {
-    for (let offset = 1 - months; offset <= 0; offset++) {
+    for (let offset = 1 - count; offset <= 0; offset++) {
       monthly.set(isoDate(monthStart(day, offset)).slice(0, 7), emptyTotals());
     }
   }
@@ -66,11 +69,12 @@ export async function buildReport(company, months, now = new Date(), scope = 'al
     return { ...record, date, excludeFromBurn: !included };
   });
   const breakdown = [...spending].map(([name, cents]) => ({
-    name, cents, color: categories.find((category) => category.name === name)?.color ?? '#9a97ae',
+    name, cents, color: categoryColor(name),
   })).sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name));
 
   const asOf = isoDate(day);
-  const period = { start: start ? isoDate(start) : entries[0]?.date ?? null, end: asOf, key: months === 'all' ? 'all' : `${months}m` };
+  const period = { start: start ? isoDate(start) : entries[0]?.date ?? null, end: asOf,
+    key: fiscal && months === 'all' ? `fy-${fiscal.year}` : count === 'all' ? 'all' : `${count}m` };
   if (scope !== 'all') {
     const type = scope === 'expense' ? 'expense' : 'income';
     return { scope, asOf, period, entries, cents: totals[type], trend: [...monthly].map(([month, amounts]) => ({ month, cents: amounts[type] })) };

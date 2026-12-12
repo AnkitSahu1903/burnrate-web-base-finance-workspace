@@ -9,11 +9,11 @@ import { createApp } from '../src/app.js';
 import { buildSuggestions, prioritizeSuggestions } from '../../frontend/src/insight-suggestions.js';
 import { monthStart, project, summarize, summarizeQuarters } from '../src/analytics.js';
 import { connectDatabase, databaseModels } from '../src/database.js';
-import { Company, EmailDelivery, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from '../src/models.js';
+import { BankReview, Company, EmailDelivery, Entry, GoogleFlow, Integration, PendingSignup, Session, User } from '../src/models.js';
 import { digest, hashPassword, token } from '../src/auth.js';
 import { BillingSubscription } from '../src/billing-models.js';
 import { checkRunwayEmail } from '../src/notifications.js';
-import { businessDay, fundingCategory, moneyLocale, transferCategory } from '../../shared/finance.js';
+import { businessDay, dateKey, fiscalPeriod, fundingCategory, moneyLocale, transferCategory } from '../../shared/finance.js';
 
 const dbName = `burnrate_test_${randomUUID().replaceAll('-', '')}`;
 const password = 'test-only-password';
@@ -164,6 +164,80 @@ test('isolated demo returns historical runway and a seeded ledger', async () => 
   assert.equal(summary.forecast.historyMonths, 3);
   assert.ok(summary.forecast.months >= 9 && summary.forecast.months <= 10);
   assert.equal((await demo.request('/transactions?size=3', 200)).records.length, 3);
+});
+
+test('workspace categories flow through transactions, imports, bank reviews and analytics', async () => {
+  const company = await Company.create({ name: 'Workspace categories', currency: 'INR' });
+  const owner = await clientFor(company, 'categories-owner', 'admin');
+  const viewer = await clientFor(company, 'categories-viewer', 'viewer');
+  const change = (action, fields = {}) => owner.request('/company/categories', 200, 'PATCH', { type: 'expense', action, ...fields });
+  const fiscal = fiscalPeriod(businessDay(company));
+  const day = dateKey(fiscal.day);
+  const expense = { date: day, type: 'expense', category: 'Field research', amount: '25', description: 'Site visit' };
+  await viewer.request('/company/categories', 403, 'PATCH', { type: 'expense', action: 'add', name: expense.category });
+  await change('mode', { mode: 'custom' });
+  await change('add', { name: expense.category });
+  await owner.request('/company/categories', 200, 'PATCH', { type: 'income', action: 'add', name: 'Research grants' });
+  await owner.request('/transactions', 400, 'POST', { ...expense, category: 'Travel' });
+  const recorded = await owner.request('/transactions', 201, 'POST', expense);
+  await owner.request('/transactions', 201, 'POST', { ...expense, type: 'income', category: 'Research grants' });
+  const csv = `description,category,date,amount,type\nSurvey tools,Field research,${day},10,expense`;
+  assert.equal((await owner.request('/transactions/import', 200, 'POST', { csv })).imported, 1);
+
+  const account = await owner.request('/bank/accounts', 201, 'POST', {
+    bankName: 'HDFC Bank', name: 'Operating', accountNumber: '00123456789', ifsc: 'hdfc0001234',
+  });
+  assert.equal(account.bankName, 'HDFC Bank');
+  assert.equal(account.accountLastFour, '6789');
+  assert.equal(account.accountNumber, undefined);
+  assert.equal(account.ifsc, 'HDFC0001234');
+  await owner.request('/bank/accounts', 201, 'POST', { bankName: 'HDFC Bank', name: 'Reserve' });
+  await owner.request('/bank/accounts', 400, 'POST', { bankName: 'HDFC Bank', name: 'Invalid branch', ifsc: 'ABC' });
+  await BankReview.create({ company: company._id, account: account.id, key: 'category-review',
+    entry: { ...expense, date: new Date(day), cents: 2500 } });
+
+  await change('rename', { current: expense.category, name: 'Fieldwork' });
+  assert.equal((await owner.request('/transactions/import', 200, 'POST', { csv })).skipped, 1);
+  assert.equal((await owner.request('/bank', 200)).accounts[0].pending[0].category, 'Fieldwork');
+  const analytics = await owner.request(`/analytics?fiscalYear=${fiscal.year}`, 200);
+  assert.deepEqual(analytics.categories.map(({ name, cents }) => ({ name, cents })), [{ name: 'Fieldwork', cents: 3500 }]);
+  assert.ok(analytics.transactionCategories.some(({ name }) => name === 'Research grants'));
+  await change('archive', { current: 'Fieldwork' });
+  await owner.request('/transactions', 400, 'POST', { ...expense, category: 'Fieldwork' });
+  assert.equal((await owner.request('/transactions/import', 200, 'POST', { csv })).skipped, 1);
+  await owner.request('/transactions/import', 400, 'POST', { csv: csv.replace('Survey tools', 'New survey tools') });
+  await owner.request(`/transactions/${recorded.id}`, 200, 'PATCH', { ...expense, category: 'Fieldwork', notes: 'Existing category retained' });
+  await change('restore', { current: 'Fieldwork' });
+  await owner.request('/transactions', 201, 'POST', { ...expense, category: 'Fieldwork' });
+});
+
+test('fiscal views scope the ledger, cash movement, trends and reports at the April boundary', async () => {
+  const company = await Company.create({ name: 'Fiscal boundary', currency: 'INR' });
+  const owner = await clientFor(company, 'fiscal-owner', 'admin');
+  const { year } = fiscalPeriod(businessDay(company));
+  const march = `${year}-03-31`;
+  const april = `${year}-04-01`;
+  await Entry.insertMany([
+    { company: company._id, date: new Date(march), type: 'income', category: 'Services', cents: 10_000, description: 'March receipt' },
+    { company: company._id, date: new Date(april), type: 'expense', category: 'Payroll', cents: 3000, description: 'April expense' },
+  ]);
+  const result = await summarize(company, 12, new Date(`${april}T12:00:00Z`), true, false, fiscalPeriod(new Date(april)));
+  assert.deepEqual(result.fiscalTotals, { income: 0, expense: 3000, count: 1 });
+  assert.equal(result.previous.income, 0);
+  assert.equal(result.cash.balance, 7000);
+  assert.equal(result.cash.ledger.balance, -3000);
+  assert.deepEqual(result.trend.map(({ month }) => month), [`${year}-04`]);
+  assert.deepEqual(result.insights.recentMonths, []);
+  assert.deepEqual(result.recentEntries.map(({ description }) => description), ['April expense']);
+  assert.deepEqual(result.transactionCategories.map(({ name }) => name), ['Payroll']);
+  const old = await owner.request(`/transactions?fiscalYear=${year - 1}&to=${april}`, 200);
+  assert.deepEqual(old.records.map(({ date }) => date), [march]);
+  const current = await owner.request(`/transactions?fiscalYear=${year}&from=${march}`, 200);
+  assert.deepEqual(current.records.map(({ date }) => date), [april]);
+  const quarters = await owner.request(`/analytics/quarters?count=4&fiscalYear=${year}`, 200);
+  assert.equal(quarters.quarters[0].start, april);
+  const report = await owner.request(`/reports/history?fiscalYear=${year - 1}`, 200);
+  assert.deepEqual(report.months.map(({ firstDate }) => firstDate), [march]);
 });
 
 test('quarterly analytics covers full past quarters and respects the workspace business date', async () => {

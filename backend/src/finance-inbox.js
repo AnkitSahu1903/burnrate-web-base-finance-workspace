@@ -3,7 +3,7 @@ import { scopedId } from './bank-reconciliation.js';
 import { financeQuery, financeTransaction } from './finance-store.js';
 import { merchantHints, merchantKey, teachMerchant } from './merchant-rules.js';
 import { Entry } from './models.js';
-import { expenseCategories, incomeCategories } from '../../shared/constants.js';
+import { categoryOptions } from '../../shared/transaction-category.js';
 import { businessDay } from '../../shared/finance.js';
 import { shiftDay } from '../../shared/planning.js';
 import { cents, choice, HttpError, string } from './validation.js';
@@ -85,7 +85,7 @@ export function registerFinanceInbox(api, { auth, editor, wrap, changed }) {
       invalid('Choose a transaction with a recognizable merchant.');
     }
     const merchant = string(req.body?.merchant, 'Merchant name', 80);
-    const category = choice(req.body?.category, entry.type === 'income' ? incomeCategories : expenseCategories, 'category');
+    const category = choice(req.body?.category, categoryOptions(req.company, entry.type), 'category');
     await teachMerchant(company, entry.type, key, merchant, category);
     changed(company);
     res.json({ merchant, category });

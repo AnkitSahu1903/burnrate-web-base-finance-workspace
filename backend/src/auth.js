@@ -3,7 +3,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { Company, EmailDelivery, Session, User } from './models.js';
 import { HttpError } from './validation.js';
-import { workspaceTimeZone } from '../../shared/finance.js';
+import { fiscalStartMonth, workspaceTimeZone } from '../../shared/finance.js';
 import { workspaceAccess } from './billing-access.js';
 
 const derive = promisify(scrypt);
@@ -54,7 +54,7 @@ export function identity(company, user, canReadCash = true) {
       id: company.id ?? String(company._id), name: company.name, currency: company.currency,
       ...(canReadCash && { cashCents: company.cashCents, cashAsOf: company.cashAsOf }), threshold: company.threshold, demo: company.demo,
       timeZone: workspaceTimeZone(company), ownerId: company.owner ? String(company.owner) : null, runwayEmail: company.runwayEmail ?? false,
-      financialYearStart: company.financialYearStart,
+      financialYearStart: fiscalStartMonth, transactionCategories: company.transactionCategories ?? {},
       ...(company.billingManaged && { billingManaged: true }),
       ...(company.billingSlot && { billingSlot: company.billingSlot }),
     } : null,

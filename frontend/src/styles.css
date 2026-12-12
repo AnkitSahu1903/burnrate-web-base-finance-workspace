@@ -501,7 +501,7 @@ textarea { resize: vertical; width: 100%; }
 
 .threshold-graphic { --threshold-color: var(--accent); margin-top: 17px; }
 .threshold-graphic[data-risk='true'] { --threshold-color: #ad3c33; }
-.threshold-rail { position: relative; height: 7px; border-radius: 10px; background: #ece9f6; }
+.threshold-rail { position: relative; height: 7px; margin: 0; border-radius: 10px; background: #ece9f6; }
 .threshold-fill { display: block; height: 100%; border-radius: inherit; background: var(--threshold-color); }
 .threshold-marker { position: absolute; top: -4px; width: 2px; height: 15px; background: #39324f; }
 .threshold-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 10px; color: var(--muted); font-size: 11px; }

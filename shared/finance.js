@@ -17,6 +17,24 @@ export function moneyFormatter(currency = defaultCurrency, options) {
 
 export const monthStart = (date, offset = 0) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1));
 
+export const fiscalStartMonth = 4;
+export const dateKey = (date) => date.toISOString().slice(0, 10);
+export const fiscalYearOf = (day) => day.getUTCFullYear() - Number(day.getUTCMonth() < fiscalStartMonth - 1);
+export const fiscalYearLabel = (year) => `FY ${year}–${String(year + 1).slice(-2)}`;
+
+export function fiscalYearBounds(year) {
+  const start = new Date(Date.UTC(year, fiscalStartMonth - 1, 1));
+  const end = new Date(Date.UTC(year + 1, fiscalStartMonth - 1, 0));
+  return { start, end };
+}
+
+export function fiscalPeriod(today, year = fiscalYearOf(today)) {
+  const { start, end } = fiscalYearBounds(year);
+  const day = today < end ? today : end;
+  const months = (day.getUTCFullYear() - start.getUTCFullYear()) * 12 + day.getUTCMonth() - start.getUTCMonth() + 1;
+  return { year, start, end, day, months };
+}
+
 export function businessDay(company, now = new Date()) {
   const parts = new Intl.DateTimeFormat('en', {
     timeZone: workspaceTimeZone(company), year: 'numeric', month: '2-digit', day: '2-digit',

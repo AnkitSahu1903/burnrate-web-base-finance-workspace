@@ -8,15 +8,15 @@ import { adminPortalPath, isAdminPortalPath, isLegacyAdminPath } from '../../sha
 import { currencies } from '../../shared/constants.js';
 import { businessDay, countsInBurn, workspaceTimeZones } from '../../shared/finance.js';
 import { reportScopes } from '../../shared/report-scopes.js';
-import { classifyTransaction, fallbackCategory } from '../../shared/transaction-category.js';
-import { cents, choice, dateValue, earliestTransactionYear, emailAddress, entryFields, HttpError, passwordValue, phoneNumber, profilePhoto, string } from './validation.js';
+import { categoryLabels, categoryOptions, classifyTransaction, fallbackCategory } from '../../shared/transaction-category.js';
+import { cents, choice, dateValue, earliestTransactionYear, emailAddress, entryFields, HttpError, passwordValue, phoneNumber, profilePhoto, requestedFiscalPeriod, string } from './validation.js';
 import { BankReview, Company, Entry, PendingSignup, Session, User } from './models.js';
 import { accountIdentity, authenticate, authenticateAccount, beginSession, deliverLink, digest, endSession, hashPassword, identity, mailState, matchPassword, needsPasswordUpgrade, permit, token, tokenExpiry } from './auth.js';
 import { withRegistrationTransaction } from './database.js';
 import { BillingDraft, BillingSubscription } from './billing-models.js';
 import { billingRequired, selectedPlan, trialEnrollmentEnabled } from './billing-config.js';
 import { completeGoogle, finishGoogleSetup, getGoogleSetup, googleEnabled, startGoogle } from './google-auth.js';
-import { activeEntries, operatingEntries, summarize, summarizeQuarters } from './analytics.js';
+import { activeEntries, operatingEntries, summarize, summarizeCurrentFiscalYear, summarizeQuarters } from './analytics.js';
 import { createDemo } from './demo.js';
 import { buildReport, reportHistory, sendExcel } from './reports.js';
 import { sendPdf } from './report-pdf.js';
@@ -27,6 +27,7 @@ import { registerIntegrationRoutes } from './integrations.js';
 import { registerBankRoutes } from './bank-reconciliation.js';
 import { registerPlanningRoutes } from './planning.js';
 import { registerFinanceInbox } from './finance-inbox.js';
+import { changeWorkspaceCategories, withWorkspaceCategories } from './workspace-categories.js';
 import { registerAdminRoutes } from './admin-routes.js';
 import { requirePlatformSetting } from './admin-settings.js';
 import { publicSite, siteForVisitors } from './site-content.js';
@@ -154,14 +155,21 @@ function csvHeaders(headings) {
   return headers;
 }
 
-async function saveImportedEntries(req, entries, { batchId = '', bank = false } = {}) {
+async function saveImportedEntries(req, entries, { batchId = '', bank = false, csvIdentity, inactive = [], session } = {}) {
   // Bank import identity uses the original default categories so retries and existing imports match.
-  const identityEntries = bank ? entries.map((entry) => ({ ...entry, category: fallbackCategory(entry.type), excludeFromBurn: false })) : entries;
+  const identityEntries = bank ? entries.map((entry) => ({ ...entry, category: fallbackCategory(entry.type), excludeFromBurn: false })) : (csvIdentity ?? entries);
   const batch = digest(JSON.stringify([batchId, identityEntries.map((entry) => {
     if (!entry.foreignAmount) return entry;
     const { currency, cents } = entry.foreignAmount;
     return { ...entry, cents, foreignAmount: { currency } };
   })]));
+  if (inactive.length) {
+    const keys = inactive.map((index) => `${batch}:${index}`);
+    const imported = await Entry.find({ company: req.company._id, importKey: { $in: keys } }).select('importKey').session(session).lean();
+    const known = new Set(imported.map(({ importKey }) => importKey));
+    const unavailable = keys.findIndex((key) => !known.has(key));
+    if (unavailable >= 0) deny(400, `CSV record ${inactive[unavailable] + 1}: Choose an available category in this workspace.`);
+  }
   const importedAt = new Date();
   const result = await Entry.bulkWrite(entries.map((entry, index) => ({
     updateOne: {
@@ -171,8 +179,7 @@ async function saveImportedEntries(req, entries, { batchId = '', bank = false } 
       upsert: true,
       timestamps: false,
     },
-  })), { ordered: false });
-  if (req.company.runwayEmail && result.upsertedCount) queueRunwayEmail(req.company._id);
+  })), { ordered: false, session });
   return { imported: result.upsertedCount, skipped: entries.length - result.upsertedCount };
 }
 
@@ -198,15 +205,12 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
       if (!stream.write('event: ledger\ndata: changed\n\n')) stream.end();
     }
   };
-  const importEntries = async (req, res, entries, options) => {
-    try {
-      const result = await saveImportedEntries(req, entries, options);
-      if (result.imported) ledgerChanged(req.company._id);
-      res.json(result);
-    } catch (error) {
-      if (error.result?.upsertedCount) ledgerChanged(req.company._id);
-      throw error;
+  const finishImport = (req, res, result) => {
+    if (result.imported) {
+      ledgerChanged(req.company._id);
+      if (req.company.runwayEmail) queueRunwayEmail(req.company._id);
     }
+    res.json(result);
   };
   const proxy = process.env.TRUST_PROXY || (process.env.RENDER === 'true' ? '1' : '');
   if (proxy) app.set('trust proxy', /^\d+$/.test(proxy) ? Number(proxy) : proxy);
@@ -514,8 +518,10 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
 
   api.get('/analytics', workspaceAuth, wrap(async (req, res) => {
     const months = monthCount(req.query.months);
+    const now = new Date();
+    const fiscal = requestedFiscalPeriod(req.query.fiscalYear, req.company, now);
     const [{ recentEntries, ...stats }, bankPending] = await Promise.all([
-      summarize(req.company, req.access.growth ? months : 3, new Date(), true),
+      summarize(req.company, req.access.growth ? months : 3, now, true, false, fiscal),
       BankReview.countDocuments({ company: req.company._id }),
     ]);
     const recent = recentEntries.map(row);
@@ -525,9 +531,10 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
   }));
   api.get('/analytics/quarters', workspaceAuth, withFeature('growth'), wrap(async (req, res) => {
     const count = choice(req.query.count ?? '2', ['1', '2', '3', '4'], 'quarter range');
-    res.json(await summarizeQuarters(req.company, Number(count)));
+    const now = new Date();
+    res.json(await summarizeQuarters(req.company, Number(count), now, requestedFiscalPeriod(req.query.fiscalYear, req.company, now)));
   }));
-  api.get('/alerts', workspaceAuth, withFeature('growth'), wrap(async (req, res) => res.json({ alerts: (await summarize(req.company, 3)).alerts })));
+  api.get('/alerts', workspaceAuth, withFeature('growth'), wrap(async (req, res) => res.json({ alerts: (await summarizeCurrentFiscalYear(req.company)).alerts })));
 
   api.get('/transactions/changes', (req, _res, next) => {
     if (typeof req.query.workspace === 'string') req.headers['x-burnrate-workspace'] = req.query.workspace;
@@ -554,6 +561,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
 
   api.get('/transactions', workspaceAuth, wrap(async (req, res) => {
     const { q, type, category, from, to, account, entry } = req.query;
+    const fiscal = requestedFiscalPeriod(req.query.fiscalYear, req.company);
     const conditions = { company: req.company._id, ...activeEntries };
     if (entry) conditions._id = new mongoose.Types.ObjectId(id(entry));
     if (account) conditions.bankAccount = new mongoose.Types.ObjectId(id(account));
@@ -565,6 +573,11 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
       if (from) conditions.date.$gte = dateValue(from);
       if (to) conditions.date.$lte = dateValue(to);
       if (from && to && conditions.date.$gte > conditions.date.$lte) deny(400, 'The start date must precede the end date.');
+    }
+    if (fiscal) {
+      const lower = conditions.date?.$gte;
+      const upper = conditions.date?.$lte;
+      conditions.date = { $gte: lower > fiscal.start ? lower : fiscal.start, $lte: upper < fiscal.day ? upper : fiscal.day };
     }
     const page = Number(req.query.page ?? 1);
     const size = Number(req.query.size ?? 20);
@@ -588,8 +601,9 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
   }));
 
   api.get('/transactions/activity', workspaceAuth, withFeature('team'), wrap(async (req, res) => {
+    const fiscal = requestedFiscalPeriod(req.query.fiscalYear, req.company);
     const activity = await Entry.aggregate([
-      { $match: { company: req.company._id, 'activity.0': { $exists: true } } },
+      { $match: { company: req.company._id, 'activity.0': { $exists: true }, ...(fiscal && { date: { $gte: fiscal.start, $lte: fiscal.day } }) } },
       { $project: { description: 1, activity: 1 } },
       { $unwind: { path: '$activity', includeArrayIndex: 'eventIndex' } }, { $sort: { 'activity.at': -1, _id: -1, eventIndex: -1 } }, { $limit: 50 },
     ]);
@@ -597,13 +611,16 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
   }));
 
   api.post('/transactions', workspaceAuth, editor, wrap(async (req, res) => {
-    const account = transactionBankAccount(req.company, req.body.bankAccount);
-    const fields = entryFields(req.body, req.company, {
-      multiCurrency: req.access.multiCurrency, bankCurrency: account && (account.currency ?? req.company.currency),
-    });
-    const saved = await Entry.create({
-      ...fields, ...(account && { bankAccount: account._id }), company: req.company._id, expiresAt: req.company.expiresAt,
-      createdBy: actorOf(req.user), activity: [eventFor(req.user, 'created')], revision: 0,
+    const saved = await withWorkspaceCategories(req.company._id, async (company, session) => {
+      const account = transactionBankAccount(company, req.body.bankAccount);
+      const fields = entryFields(req.body, company, {
+        multiCurrency: req.access.multiCurrency, bankCurrency: account && (account.currency ?? company.currency),
+      });
+      const [entry] = await Entry.create([{
+        ...fields, ...(account && { bankAccount: account._id }), company: company._id, expiresAt: company.expiresAt,
+        createdBy: actorOf(req.user), activity: [eventFor(req.user, 'created')], revision: 0,
+      }], { session });
+      return entry;
     });
     ledgerChanged(req.company._id);
     if (req.company.runwayEmail) queueRunwayEmail(req.company._id);
@@ -612,26 +629,28 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
 
   api.patch('/transactions/:id', workspaceAuth, editor, wrap(async (req, res) => {
     const scope = { _id: id(req.params.id), company: req.company._id, ...activeEntries };
-    const previous = await Entry.findOne(scope).lean();
-    if (!previous) deny(404, 'Transaction not found.');
-    const account = transactionBankAccount(req.company, req.body.bankAccount === undefined ? previous.bankAccount : req.body.bankAccount);
-    const input = { ...req.body, excludeFromBurn: req.body.excludeFromBurn ?? previous.excludeFromBurn };
-    if (previous.foreignAmount && input.currency === undefined && input.exchangeRate === undefined) {
-      if (cents(input.amount) !== previous.cents) deny(400, 'Choose the original currency and its exchange rate to change this amount.');
-      const { currency, rate, cents: original } = previous.foreignAmount;
-      Object.assign(input, { currency, exchangeRate: rate, amount: (original / 100).toFixed(2) });
-    }
-    const fields = entryFields(input, req.company, {
-      multiCurrency: req.access.multiCurrency, bankCurrency: account && (account.currency ?? req.company.currency),
+    const saved = await withWorkspaceCategories(req.company._id, async (company, session) => {
+      const previous = await Entry.findOne(scope).session(session).lean();
+      if (!previous) deny(404, 'Transaction not found.');
+      const account = transactionBankAccount(company, req.body.bankAccount === undefined ? previous.bankAccount : req.body.bankAccount);
+      const input = { ...req.body, excludeFromBurn: req.body.excludeFromBurn ?? previous.excludeFromBurn };
+      if (previous.foreignAmount && input.currency === undefined && input.exchangeRate === undefined) {
+        if (cents(input.amount) !== previous.cents) deny(400, 'Choose the original currency and its exchange rate to change this amount.');
+        const { currency, rate, cents: original } = previous.foreignAmount;
+        Object.assign(input, { currency, exchangeRate: rate, amount: (original / 100).toFixed(2) });
+      }
+      const fields = entryFields(input, company, {
+        previous, multiCurrency: req.access.multiCurrency, bankCurrency: account && (account.currency ?? company.currency),
+      });
+      fields.foreignAmount ??= null;
+      if (req.body.bankAccount !== undefined) fields.bankAccount = account?._id ?? null;
+      const changes = changedFields(previous, fields);
+      if (!Object.keys(changes).length) return previous;
+      return Entry.findOneAndUpdate({ ...scope, revision: revisionOf(previous) }, {
+        $set: { ...fields, updatedBy: actorOf(req.user) }, $inc: { revision: 1 }, $push: { activity: eventFor(req.user, 'edited', changes) },
+        ...(['date', 'cents', 'type', 'bankAccount', 'foreignAmount'].some((field) => Object.hasOwn(changes, field)) && { $unset: { bankEvidence: '' } }),
+      }, { new: true, session });
     });
-    fields.foreignAmount ??= null;
-    if (req.body.bankAccount !== undefined) fields.bankAccount = account?._id ?? null;
-    const changes = changedFields(previous, fields);
-    if (!Object.keys(changes).length) return res.json(row(previous));
-    const saved = await Entry.findOneAndUpdate({ ...scope, revision: revisionOf(previous) }, {
-      $set: { ...fields, updatedBy: actorOf(req.user) }, $inc: { revision: 1 }, $push: { activity: eventFor(req.user, 'edited', changes) },
-      ...(['date', 'cents', 'type', 'bankAccount', 'foreignAmount'].some((field) => Object.hasOwn(changes, field)) && { $unset: { bankEvidence: '' } }),
-    }, { new: true });
     if (!saved) deny(409, 'This transaction changed. Reload it before editing again.');
     ledgerChanged(req.company._id);
     if (req.company.runwayEmail) queueRunwayEmail(req.company._id);
@@ -660,17 +679,24 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
       deny(400, 'Cannot read the CSV. Check the headers, quotes, and column counts.');
     }
     if (!records.length || records.length > 1000) deny(400, 'Include 1–1,000 transactions per CSV import.');
-    const entries = [];
-    for (const [index, record] of records.entries()) {
-      try {
-        entries.push(entryFields(record, req.company, req.access));
-      } catch (error) {
-        if (error instanceof HttpError && error.status === 403) throw error;
-        deny(400, `CSV record ${index + 1}: ${error.message}`);
-      }
-    }
     const batchId = req.body.batchId === undefined ? '' : string(req.body.batchId, 'Import batch', 64);
-    await importEntries(req, res, entries, { batchId });
+    const result = await withWorkspaceCategories(req.company._id, (company, session) => {
+      const entries = records.map((record, index) => {
+        try {
+          return entryFields(record, company, { ...req.access, historical: true });
+        } catch (error) {
+          if (!(error instanceof HttpError) || error.status === 403) throw error;
+          deny(400, `CSV record ${index + 1}: ${error.message}`);
+        }
+      });
+      const csvIdentity = entries.map((entry, index) => ({
+        ...entry, category: categoryLabels(company, entry.type, records[index].category).source,
+      }));
+      const active = Object.fromEntries(['expense', 'income'].map((type) => [type, new Set(categoryOptions(company, type))]));
+      const inactive = entries.flatMap((entry, index) => active[entry.type].has(entry.category) ? [] : [index]);
+      return saveImportedEntries(req, entries, { batchId, csvIdentity, inactive, session });
+    });
+    finishImport(req, res, result);
   }));
 
   api.post('/transactions/import/bank', workspaceAuth, editor, wrap(async (req, res) => {
@@ -678,18 +704,27 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
     if (!Array.isArray(records) || !records.length || records.length > 1000) {
       deny(400, 'Include 1–1,000 transactions per bank import.');
     }
-    const entries = records.map((record, index) => {
-      try {
-        const type = choice(record?.type, ['income', 'expense'], 'transaction type');
-        const { date, description, amount, notes, currency, exchangeRate } = record;
-        const category = record.category ?? classifyTransaction({ type, description, notes });
-        return entryFields({ date, description, amount, notes, type, category, currency, exchangeRate }, req.company, req.access);
-      } catch (error) {
-        if (!(error instanceof HttpError) || error.status === 403) throw error;
-        deny(400, `Bank transaction ${index + 1}: ${error.message}`);
-      }
+    const result = await withWorkspaceCategories(req.company._id, (company, session) => {
+      const entries = records.map((record, index) => {
+        try {
+          const type = choice(record?.type, ['income', 'expense'], 'transaction type');
+          const { date, description, amount, notes, currency, exchangeRate } = record;
+          const category = record.category ?? classifyTransaction({ type, description, notes }, company);
+          return entryFields({ date, description, amount, notes, type, category, currency, exchangeRate }, company, req.access);
+        } catch (error) {
+          if (!(error instanceof HttpError) || error.status === 403) throw error;
+          deny(400, `Bank transaction ${index + 1}: ${error.message}`);
+        }
+      });
+      return saveImportedEntries(req, entries, { bank: true, session });
     });
-    await importEntries(req, res, entries, { bank: true });
+    finishImport(req, res, result);
+  }));
+
+  api.patch('/company/categories', workspaceAuth, admin, wrap(async (req, res) => {
+    const company = await changeWorkspaceCategories(req.company._id, req.body);
+    ledgerChanged(req.company._id);
+    res.json(identity(company.billingRoot ? { ...company.toObject(), owner: req.billingCompany.owner } : company, req.user));
   }));
 
   api.patch('/company', workspaceAuth, admin, wrap(async (req, res) => {
@@ -808,7 +843,10 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
     res.json(identity(company, req.user));
   }));
 
-  api.get('/reports/history', workspaceAuth, withFeature('growth'), wrap(async (req, res) => res.json(await reportHistory(req.company))));
+  api.get('/reports/history', workspaceAuth, withFeature('growth'), wrap(async (req, res) => {
+    const now = new Date();
+    res.json(await reportHistory(req.company, now, requestedFiscalPeriod(req.query.fiscalYear, req.company, now)));
+  }));
 
   api.get('/reports/:format', workspaceAuth, withFeature('growth'), wrap(async (req, res) => {
     const format = choice(req.params.format, ['pdf', 'xlsx'], 'report format');
@@ -821,7 +859,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
     const encrypted = choice(req.query.encrypted ?? 'false', ['true', 'false'], 'report encryption') === 'true';
     if (encrypted) requirePlanFeature(req.access, 'team');
     if (encrypted && format !== 'pdf') deny(400, 'Password protection is available for PDF reports.');
-    const report = await buildReport(req.company, months, now, scope);
+    const report = await buildReport(req.company, months, now, scope, requestedFiscalPeriod(req.query.fiscalYear, req.company, now));
     if (res.destroyed) return;
     if (format === 'pdf') sendPdf(res, req.company, report, { encrypted, font: reportFont });
     else await sendExcel(res, req.company, report, req.user);

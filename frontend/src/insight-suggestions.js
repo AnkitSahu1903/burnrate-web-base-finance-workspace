@@ -34,7 +34,7 @@ function cashInsight(stats, options) {
   const active = recentMonths.filter(({ count }) => count);
   const deficits = active.filter(({ net }) => net < 0);
   const totalNet = active.reduce((total, item) => total + item.net, 0);
-  const historicalRange = dateRange(nextDate(recentMonths[0].month), nextDate(stats.current.month, 0));
+  const historicalRange = recentMonths.length ? dateRange(nextDate(recentMonths[0].month), nextDate(stats.current.month, 0)) : '';
   const confirmed = hasReliableCash(stats);
   if (confirmed && cash.balance <= 0) return {
     key: 'cash', tone: 'risk', title: 'The cash estimate is at or below zero',
@@ -45,12 +45,12 @@ function cashInsight(stats, options) {
 
   if (deficits.length >= 2 && totalNet < 0) return {
     key: 'cash', tone: 'risk', title: 'Operating records show a sustained cash shortfall',
-    summary: `${format(-totalNet)} operating shortfall over the last three completed months. Review upcoming costs and receipts.`,
+    summary: `${format(-totalNet)} operating shortfall over the last ${recentMonths.length} completed months. Review upcoming costs and receipts.`,
     detail: `From ${historicalRange}, expenses exceeded income in ${deficits.length} of ${active.length} months with operating activity. The total operating shortfall was ${format(-totalNet)}. ${forecast.net > 0 && !forecast.provisional ? `Recent records project ${format(forecast.net)} in monthly burn. ` : ''}Check which costs can be delayed or reduced and which receipts are expected next.`,
     ...plan(canPlan, 'Review upcoming cash commitments', '#runway=payments'),
   };
 
-  const sustainedSurplus = recentMonths.every(({ net, income, expense }) => net > 0 && income > 0 && expense > 0);
+  const sustainedSurplus = recentMonths.length === 3 && recentMonths.every(({ net, income, expense }) => net > 0 && income > 0 && expense > 0);
   if (sustainedSurplus && confirmed && cash.balance > Math.max(0, cashMinimum) && month.expense > 0 && month.net > 0) {
     const buffer = Math.min(...recentMonths.map(({ net }) => net));
     return {
@@ -96,7 +96,7 @@ function cashInsight(stats, options) {
 function targetInsight(stats, { currency, canPlan }) {
   const { cash, forecast } = stats;
   if (!canPlan || !hasReliableCash(stats) || cash.balance <= 0 || !forecast.target || forecast.provisional || forecast.net <= 0 ||
-      !stats.insights.recentMonths.every(({ count }) => count)) return null;
+      stats.insights.recentMonths.length < 3 || !stats.insights.recentMonths.every(({ count }) => count)) return null;
   const format = (value) => money(value, currency);
   const maximum = Math.floor(cash.balance / forecast.target.months);
   const change = maximum - forecast.net;
