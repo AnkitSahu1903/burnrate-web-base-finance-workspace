@@ -45,10 +45,17 @@ function CashFlowTable({ rows, quarterly, current, currency }) {
   </section>;
 }
 
+function analyticsDetail(section) {
+  return section === 'movement' || section === 'insights' ? section : 'cash-flow';
+}
+
 export function Analytics({ stats, company, months, setMonths, version, refreshing, section, fiscalControl }) {
   const [period, setPeriod] = useState('month');
   const [chart, setChart] = useState('donut');
-  const [view, setView] = useState(section === 'insights' ? 'insights' : 'cash-flow');
+  const [view, setView] = useState(() => analyticsDetail(section));
+  const trendPanel = useRef(null);
+  const spendingPanel = useRef(null);
+  const detailsPanel = useRef(null);
   const [quarterCount, setQuarterCount] = useState(4);
   const [selectedQuarter, setSelectedQuarter] = useState('');
   const [retry, setRetry] = useState(0);
@@ -67,10 +74,13 @@ export function Analytics({ stats, company, months, setMonths, version, refreshi
   const summaryLabel = quarterly ? quarterPeriod : `${fiscalLabel} · Through ${dateLabel(stats.asOf)}`;
 
   useEffect(() => {
-    if (section === 'insights') {
-      setPeriod('month');
-      setView('insights');
-    }
+    if (!section) return;
+    setPeriod('month');
+    setView(analyticsDetail(section));
+    const destination = { trend: trendPanel, spending: spendingPanel, movement: detailsPanel, 'cash-flow': detailsPanel }[section];
+    if (!destination) return;
+    const frame = requestAnimationFrame(() => destination.current?.scrollIntoView({ block: 'start' }));
+    return () => cancelAnimationFrame(frame);
   }, [section]);
 
   return <>
@@ -96,16 +106,16 @@ export function Analytics({ stats, company, months, setMonths, version, refreshi
     </section>}
     <section className="analytics-grid" aria-label="Cash flow charts" aria-busy={quarterRequest.loading || refreshing}>
       <Trends trend={rows} currency={currency} range={quarterly ? quarterCount : months} onRangeChange={quarterly ? setQuarterCount : setMonths}
-        fiscalMonths={fiscal.months} quarterly={quarterly} />
+        fiscalMonths={fiscal.months} quarterly={quarterly} sectionRef={trendPanel} />
       {quarterly && !quarter ? <section className="panel panel-padding">
         {quarterRequest.error ? <><ErrorBox>{quarterRequest.error}</ErrorBox><Button label="Retry quarterly analytics" onClick={() => setRetry((value) => value + 1)} /></> :
           <p role="status">Loading quarterly analytics…</p>}
-      </section> : <Categories values={quarter?.categories ?? stats.categories} total={totals.expense} period={quarterPeriod ?? fiscalLabel} currency={currency} bar={chart === 'bar'}
+      </section> : <Categories values={quarter?.categories ?? stats.categories} total={totals.expense} period={quarterPeriod ?? fiscalLabel} currency={currency} bar={chart === 'bar'} sectionRef={spendingPanel}
         controls={<SegmentedControl label="Category chart style" value={chart} onChange={setChart} size="sm">
           <SegmentedControlItem value="donut" label="Donut" /><SegmentedControlItem value="bar" label="Bar" />
         </SegmentedControl>} />}
     </section>
-    {rows.length > 0 && <section className="analytics-details" aria-label="Analytics details">
+    {rows.length > 0 && <section ref={detailsPanel} className="analytics-details" aria-label="Analytics details">
       <ViewTabs label="Analytics details" value={quarterly && view === 'insights' ? 'cash-flow' : view} onChange={setView} views={[
         { key: 'cash-flow', label: 'Cash flow table', content: <CashFlowTable {...{ rows, quarterly, currency }} current={stats.current.month} /> },
         { key: 'movement', label: 'Cash movement', content: <TransactionBreakdown rows={movements}

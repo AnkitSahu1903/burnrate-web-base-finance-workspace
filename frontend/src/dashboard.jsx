@@ -1,10 +1,9 @@
-import { ArrowRight, ChevronDown, Hourglass, Plus } from 'lucide-react';
-import { useState, useSyncExternalStore } from 'react';
+import { ArrowDownUp, ArrowRight, ChartNoAxesCombined, ChartPie, Hourglass, Plus, ReceiptText, SlidersHorizontal } from 'lucide-react';
+import { useSyncExternalStore } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
-import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
-import { HStack } from '@astryxdesign/core/Stack';
+import { Stack } from '@astryxdesign/core/Stack';
 import { fiscalYearLabel } from '../../shared/finance.js';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { dateLabel, money, projectedMonthlyCashLabel, runwayLabel, shortMoney, signedMoney } from './api.js';
@@ -13,9 +12,9 @@ import { MetricSummary } from './MetricSummary.jsx';
 import { RunwayTrack } from './RunwayTrack.jsx';
 import { Empty, ErrorBox, PageTitle } from './ui.jsx';
 import { Ledger, TransactionBreakdown } from './transactions.jsx';
-import { ViewTabs } from './ViewTabs.jsx';
 
 const scenarioLabels = { 15: 'Operating costs +15%', 0: 'Current operating costs', '-15': 'Operating costs −15%' };
+const ledgerLink = (type) => `#transactions=type%3D${type}`;
 const motionPreference = window.matchMedia('(prefers-reduced-motion: no-preference)');
 
 function subscribeToMotion(callback) {
@@ -32,14 +31,14 @@ function ChartTooltip({ active, payload, label, currency }) {
   return <div className="chart-tooltip"><strong>{label}</strong>{payload.map((entry) => <div key={entry.dataKey}><i style={{ background: entry.color }} />{entry.name}<b>{money(entry.value, currency)}</b></div>)}</div>;
 }
 
-export function Trends({ trend, currency, range, onRangeChange, quarterly = false, fiscalMonths = 12, embedded = false }) {
+export function Trends({ trend, currency, range, onRangeChange, quarterly = false, fiscalMonths = 12, embedded = false, sectionRef }) {
   const animate = useChartMotion();
   const rows = quarterly ? trend : trend.map((row) => ({ ...row, label: dateLabel(row.month, { month: 'short' }) }));
   const axis = { fill: '#65647b', fontSize: 11 };
   const shorter = quarterly ? [[1, 'This quarter'], [2, '2 quarters']] : [[3, '3 months'], [6, '6 months']];
   const ranges = shorter.filter(([count]) => count < (quarterly ? Math.ceil(fiscalMonths / 3) : fiscalMonths));
   ranges.push([quarterly ? 4 : 12, 'Fiscal year']);
-  return <section className={embedded ? 'overview-chart-body' : 'panel chart-panel'}>
+  return <section ref={sectionRef} className={embedded ? 'overview-chart-body' : 'panel chart-panel'}>
     {!embedded && <header className="panel-heading trend-heading">
       <section><h2>Operating cash flow trend</h2><p>{quarterly ? 'Income and expenses by fiscal quarter' : 'Income and expenses by month'}</p></section>
       {onRangeChange && ranges.length > 1 && <SegmentedControl label="Trend period" value={String(ranges.some(([count]) => count === range) ? range : ranges.at(-1)[0])}
@@ -67,9 +66,9 @@ export function Trends({ trend, currency, range, onRangeChange, quarterly = fals
   </section>;
 }
 
-export function Categories({ values, total, period = 'This month', currency, bar = false, controls, embedded = false }) {
+export function Categories({ values, total, period = 'This month', currency, bar = false, controls, embedded = false, sectionRef }) {
   const animate = useChartMotion();
-  return <section className={embedded ? 'overview-chart-body' : 'panel category-panel'}>
+  return <section ref={sectionRef} className={embedded ? 'overview-chart-body' : 'panel category-panel'}>
     {!embedded && <header className="panel-heading trend-heading"><section><h2>Spend by category</h2><p>{period}</p></section>
       {controls}</header>}
     {values.length === 0 ? <Empty title="No operating expenses in this period" /> : <>
@@ -81,7 +80,7 @@ export function Categories({ values, total, period = 'This month', currency, bar
         <Bar dataKey="cents" name="Expenses" radius={[5, 5, 0, 0]} isAnimationActive={animate} animationBegin={0} animationDuration={550}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Bar>
       </BarChart></ResponsiveContainer></div> : <div className="donut" role="img" aria-label={`${period} expenses ${money(total, currency)}`}>
         <ResponsiveContainer width="100%" height="100%"><PieChart>
-          <Pie data={values} dataKey="cents" nameKey="name" innerRadius={54} outerRadius={75} paddingAngle={3} cornerRadius={4} stroke="none" startAngle={90} endAngle={-270} isAnimationActive={animate} animationBegin={0} animationDuration={650}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Pie>
+          <Pie data={values} dataKey="cents" nameKey="name" innerRadius={embedded ? '67%' : 54} outerRadius={embedded ? '95%' : 75} paddingAngle={3} cornerRadius={4} stroke="none" startAngle={90} endAngle={-270} isAnimationActive={animate} animationBegin={0} animationDuration={650}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Pie>
           <Tooltip formatter={(value) => money(value, currency)} />
         </PieChart></ResponsiveContainer>
         <div className="donut-text"><span>Total spend</span><strong>{shortMoney(total, currency)}</strong></div>
@@ -91,10 +90,31 @@ export function Categories({ values, total, period = 'This month', currency, bar
   </section>;
 }
 
-function OverviewRunway({ forecast, currency, canPlan }) {
+function followCard(event, href) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+      event.target.closest('a, button, input, select, textarea, [role="button"]') || window.getSelection()?.type === 'Range') return;
+  window.location.hash = href;
+}
+
+function OverviewPanel({ title, description, href, action, tone, icon: Icon, children }) {
+  return <section className="overview-panel overview-card-link" data-overview-tone={tone} aria-label={title}
+    onClick={(event) => followCard(event, href)}>
+    <Card className="panel overview-panel-frame" padding={0}>
+      <header className="overview-panel-heading">
+        <Icon className="overview-panel-icon" size={20} aria-hidden="true" />
+        <section><h2>{title}</h2><p>{description}</p></section>
+        <a className="overview-panel-action" href={href}>{action}<ArrowRight size={16} aria-hidden="true" /></a>
+      </header>
+      {children}
+    </Card>
+  </section>;
+}
+
+function OverviewRunway({ forecast, currency }) {
   const { months, net, depletion, target, provisional } = forecast;
   const thresholdStatus = target?.gap == null ? null : target.gap < 0 ? 'Below' : target.gap > 0 ? 'Above' : 'At';
-  return <section className="runway-banner overview-runway" aria-labelledby="overview-runway-title">
+  return <section className="runway-banner overview-runway overview-card-link" aria-labelledby="overview-runway-title"
+    onClick={(event) => followCard(event, '#runway')}>
     <header>
       <h3 id="overview-runway-title"><Hourglass size={15} aria-hidden="true" /> Runway forecast</h3>
       <strong className="overview-runway-value">{runwayLabel(forecast)}</strong>
@@ -110,11 +130,11 @@ function OverviewRunway({ forecast, currency, canPlan }) {
         ].filter(Boolean).join(' · ')}
       </p>}
     </section>
-    {canPlan && <Button label="View forecast" className="runway-button" size="sm" href="#runway" icon={<ArrowRight size={15} aria-hidden="true" />} />}
+    <Button label="View forecast" className="runway-button" size="sm" href="#runway" icon={<ArrowRight size={15} aria-hidden="true" />} />
   </section>;
 }
 
-function DashboardSnapshot({ stats, currency, canEdit, open, canPlan }) {
+function DashboardSnapshot({ stats, currency, canPlan }) {
   const { cash, fiscalYear, fiscalTotals, forecast } = stats;
   const net = fiscalTotals.income - fiscalTotals.expense;
   const closingDate = cash.reconciledAsOf;
@@ -127,38 +147,23 @@ function DashboardSnapshot({ stats, currency, canEdit, open, canPlan }) {
       <h2 id="overview-snapshot-title">Financial snapshot</h2>
       <small>{dateLabel(fiscalYear.start)} to {dateLabel(stats.asOf)}</small>
     </header>
-    <OverviewRunway {...{ forecast, currency, canPlan }} />
+    <OverviewRunway {...{ forecast, currency }} />
     <MetricSummary label={`Financial snapshot for ${fiscalYearLabel(fiscalYear.year)}`} layout="cards" items={[
-      { label: 'Estimated cash on hand', value: money(cash.balance, currency), flow: Math.sign(cash.balance), hint: cashHint },
-      { label: 'Net operating cash flow', value: signedMoney(net, currency), flow: Math.sign(net) },
-      { label: 'Operating income', value: money(fiscalTotals.income, currency) },
-      { label: 'Operating expenses', value: money(fiscalTotals.expense, currency) },
+      { label: 'Estimated cash on hand', value: money(cash.balance, currency), flow: Math.sign(cash.balance), hint: cashHint, href: '#settings=cash', tone: 'blue' },
+      { label: 'Net operating cash flow', value: signedMoney(net, currency), flow: Math.sign(net), href: canPlan ? '#analytics=cash-flow' : '#transactions', tone: 'purple' },
+      { label: 'Operating income', value: money(fiscalTotals.income, currency), href: ledgerLink('income'), tone: 'green' },
+      { label: 'Operating expenses', value: money(fiscalTotals.expense, currency), href: ledgerLink('expense'), tone: 'orange' },
     ]} />
-    <details className="dashboard-balance-details">
-      <summary>Cash balance details<ChevronDown size={15} aria-hidden="true" /></summary>
-      <section className="overview-balance-body">
-        <p>{closingDate ? `${money(cash.reconciled, currency)} at close on ${dateLabel(closingDate)} · ${signedMoney(cash.netChange, currency)} since then.` :
-          'Cash is estimated from recorded activity. Add a closing balance to reconcile the estimate.'}</p>
-        {incomplete && <p>Cash on hand excludes unconfirmed accounts and unassigned transactions.</p>}
-        {stats.bankPending > 0 && <p><a className="text-link" href="#transactions=bank">Review {stats.bankPending} pending bank {stats.bankPending === 1 ? 'transaction' : 'transactions'}</a></p>}
-        <section className="dashboard-balance-actions" aria-label="Cash balance actions">
-          <Button label="Balance source" size="sm" variant="ghost" href="#settings=cash" />
-          {canEdit && <Button label="Import statement" size="sm" onClick={() => open({ kind: 'bank-import' })} />}
-        </section>
-      </section>
-    </details>
+    {stats.bankPending > 0 && <a className="text-link overview-bank-link" href="#transactions=bank">
+      Review {stats.bankPending} pending bank {stats.bankPending === 1 ? 'transaction' : 'transactions'} <ArrowRight size={14} aria-hidden="true" />
+    </a>}
   </section>;
 }
 
 export function Dashboard({ stats, company, canEdit, open, edit, features, refreshing, fiscalControl, error, retry }) {
   const { currency } = company;
-  const [activity, setActivity] = useState('recent');
-  const [chart, setChart] = useState('trend');
-  const showTrend = features.growth && chart === 'trend';
-  const chartControl = features.growth && <SegmentedControl label="Overview chart" size="sm" value={chart} onChange={setChart}>
-    <SegmentedControlItem label="Trend" value="trend" />
-    <SegmentedControlItem label="Spending" value="spending" />
-  </SegmentedControl>;
+  const fiscalLabel = stats && fiscalYearLabel(stats.fiscalYear.year);
+  const canAnalyze = features.growth;
 
   return <>
     <PageTitle title="Financial overview" description={company.name}>
@@ -168,48 +173,34 @@ export function Dashboard({ stats, company, canEdit, open, edit, features, refre
     {error ? <section className="panel panel-padding"><ErrorBox>{error}</ErrorBox><Button label="Retry overview" onClick={retry} /></section> :
       !stats ? <section className="panel panel-padding" role="status"><Empty title="Loading financial overview…" /></section> :
       <section className="overview-content" aria-label="Financial overview" aria-busy={refreshing}>
-        <DashboardSnapshot {...{ stats, currency, canEdit, open }} canPlan={features.growth} />
-        <section className="overview-main" aria-label="Activity and charts">
-          <Card className="panel overview-activity" padding={0}>
-            <header className="panel-heading">
-              <h2>Activity and outlook</h2>
-              {activity !== 'scenarios' ? <Button label="Open ledger" size="sm" variant="ghost" href="#transactions" /> :
-                features.growth && <Button label="Saved scenarios" size="sm" variant="ghost" href="#settings=scenarios" />}
-            </header>
-            <ViewTabs label="Activity views" value={activity} onChange={setActivity} size="sm" views={[
-              { key: 'recent', label: 'Recent', content: <ScrollableArea label="Recent transactions">
-                <Ledger records={stats.recent} currency={currency} canEdit={canEdit} open={edit} compact />
-              </ScrollableArea> },
-              { key: 'movement', label: 'Cash movement', content: <ScrollableArea label="Cash movement by category">
-                <TransactionBreakdown embedded rows={stats.transactionCategories} currency={currency}
-                  title="Cash movement by category" description="Recorded inflows and outflows" />
-              </ScrollableArea> },
-              { key: 'scenarios', label: 'Scenarios', content: <section className="overview-scenario-panel" aria-label="Runway estimates">
-                {features.growth && stats.forecast.net !== null ?
-                  <dl className="overview-scenario-list">
-                    {stats.scenarios.map((scenario) => <HStack key={scenario.change} justify="between" gap={2} className="overview-scenario-row">
-                      <dt>{scenarioLabels[scenario.change]}</dt><dd>{runwayLabel(scenario)}</dd>
-                    </HStack>)}
-                  </dl> : <Empty title={features.growth ? 'Record operating activity to compare scenarios' : 'Available with Growth and Team'} />}
-              </section> },
-            ]} />
-          </Card>
-          <Card className="panel overview-chart" padding={0}>
-            <header className="panel-heading">
-              <h2>{showTrend ? 'Cash flow trend' : 'Spend by category'}</h2>
-              {chartControl}
-            </header>
-            <ScrollableArea label={showTrend ? 'Operating cash flow trend' : 'Spending chart and category totals'}>
-              {showTrend ? <Trends trend={stats.trend} currency={currency} embedded /> :
-                <Categories values={stats.categories} total={stats.fiscalTotals.expense} period={fiscalYearLabel(stats.fiscalYear.year)}
-                  currency={currency} embedded />}
-            </ScrollableArea>
-          </Card>
+        <DashboardSnapshot {...{ stats, currency }} canPlan={canAnalyze} />
+        <section className="overview-performance" aria-label="Fiscal year charts">
+          {canAnalyze && <OverviewPanel title="Cash flow trend" description={`Monthly operating income and expenses · ${fiscalLabel}`}
+            href="#analytics=trend" action="View trend" tone="purple" icon={ChartNoAxesCombined}>
+            <Trends trend={stats.trend} currency={currency} embedded />
+          </OverviewPanel>}
+          <OverviewPanel title="Spend by category" description={`Operating expenses · ${fiscalLabel}`}
+            href={canAnalyze ? '#analytics=spending' : ledgerLink('expense')} action="View spending" tone="orange" icon={ChartPie}>
+            <Categories values={stats.categories} total={stats.fiscalTotals.expense} period={fiscalLabel} currency={currency} embedded />
+          </OverviewPanel>
         </section>
-        <details className="panel overview-insight-disclosure">
-          <summary>Insights<ChevronDown size={16} aria-hidden="true" /></summary>
-          <OverviewSuggestions stats={stats} currency={currency} refreshing={refreshing} canPlan={features.growth} />
-        </details>
+        <OverviewPanel title="Cash movement" description={`${fiscalLabel} · ${dateLabel(stats.fiscalYear.start)} to ${dateLabel(stats.asOf)}`}
+          href={canAnalyze ? '#analytics=movement' : '#transactions'} action="View cash movement" tone="green" icon={ArrowDownUp}>
+          <TransactionBreakdown embedded rows={stats.transactionCategories} currency={currency} links={{ income: ledgerLink('income'), expense: ledgerLink('expense') }} />
+        </OverviewPanel>
+        <OverviewPanel title="Recent transactions" description={`Latest entries in ${fiscalLabel}`} href="#transactions"
+          action="Open ledger" tone="blue" icon={ReceiptText}>
+          <Ledger records={stats.recent} currency={currency} canEdit={canEdit} open={edit} />
+        </OverviewPanel>
+        <OverviewPanel title="Runway scenarios" description="Estimated runway at three levels of operating costs"
+          href="#runway=scenarios" action="Open scenarios" tone="pink" icon={SlidersHorizontal}>
+          {canAnalyze && stats.forecast.net !== null ? <dl className="overview-scenario-list">
+            {stats.scenarios.map((scenario) => <Stack className="overview-scenario-row" data-cost-change={Math.sign(scenario.change)} key={scenario.change}>
+              <dt>{scenarioLabels[scenario.change]}</dt><dd>{runwayLabel(scenario)}</dd>
+            </Stack>)}
+          </dl> : <Empty title={canAnalyze ? 'Record operating activity to compare scenarios' : 'Available with Growth and Team'} />}
+        </OverviewPanel>
+        <OverviewSuggestions stats={stats} currency={currency} refreshing={refreshing} canPlan={canAnalyze} />
       </section>}
   </>;
 }

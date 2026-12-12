@@ -28,7 +28,7 @@ export function Ledger({ records, currency, canEdit, open, compact = false }) {
   </table></div>;
 }
 
-export function TransactionBreakdown({ rows = [], currency, title, description, embedded = false }) {
+export function TransactionBreakdown({ rows = [], currency, title, description, embedded = false, links }) {
   const groups = ['income', 'expense'].map((type) => {
     const categories = rows.filter((row) => row.type === type).sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name));
     return { type, categories, total: categories.reduce((sum, category) => sum + category.cents, 0) };
@@ -36,18 +36,21 @@ export function TransactionBreakdown({ rows = [], currency, title, description, 
   const net = groups[0].total - groups[1].total;
   return <section className={embedded ? 'transaction-breakdown breakdown-embedded' : 'panel transaction-breakdown'}>
     <header className="panel-heading">
-      <section><h2>{title}</h2><p>{description}</p></section>
-      {!!rows.length && <p className="breakdown-net">Net movement <strong data-flow={Math.sign(net)}>{signedMoney(net, currency)}</strong></p>}
+      {title && <section><h2>{title}</h2><p>{description}</p></section>}
+      {(embedded || rows.length > 0) && <p className="breakdown-net">Net movement <strong data-flow={Math.sign(net)}>{signedMoney(net, currency)}</strong></p>}
     </header>
-    {!rows.length ? <Empty title="No cash movement in this period" /> :
+    {!embedded && !rows.length ? <Empty title="No cash movement in this period" /> :
     <section className="breakdown-columns" aria-label="Transaction totals by direction">
-      {groups.map(({ type, categories, total }) => <section className="breakdown-group" key={type}>
-        <h3>{type === 'income' ? 'Money in' : 'Money out'} <strong>{money(total, currency)}</strong></h3>
-        {categories.length ? <ul>{categories.map(({ name, cents, count }) => <li key={name}>
-          <p>{name}<small>{count} {count === 1 ? 'transaction' : 'transactions'}{nonOperatingCategories.includes(name) && ' · Excluded from burn'}</small></p>
-          <strong>{money(cents, currency)}</strong>
-        </li>)}</ul> : <p>No {type === 'income' ? 'inflows' : 'outflows'}</p>}
-      </section>)}
+      {groups.map(({ type, categories, total }) => {
+        const label = type === 'income' ? 'Income' : 'Expenses';
+        return <section className="breakdown-group" data-direction={type} key={type}>
+          <h3>{links?.[type] ? <a href={links[type]}>{label}</a> : label} <strong>{money(total, currency)}</strong></h3>
+          {categories.length ? <ul>{categories.map(({ name, cents, count }) => <li key={name}>
+            <p>{name}<small>{count} {count === 1 ? 'transaction' : 'transactions'}{nonOperatingCategories.includes(name) && ' · Excluded from burn'}</small></p>
+            <strong>{money(cents, currency)}</strong>
+          </li>)}</ul> : <p>No {type === 'income' ? 'inflows' : 'outflows'}</p>}
+        </section>;
+      })}
     </section>}
   </section>;
 }

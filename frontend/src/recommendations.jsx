@@ -65,7 +65,9 @@ export function OverviewSuggestions({ stats, currency, refreshing, canPlan }) {
             {key !== 'empty' && <span className="overview-insight-status">{label}</span>}
           </div>
           <p>{summary}</p>
-          {!hasDetails && <a className="overview-insight-link" href={href}>{action} <ArrowRight size={14} aria-hidden="true" /></a>}
+          <a className="overview-insight-link overview-stretched-link" href={href}>
+            {action} <ArrowRight size={14} aria-hidden="true" />
+          </a>
         </article>;
       })}
     </div>
