@@ -14,7 +14,7 @@
 .landing :is(main, section, article, h2)[id] { scroll-margin-top: 88px; }
 .landing-header { background: #f6f3edf2; border-color: #21182b25; }
 .landing-header-inner { min-height: 68px; }
-.landing-header .brand-icon { width: 34px; height: 34px; border-radius: 50%; }
+.landing-header .brand-icon { inline-size: 2.125rem; }
 .landing-header-actions { grid-area: 1 / 3; }
 .landing-nav { grid-area: 1 / 2; gap: clamp(.15rem, 1vw, .9rem); }
 .landing-nav a { padding-inline: .59rem; border-radius: 0; border-bottom: 1px solid transparent; }
@@ -426,9 +426,8 @@
 @media (max-width: 390px) {
   .landing-wrap { width: calc(100% - 2rem); }
   .landing-hero-copy h1 { font-size: clamp(2.2rem, 10.7vw, 2.6rem); }
-  .landing-header .brand { font-size: 1.18rem; }
-  .landing-header .brand-icon { width: 30px; height: 30px; }
-  .landing-header .brand-icon svg { width: 19px; height: 19px; }
+  .landing-header .brand-icon { inline-size: 1.875rem; }
+  .landing-header .brand-wordmark { inline-size: 6.25rem; }
   .landing-header-actions { gap: .4rem; }
   .landing-header-actions > a:first-child, .landing-header .landing-button { font-size: .8125rem; }
   .landing-hero-actions .landing-button { padding-inline: .78rem; font-size: .875rem; }

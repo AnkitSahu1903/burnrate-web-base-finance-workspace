@@ -1,12 +1,17 @@
 import { AlertCircle, ArrowDown, ArrowRight, ArrowUp, Building2, Cloud, Box, CreditCard, Layers3, Megaphone, Plane, UserRound, Users, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { emberPath, flamePath } from '../../shared/brand.js';
+import { Stack } from '@astryxdesign/core/Stack';
+import brandSymbol from './assets/burnrate-symbol.png';
+import brandWordmark from './assets/burnrate-wordmark.png';
 import { categories } from '../../shared/constants.js';
 import { apiResponse } from './api.js';
 import { native } from './native.js';
 
 export function Brand() {
-  return <div className="brand"><span className="brand-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d={flamePath} /><path fill="#ffab8c" d={emberPath} /></svg></span><span>Burn<span>Rate</span></span></div>;
+  return <Stack as="span" className="brand" direction="horizontal" gap={2} vAlign="center">
+    <img className="brand-icon" src={brandSymbol} width="192" height="192" alt="" />
+    <img className="brand-wordmark" src={brandWordmark} width="768" height="126" alt="BurnRate" />
+  </Stack>;
 }
 
 export function CornerOrbits() {
