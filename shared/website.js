@@ -1,5 +1,10 @@
 import { plans } from './billing.js';
 
+export const productSummary = 'BurnRate is a finance workspace for founders and finance teams to track company cash flow and operating expenses, reconcile cash balances, and forecast cash runway.';
+export const runwayDefinitions = [
+  ['Monthly net burn', 'Operating expenses minus operating income, when expenses are higher.'],
+  ['Months of runway', 'Cash on hand divided by monthly net burn. At break-even, cash stays level. A surplus adds cash each month.'],
+];
 const standardFaq = [
   ['Who is BurnRate for?', 'BurnRate is for founders and finance teams who want to track company cash, understand operating spend, and see how long their funds may last.'],
   ['How does BurnRate estimate runway?', 'The workspace divides its estimated cash balance by projected monthly net burn. It uses up to three completed months of operating history, weighting recent months more heavily. If there is no completed month with activity, it can estimate from the current month’s pace.'],
@@ -14,8 +19,11 @@ const extraFaq = [
 ];
 
 const allFaq = [...standardFaq, ...extraFaq];
-export const faqItems = (content, overview) => allFaq.slice(0, overview ? standardFaq.length : allFaq.length)
-  .map((_, index) => [content[`question${index}`], content[`answer${index}`]]);
+export const faqItems = (content, overview) => [
+  ...allFaq.slice(0, overview ? standardFaq.length : allFaq.length)
+    .map(([question, answer], index) => [content[`question${index}`] || question, content[`answer${index}`] || answer]),
+  ...(!overview ? [['What is BurnRate?', productSummary]] : []),
+];
 
 export const websiteSections = [
   { id: 'home', label: 'Home', fields: [

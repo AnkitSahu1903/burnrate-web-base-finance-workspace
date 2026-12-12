@@ -31,6 +31,7 @@ import { registerAdminRoutes } from './admin-routes.js';
 import { requirePlatformSetting } from './admin-settings.js';
 import { publicSite, siteForVisitors } from './site-content.js';
 import { respondToWebsite, sitemap } from './website-http.js';
+import { noIndex, robotsText } from '../../shared/search.js';
 import { traceApi } from './admin-telemetry.js';
 import { sendSupabaseCode, supabaseOtpEnabled, verifySupabaseCode } from './supabase-auth.js';
 
@@ -852,6 +853,11 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
         .sendFile(`${adminPortalPath.slice(1)}/index.html`, { root: web });
     });
     app.get('/sitemap.xml', wrap((req, res) => sitemap(req, res, origin(req))));
+    app.get('/robots.txt', (req, res) => res.type('text/plain').send(robotsText(origin(req))));
+    app.get(['/index.html', '/burnrate-offline.html'], (_req, res, next) => {
+      res.set('X-Robots-Tag', noIndex);
+      next();
+    });
     app.use(express.static(web, { index: false }));
     app.get('*', wrap((req, res) => respondToWebsite(req, res, web, origin(req))));
   }

@@ -1,5 +1,5 @@
 import { DesignText } from './VisualDesign.jsx';
-import { defaultWebsite } from '../../../shared/website.js';
+import { defaultWebsite, runwayDefinitions } from '../../../shared/website.js';
 import { Hourglass } from 'lucide-react';
 import { useState } from 'react';
 import { project } from '../../../shared/finance.js';
@@ -88,8 +88,8 @@ export function RunwayCalculatorPage({ overview = false, site = defaultWebsite }
     <section className="landing-wrap landing-calculator-detail landing-calculator-method" aria-labelledby="landing-method-title" data-reveal>
       <h2 id="landing-method-title">How runway <span className="landing-heading-accent">is calculated</span></h2>
       <dl>
-        <div><dt>Monthly net burn</dt><dd>Operating expenses minus operating income, when expenses are higher.</dd></div>
-        <div><dt>Months of runway</dt><dd>Cash on hand divided by monthly net burn. At break-even, cash stays level. A surplus adds cash each month.</dd></div>
+        <div><dt>{runwayDefinitions[0][0]}</dt><dd>{runwayDefinitions[0][1]}</dd></div>
+        <div><dt>{runwayDefinitions[1][0]}</dt><dd>{runwayDefinitions[1][1]}</dd></div>
       </dl>
       <p>The calculator holds income and expenses steady. In your workspace, BurnRate uses recorded cash and up to three completed months of operating activity. Recent months carry more weight. If there is no completed month with activity, BurnRate can estimate from the current month’s pace.</p>
     </section>

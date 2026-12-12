@@ -10,6 +10,7 @@ export function FaqPage({ overview = false, site = defaultWebsite }) {
 
 export function MarketingFaq({ id, title, accent, items, overview = false, pageTitle = false, editCopy = false }) {
   const Title = pageTitle ? 'h1' : 'h2';
+  const editableCount = pageTitle ? faqItems(defaultWebsite.content.faq, false).length - 1 : items.length;
   return <section className={`landing-faq${overview ? ' landing-faq-overview' : ''}`} aria-labelledby={id}>
     <div className="landing-wrap landing-faq-inner">
       <div className="landing-faq-lead" data-reveal data-motion>
@@ -19,7 +20,7 @@ export function MarketingFaq({ id, title, accent, items, overview = false, pageT
           <span className="landing-faq-orbit-icon"><CircleHelp size={26} strokeWidth={1.65} /></span>
         </div>
       </div>
-      <div>{items.map(([question, answer], index) => <details key={index} data-reveal><summary>{editCopy ? <DesignText target={`copy.faq.question${index}`}>{question}</DesignText> : question}<ChevronDown size={19} aria-hidden="true" /></summary><p>{editCopy ? <DesignText target={`copy.faq.answer${index}`}>{answer}</DesignText> : answer}</p></details>)}</div>
+      <div>{items.map(([question, answer], index) => <details key={index} data-reveal><summary>{editCopy && index < editableCount ? <DesignText target={`copy.faq.question${index}`}>{question}</DesignText> : question}<ChevronDown size={19} aria-hidden="true" /></summary><p>{editCopy && index < editableCount ? <DesignText target={`copy.faq.answer${index}`}>{answer}</DesignText> : answer}</p></details>)}</div>
     </div>
   </section>;
 }

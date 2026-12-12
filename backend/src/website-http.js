@@ -1,53 +1,56 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { assetUrl, inWindow, publicPages, publicPagePath } from '../../shared/cms.js';
+import { defaultCms, publicPages } from '../../shared/cms.js';
+import { noIndex, renderSearchPage, sitemapXml, websiteMaintenance, websitePage } from '../../shared/search.js';
 import { siteForVisitors } from './site-content.js';
 
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
-const paths = publicPages.map(({ path }) => path);
-const safeMarketing = (path) => path === '/privacy' || paths.includes(path) || /^\/(?:p|legal)\/[a-z0-9-]{1,80}$/.test(path);
+const paths = new Set([...publicPages.map(({ path }) => path), '/privacy']);
+const safeMarketing = (path) => paths.has(path) || /^\/(?:p|legal)\/[a-z0-9-]{1,80}$/.test(path);
 
 export async function sitemap(_req, res, origin) {
-  const { cms } = await siteForVisitors();
-  const included = cms.pages.filter(({ sitemap, indexed }) => sitemap && indexed).map(publicPagePath);
-  const all = [...new Set([...included, ...cms.legal.map(({ id }) => `/legal/${id}`)])];
-  res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${all.map((path) =>
-    `<url><loc>${escape(new URL(path, origin).href)}</loc></url>`).join('')}</urlset>`);
+  res.type('application/xml').send(sitemapXml(await siteForVisitors(), origin));
+}
+
+async function respondNotFound(res, root, message) {
+  const csp = res.get('Content-Security-Policy');
+  if (csp) res.set('Content-Security-Policy', `${csp}; font-src 'self' data:`);
+  res.status(404).set({ 'X-Robots-Tag': noIndex, 'Cache-Control': 'no-store' });
+  if (!message || message === defaultCms.technical.missing) return res.sendFile('404.html', { root });
+  const html = await readFile(join(root, '404.html'), 'utf8');
+  return res.type('html').send(html.replace(/<p class="message">[^<]*<\/p>/, () => `<p class="message">${escape(message)}</p>`));
 }
 
 export async function respondToWebsite(req, res, root, origin) {
   const path = req.path.replace(/\/+$/, '') || '/';
+  const marketing = safeMarketing(path);
+  const checkout = path === '/checkout' || path === '/payment';
   const preview = req.query.cmsPreview === '1';
-  if (preview && safeMarketing(path)) {
-    res.set({ 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'private, no-store' });
+  if (checkout || preview && marketing) {
+    res.set({ 'X-Robots-Tag': noIndex, 'Cache-Control': 'private, no-store' });
     return res.sendFile('index.html', { root });
   }
   let site;
-  try { site = await siteForVisitors(); } catch { return res.sendFile('index.html', { root }); }
+  try { site = await siteForVisitors(); } catch {
+    if (!marketing) return respondNotFound(res, root);
+    res.set('Retry-After', '60').status(503);
+    return res.sendFile('index.html', { root });
+  }
   const { cms } = site;
   const redirect = cms.technical.redirects.find((item) => item.from === path);
   if (redirect) return res.redirect(redirect.permanent ? 301 : 302, redirect.to);
-  if (!safeMarketing(path)) return res.status(['/checkout', '/payment'].includes(path) ? 200 : 404).sendFile('index.html', { root });
-  const page = path === '/privacy' ? { title: 'Privacy policy' } : cms.pages.find((item) => publicPagePath(item) === path);
-  const doc = path.startsWith('/legal/') && cms.legal.find(({ id }) => `/legal/${id}` === path);
-  const maintenance = cms.technical.maintenance && inWindow(cms.technical) && path !== '/' && !doc;
-  if (!page && !doc) res.status(404);
-  if (maintenance) res.status(503).set('Retry-After', '300');
-  const title = page?.metaTitle || (page?.title ? `${page.title} | ${cms.branding.name}` : doc?.title ?? cms.branding.name);
-  const description = page?.metaDescription || page?.description || cms.branding.tagline;
-  const canonical = new URL(page?.canonical || path, origin).href;
-  const socialImage = assetUrl(page?.socialImage || cms.branding.socialImage);
-  const tags = [
-    `<link rel="canonical" href="${escape(canonical)}">`,
-    `<meta property="og:title" content="${escape(page?.ogTitle || title)}">`,
-    `<meta property="og:description" content="${escape(page?.ogDescription || description)}">`,
-    ...(socialImage ? [`<meta property="og:image" content="${escape(new URL(socialImage, origin).href)}">`] : []),
-  ];
-  if (page?.indexed === false || (!page && !doc)) res.set('X-Robots-Tag', 'noindex, nofollow');
-  const html = await readFile(join(root, 'index.html'), 'utf8');
-  const replaced = html.replace(/<title>[^<]*<\/title>/, () => `<title>${escape(title)}</title>`)
-    .replace(/<meta\s+name="description"[^>]*>/, () => `<meta name="description" content="${escape(description)}">`)
-    .replace('</head>', () => `${tags.join('\n')}\n</head>`);
-  return res.type('html').send(replaced);
+  const page = marketing && websitePage(site, path);
+  if (!page) return respondNotFound(res, root, cms.technical.missing);
+  if (websiteMaintenance(site, path)) res.status(503).set({ 'Retry-After': '300', 'Cache-Control': 'no-store' });
+  if (page.indexed === false) res.set('X-Robots-Tag', noIndex);
+  const shell = await readFile(join(root, 'index.html'), 'utf8');
+  const { html, graph } = renderSearchPage(shell, site, path, page, origin);
+  const policy = res.get('Content-Security-Policy');
+  if (graph && policy) {
+    const hash = createHash('sha256').update(graph).digest('base64');
+    res.set('Content-Security-Policy', policy.replace(/script-src [^;]+/, (rule) => `${rule} 'sha256-${hash}'`));
+  }
+  return res.type('html').send(html);
 }

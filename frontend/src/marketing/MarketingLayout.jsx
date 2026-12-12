@@ -5,6 +5,7 @@ import '@fontsource/playball/latin-400.css';
 import { useData } from '../api.js';
 import { assetUrl, inWindow, mergeCms, publicPagePath } from '../../../shared/cms.js';
 import { defaultWebsite } from '../../../shared/website.js';
+import { pageMetadata } from '../../../shared/search.js';
 import { Announcements, PublicDocument, SiteBrand, SiteNavigation } from './CmsContent.jsx';
 import { ContactPage } from './ContactPage.jsx';
 import { FaqPage } from './FaqPage.jsx';
@@ -64,8 +65,7 @@ export function MarketingLayout({ hasSession, page, signupHref = '/#register', t
   const footer = usableLinks(cms.navigation.footer, cms);
 
   useEffect(() => {
-    const name = cms.branding.name;
-    document.title = pageConfig?.metaTitle || (page ? `${pageConfig?.title || page.label || 'Page'} | ${name}` : `${name} — Cash Flow and Runway`);
+    document.title = pageConfig ? pageMetadata(path, pageConfig, cms.branding).title : 'Page unavailable | BurnRate';
     const icon = document.querySelector('link[rel=icon]');
     if (icon && cms.branding.favicon) icon.href = assetUrl(cms.branding.favicon, preview);
     if (page && !page.custom && window.location.pathname === '/') {
@@ -89,7 +89,7 @@ export function MarketingLayout({ hasSession, page, signupHref = '/#register', t
       observer.observe(element);
     }
     return () => observer.disconnect();
-  }, [page, pageConfig, cms.branding.name, cms.branding.favicon, preview, value]);
+  }, [path, page, pageConfig, cms.branding, preview, value]);
 
   function changeTheme() {
     const next = (theme ?? cms.branding.theme) === 'dark' ? 'light' : 'dark';

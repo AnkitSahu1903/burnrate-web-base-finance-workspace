@@ -1,6 +1,6 @@
 import { Fragment } from 'react';
 import { defaultCms } from '../../../shared/cms.js';
-import { defaultWebsite } from '../../../shared/website.js';
+import { defaultWebsite, productSummary } from '../../../shared/website.js';
 import { CmsMedia, HomeHighlights } from './CmsContent.jsx';
 import { DesignSlot, DesignText, useDesign } from './VisualDesign.jsx';
 import { FileSpreadsheet, Flame, Hourglass, ReceiptText, Wallet } from 'lucide-react';
@@ -19,6 +19,7 @@ function BurnRateOverview() {
       <div className="landing-burn-copy" data-reveal>
         <p className="landing-kicker">Burn rate explained</p>
         <h2 id="landing-burn-title">How fast are you <span className="landing-heading-accent">using cash?</span></h2>
+        <p>{productSummary}</p>
         <p>Burn rate measures how much cash a business uses over time, usually in a month. It helps you understand how long your cash can support the business at its current pace.</p>
         <dl className="landing-definitions">
           <div data-reveal><dt><span><ReceiptText size={17} /></span>Gross burn</dt><dd>What you spend on operations each month.</dd></div>
