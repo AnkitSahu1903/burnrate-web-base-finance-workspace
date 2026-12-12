@@ -64,7 +64,9 @@ We use reasonable care in providing the service. Maintenance, security events, p
 ## Liability, disputes and support
 To the extent permitted by law, neither party is liable for indirect or consequential losses arising from use of the service. Mandatory consumer protections, remedies and liabilities that cannot lawfully be limited apply. Contact support through the Contact page for account, billing or grievance requests. Indian law governs where permitted. You may bring a dispute before a court, consumer commission or other authority with jurisdiction under applicable law. If a provision is unenforceable, the remaining provisions continue to apply.`;
 
-export const authAgreementLabel = 'I accept the Terms and Conditions and acknowledge the Privacy Policy.';
+export const legacyAuthAgreementLabel = 'I accept the Terms and Conditions and acknowledge the Privacy Policy.';
+export const authAgreementWording = 'inline-checkbox-v2';
+export const authAgreementLabel = 'I accept privacy policy and terms and conditions.';
 export const privacyPolicyId = 'privacy-policy';
 export const termsAndConditionsId = 'terms-and-conditions';
 

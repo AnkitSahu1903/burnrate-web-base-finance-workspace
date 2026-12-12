@@ -3,9 +3,9 @@ import { ArrowRight, ArrowUpRight, Check, Eye, EyeOff, Hourglass, ReceiptText, W
 import { useEffect, useRef, useState } from 'react';
 import { Link } from '@astryxdesign/core/Link';
 import { Stack } from '@astryxdesign/core/Stack';
-import { Switch } from '@astryxdesign/core/Switch';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Text } from '@astryxdesign/core/Text';
-import { authAgreementLabel, privacyPolicyId, termsAndConditionsId } from '../../shared/legal.js';
+import { authAgreementLabel, authAgreementWording, privacyPolicyId, termsAndConditionsId } from '../../shared/legal.js';
 
 import { currencies } from '../../shared/constants.js';
 import { currencyOptionLabel, defaultCurrency } from '../../shared/finance.js';
@@ -95,7 +95,7 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
   const setup = useData(googleSetup ? '/auth/google/setup' : null);
   const invitation = route === 'invite';
   const agreementRequired = login || register || googleSetup || invitation;
-  const legalAgreement = { accepted: agreed, versions: options?.legalVersions };
+  const legalAgreement = { accepted: agreed, versions: options?.legalVersions, wording: authAgreementWording };
   const agreementMissing = agreementRequired && (!agreed || !legalAgreement.versions);
 
   const verifyTrial = route === 'verify-trial';
@@ -216,12 +216,11 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
               </div>
               {!login && <small id="password-hint">Use at least 10 characters.</small>}
             </div>}
-            {agreementRequired && <Stack as="section" gap={1} aria-label="Required agreement">
-              <Switch label={authAgreementLabel}
-                value={agreed} onChange={setAgreed} isRequired isDisabled={pending} />
+            {agreementRequired && <Stack as="section" direction="horizontal" gap={1} vAlign="center" aria-label="Required agreement">
+              <CheckboxInput label={authAgreementLabel} isLabelHidden value={agreed} onChange={setAgreed} isRequired isDisabled={pending} />
               <Text as="p" type="supporting">
-                Read the <Link href={`${native ? nativeApiOrigin : ''}/legal/${termsAndConditionsId}`} isExternalLink hasUnderline>Terms and Conditions</Link>
-                {' and the '}<Link href={`${native ? nativeApiOrigin : ''}/legal/${privacyPolicyId}`} isExternalLink hasUnderline>Privacy Policy</Link>.
+                I accept <Link href={`${native ? nativeApiOrigin : ''}/legal/${privacyPolicyId}`} hasUnderline>privacy policy</Link>
+                {' and '}<Link href={`${native ? nativeApiOrigin : ''}/legal/${termsAndConditionsId}`} hasUnderline>terms and conditions</Link>.
               </Text>
             </Stack>}
             <button className="button primary auth-submit" type="submit" disabled={pending || registrationDisabled || agreementMissing}>
