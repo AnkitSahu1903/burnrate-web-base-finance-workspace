@@ -767,12 +767,6 @@ dialog::backdrop { background: #26253f66; }
 .auth-card > h1 + p { margin-top: -13px; }
 .auth-card .error-box { margin-bottom: 12px; }
 .auth-card .form-stack { gap: 16px; }
-.auth-agreement {
-  background: var(--color-background-muted);
-  border: var(--border-width) solid var(--color-border-emphasized);
-  border-radius: var(--radius-container);
-}
-.auth-agreement:has(input:checked) { border-color: var(--color-accent); }
 .auth-agreement > :first-child { flex-shrink: 0; }
 .auth-agreement p { min-width: 0; }
 .auth-agreement a {

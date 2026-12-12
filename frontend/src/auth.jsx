@@ -216,7 +216,7 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
               </div>
               {!login && <small id="password-hint">Use at least 10 characters.</small>}
             </div>}
-            {agreementRequired && <Stack as="section" className="auth-agreement" direction="horizontal" gap={2} padding={2} vAlign="center" aria-label="Required agreement">
+            {agreementRequired && <Stack as="section" className="auth-agreement" direction="horizontal" gap={2} vAlign="center" aria-label="Required agreement">
               <CheckboxInput label={authAgreementLabel} isLabelHidden value={agreed} onChange={setAgreed} isRequired isDisabled={pending} />
               <Text as="p" type="body" display="block">
                 I accept <Link href={`${native ? nativeApiOrigin : ''}/legal/${privacyPolicyId}`} color="inherit" type="inherit" weight="semibold" hasUnderline>privacy policy</Link>
