@@ -65,3 +65,17 @@ With `TEST_DATABASE_URL` set to a disposable PostgreSQL server, run `npm test` a
 - `backend/test/cms.test.js`, `scripts/admin-preview.js`, and `scripts/manage-admin-staff.js` provide regression coverage, local preview, and administrator setup.
 
 The Render production configuration uses Node.js 24. An operator can provision the first master using the CLI in the service shell.
+
+## Authentication agreement evidence
+
+An authorised database operator can retrieve evidence by customer account ID from the private PostgreSQL schema. Each agreement has two rows with a shared `agreementId`, one for Terms acceptance and one for Privacy Policy acknowledgement. The evidence includes the account email at the time, authentication flow, exact document text, document version, and the server timestamp in IST. The `accepted_at` column stores the same instant as a PostgreSQL timestamp with time zone.
+
+```sql
+select user_id, document, version, accepted_at,
+       evidence->>'acceptedAtIst' as accepted_at_ist, evidence
+from burnrate.legal_acceptances
+where user_id = $1 and evidence is not null
+order by accepted_at desc, document;
+```
+
+Apply the authentication legal evidence migration before starting the updated app. Existing sign-ups issued before the migration have no historical agreement evidence. Their next sign-in requires a new agreement.

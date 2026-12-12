@@ -1,3 +1,4 @@
+import { withRegistrationTransaction } from './database.js';
 import { configuredPublicOrigin } from './app-origin.js';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -66,7 +67,7 @@ export async function accountIdentity(company, user) {
   return identity(company, user, !company || (await workspaceAccess(company)).allowed);
 }
 
-export async function beginSession(req, res, user, company) {
+export async function beginSession(req, res, user, company, beforeSession) {
   if (user.adminSuspendedAt) throw new HttpError(403, 'This account is suspended. Contact BurnRate support.', 'ACCOUNT_SUSPENDED');
   req.telemetryUser = user._id;
   req.telemetryCompany = company?._id;
@@ -74,9 +75,15 @@ export async function beginSession(req, res, user, company) {
   const workspace = company ? await ensureOwner(company) : null;
   const value = req.burnrateNative ? `brn_${token()}` : token();
   const maxAge = company?.demo ? Math.min(sessionDuration, +company.expiresAt - Date.now()) : sessionDuration;
-  await Session.create({ user: user._id, passwordVersion: user.passwordVersion ?? 0, digest: digest(value), expiresAt: new Date(Date.now() + maxAge) });
   const previous = requestToken(req);
-  if (previous) await Session.deleteOne({ digest: previous });
+  const saveSession = async (session) => {
+    if (beforeSession) await beforeSession(session);
+    await new Session({ user: user._id, passwordVersion: user.passwordVersion ?? 0, digest: digest(value),
+      expiresAt: new Date(Date.now() + maxAge) }).save({ session });
+    if (previous) await Session.deleteOne({ digest: previous }, { session });
+  };
+  if (beforeSession) await withRegistrationTransaction(saveSession);
+  else await saveSession();
   if (req.burnrateNative) res.set('X-BurnRate-Session', value);
   else res.cookie(cookieName, value, { ...cookieOptions(), maxAge });
   return accountIdentity(workspace, user);

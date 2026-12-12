@@ -1,4 +1,5 @@
 import { configuredPublicOrigin } from './app-origin.js';
+import { captureAuthAgreement, recordAuthAgreement } from './auth-legal.js';
 import { publicSite } from './site-content.js';
 import { requirePlatformSetting } from './admin-settings.js';
 import { createHash } from 'node:crypto';
@@ -37,12 +38,14 @@ export async function startGoogle(req, res) {
   const google = config();
   if (!google) throw new HttpError(503, 'Google sign-in is unavailable.');
   if (req.user && (req.company.demo || req.user.googleSubject)) throw new HttpError(400, 'Google cannot be connected to this profile.');
+  const legalAgreement = req.sessionId ? undefined
+    : captureAuthAgreement(req.body?.legalAgreement, await publicSite(), 'google-signin');
   const verifier = token();
   const nonce = token();
   const state = token();
   const trial = !req.sessionId && req.body?.trial ? selectedPlan(req.body.trial) : undefined;
   if (trial) await requirePlatformSetting('trial-enrollment');
-  await createFlow(res, { verifier, nonce, stateDigest: digest(state), session: req.sessionId, trial });
+  await createFlow(res, { verifier, nonce, stateDigest: digest(state), session: req.sessionId, trial, legalAgreement });
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search = new URLSearchParams({
     client_id: google.clientId, redirect_uri: google.redirectUri, response_type: 'code', scope: 'openid email profile',
@@ -97,6 +100,7 @@ export async function completeGoogle(req, res) {
       return finish('/#profile=google-connected');
     }
 
+    if (!flow.legalAgreement) return finish('/#login=google-failed');
     let user = await User.findOne({ googleSubject: account.subject, verified: true });
     if (!user) {
       const existing = await User.findOne({ email: account.email }).select('verified');
@@ -112,7 +116,7 @@ export async function completeGoogle(req, res) {
     if (user) {
       const company = user.company ? await Company.findById(user.company) : null;
       if ((!company && (user.company || !user.trialAccount)) || company?.demo) throw new Error('Google workspace is unavailable.');
-      await beginSession(req, res, user, company);
+      await beginSession(req, res, user, company, (session) => recordAuthAgreement(user, flow.legalAgreement, session));
       return finish(flow.trial?.plan ? trialHref(flow.trial) : company ? '/#overview' : '/#onboarding');
     }
     if (!(await publicSite()).cms.technical.registration) return finish('/#login=registration-paused');
@@ -140,10 +144,12 @@ export async function getGoogleSetup(req, res) {
 }
 
 export async function finishGoogleSetup(req, res) {
-  const { technical } = (await publicSite()).cms;
+  const site = await publicSite();
+  const { technical } = site.cms;
   if (!technical.registration) throw new HttpError(503, technical.registrationMessage, 'REGISTRATION_PAUSED');
   const name = string(req.body.name, 'Name', 80);
   const query = setupQuery(req);
+  const agreement = captureAuthAgreement(req.body?.legalAgreement, site, 'google-signup');
   const preview = await GoogleFlow.findOne(query).select('trial').lean();
   const trial = preview?.trial?.plan ? selectedPlan(preview.trial) : null;
   const phone = req.body.phone !== undefined ? phoneNumber(req.body.phone) : undefined;
@@ -158,12 +164,14 @@ export async function finishGoogleSetup(req, res) {
       const user = await new User({ _id: owner, trialAccount: true, name, phone, email: account.email, googleSubject: account.subject,
         verified: true, role: 'admin' }).save({ session });
       await BillingDraft.create([{ user: owner, selection: trial }], { session });
+      await recordAuthAgreement(user, agreement, session);
       return { user, company: null };
     }
     const company = await new Company({ name: companyName, currency, owner }).save({ session });
     try {
       const user = await new User({ _id: owner, company: company._id, name, phone, email: account.email, googleSubject: account.subject,
         verified: true, role: 'admin' }).save({ session });
+      await recordAuthAgreement(user, agreement, session);
       return { user, company };
     } catch (error) {
       if (error.code !== 11000) throw error;

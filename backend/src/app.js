@@ -30,6 +30,7 @@ import { registerFinanceInbox } from './finance-inbox.js';
 import { changeWorkspaceCategories, withWorkspaceCategories } from './workspace-categories.js';
 import { registerAdminRoutes } from './admin-routes.js';
 import { requirePlatformSetting } from './admin-settings.js';
+import { authLegalVersions, captureAuthAgreement, recordAuthAgreement } from './auth-legal.js';
 import { publicSite, siteForVisitors } from './site-content.js';
 import { respondToWebsite, sitemap } from './website-http.js';
 import { noIndex, robotsText } from '../../shared/search.js';
@@ -281,11 +282,12 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
   api.get('/website', wrap(async (_req, res) => res.json(await siteForVisitors())));
   api.get('/website/sitemap', wrap((req, res) => sitemap(req, res, origin(req))));
   api.get('/auth/options', wrap(async (_req, res) => {
-    const { technical } = (await publicSite()).cms;
+    const site = await publicSite();
+    const { technical } = site.cms;
     const mail = mailState();
     res.json({ ...mail, registrationEnabled: mail.registrationEnabled && technical.registration,
       registrationMessage: technical.registration ? undefined : technical.registrationMessage, googleEnabled: googleEnabled(),
-      supabaseOtpEnabled: supabaseOtpEnabled(), billingRequired: billingRequired(), trialEnrollmentEnabled: await trialEnrollmentEnabled() });
+      supabaseOtpEnabled: supabaseOtpEnabled(), billingRequired: billingRequired(), trialEnrollmentEnabled: await trialEnrollmentEnabled(), legalVersions: authLegalVersions(site) });
   }));
   api.get('/auth/me', accountAuth, wrap(async (req, res) => res.json(await accountIdentity(req.company, req.user))));
   api.post('/auth/google/start', loginLimit, wrap(startGoogle));
@@ -370,9 +372,11 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
   }));
 
   api.post('/auth/register', loginLimit, deliveryLimit, wrap(async (req, res) => {
-    const { technical } = (await publicSite()).cms;
+    const site = await publicSite();
+    const { technical } = site.cms;
     if (!technical.registration) throw new HttpError(503, technical.registrationMessage, 'REGISTRATION_PAUSED');
     const input = req.body;
+    const legalAgreement = captureAuthAgreement(input?.legalAgreement, site, 'email-signup');
     const email = emailAddress(input.email);
     const name = string(input.name, 'Name', 80);
     const trial = input.trial ? selectedPlan(input.trial) : null;
@@ -385,7 +389,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
     if (isProd() && !mailState().mail) deny(503, 'Email verification is unavailable.');
     const value = token();
     if (await User.exists({ email, verified: true })) return res.status(201).json({ delivered: true });
-    await PendingSignup.create({ email, name, phone, companyName, currency, password, ...(trial && { trial }), tokenHash: digest(value), expiresAt: tokenExpiry() });
+    await PendingSignup.create({ email, name, phone, companyName, currency, password, legalAgreement, ...(trial && { trial }), tokenHash: digest(value), expiresAt: tokenExpiry() });
     req.telemetrySignup = true;
     res.status(201).json(await deliverLink({ email, action: trial ? 'verify-trial' : 'verify', value, appOrigin: origin(req) }));
   }));
@@ -425,6 +429,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
             $unset: { company: '', tokenHash: '', tokenExpires: '', expiresAt: '' },
           }, { upsert: true, new: true, session });
           await BillingDraft.updateOne({ user: owner }, { $set: { selection: trial } }, { upsert: true, session });
+          await recordAuthAgreement(user, candidate.legalAgreement, session);
           await PendingSignup.deleteMany({ email }, { session });
           return { user, company: null };
         }
@@ -441,6 +446,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
           if (!session) await Company.deleteOne({ _id: company._id });
           deny(400, 'This verification link is invalid or expired.');
         }
+        await recordAuthAgreement(user, candidate.legalAgreement, session);
         await PendingSignup.deleteMany({ email }, { session });
         return { user, company };
       }
@@ -483,12 +489,17 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
     const value = string(req.body.token, 'Invitation token', 64, 64);
     const name = string(req.body.name, 'Name', 80);
     const password = await hashPassword(passwordValue(req.body.password));
-    const user = await User.findOneAndUpdate({
-      tokenHash: digest(value), tokenExpires: { $gt: new Date() }, verified: false, password: { $exists: false },
-    }, { $set: { name, password, verified: true }, $unset: { tokenHash: '', tokenExpires: '' } }, { new: true });
-    if (!user) deny(400, 'This invitation link is invalid or expired.');
-    const company = await Company.findById(user.company);
-    if (!company || company.demo && +company.expiresAt <= Date.now()) deny(400, 'This workspace has expired.');
+    const agreement = captureAuthAgreement(req.body?.legalAgreement, await publicSite(), 'invitation-signup');
+    const { user, company } = await withRegistrationTransaction(async (session) => {
+      const user = await User.findOneAndUpdate({
+        tokenHash: digest(value), tokenExpires: { $gt: new Date() }, verified: false, password: { $exists: false },
+      }, { $set: { name, password, verified: true }, $unset: { tokenHash: '', tokenExpires: '' } }, { new: true, session });
+      if (!user) deny(400, 'This invitation link is invalid or expired.');
+      const company = await Company.findById(user.company).session(session);
+      if (!company || company.demo && +company.expiresAt <= Date.now()) deny(400, 'This workspace has expired.');
+      await recordAuthAgreement(user, agreement, session);
+      return { user, company };
+    });
     res.json(await beginSession(req, res, user, company));
   }));
 
@@ -496,6 +507,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
   api.post('/auth/email-code/verify', loginLimit, passwordLimit, wrap(verifySupabaseCode));
 
   api.post('/auth/login', loginLimit, passwordLimit, wrap(async (req, res) => {
+    const agreement = captureAuthAgreement(req.body?.legalAgreement, await publicSite(), 'password-signin');
     const email = emailAddress(req.body.email);
     const password = passwordValue(req.body.password);
     const user = await User.findOne({ email }).select('+password');
@@ -508,7 +520,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
     if (needsPasswordUpgrade(user.password)) {
       await User.updateOne({ _id: user._id, password: user.password }, { $set: { password: await hashPassword(password) } });
     }
-    res.json(await beginSession(req, res, user, company));
+    res.json(await beginSession(req, res, user, company, (session) => recordAuthAgreement(user, agreement, session)));
   }));
 
   api.post('/auth/logout', wrap(async (req, res) => {

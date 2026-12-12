@@ -1,4 +1,6 @@
 import mongoose from 'mongoose';
+import { captureAuthAgreement, recordAuthAgreement } from './auth-legal.js';
+import { publicSite } from './site-content.js';
 import { beginSession } from './auth.js';
 import { Company, User } from './models.js';
 import { supabaseEndpoint } from './supabase-endpoint.js';
@@ -54,6 +56,7 @@ export async function sendSupabaseCode(req, res) {
 
 export async function verifySupabaseCode(req, res) {
   if (!supabaseOtpEnabled()) throw new HttpError(404, 'Email code sign-in is unavailable.');
+  const agreement = captureAuthAgreement(req.body?.legalAgreement, await publicSite(), 'email-code-signin');
   const email = emailAddress(req.body?.email);
   const code = req.body?.code;
   const invalid = new HttpError(401, 'Check your email address and sign-in code.');
@@ -74,5 +77,5 @@ export async function verifySupabaseCode(req, res) {
   if (!user) throw invalid;
   const company = user.company ? await Company.findById(user.company) : null;
   if ((!company && (user.company || !user.trialAccount)) || company?.demo) throw invalid;
-  res.json(await beginSession(req, res, user, company));
+  res.json(await beginSession(req, res, user, company, (session) => recordAuthAgreement(user, agreement, session)));
 }

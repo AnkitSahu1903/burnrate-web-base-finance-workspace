@@ -1,6 +1,12 @@
 import { planById } from '../../shared/billing.js';
 import { ArrowRight, ArrowUpRight, Check, Eye, EyeOff, Hourglass, ReceiptText, Wallet } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { Link } from '@astryxdesign/core/Link';
+import { Stack } from '@astryxdesign/core/Stack';
+import { Switch } from '@astryxdesign/core/Switch';
+import { Text } from '@astryxdesign/core/Text';
+import { authAgreementLabel, privacyPolicyId, termsAndConditionsId } from '../../shared/legal.js';
+
 import { currencies } from '../../shared/constants.js';
 import { currencyOptionLabel, defaultCurrency } from '../../shared/finance.js';
 import { api, shortMoney, useData } from './api.js';
@@ -80,6 +86,7 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
   const [passwordReset, setPasswordReset] = useState(false);
   const [unverified, setUnverified] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [agreed, setAgreed] = useState(false);
   const [emailCode, setEmailCode] = useState(false);
   const [codeEmail, setCodeEmail] = useState('');
   const login = route === 'login';
@@ -87,6 +94,10 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
   const googleSetup = route === 'google-setup';
   const setup = useData(googleSetup ? '/auth/google/setup' : null);
   const invitation = route === 'invite';
+  const agreementRequired = login || register || googleSetup || invitation;
+  const legalAgreement = { accepted: agreed, versions: options?.legalVersions };
+  const agreementMissing = agreementRequired && (!agreed || !legalAgreement.versions);
+
   const verifyTrial = route === 'verify-trial';
   const verification = route === 'verify' || verifyTrial;
   const selectedTrial = googleSetup ? setup.data?.trial : trial;
@@ -120,9 +131,10 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
   }
 
   async function continueWithGoogle() {
+    if (agreementMissing || pending || registrationDisabled) return;
     setError('');
     try {
-      await openGoogle(trial ? { trial } : undefined);
+      await openGoogle({ legalAgreement, ...(trial && { trial }) });
     } catch (failure) {
       setError(failure.message);
     }
@@ -179,10 +191,11 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
           googleSetup && !setup.data ? (setup.loading ? <p role="status">Loading your Google account…</p> : null) :
           <form className="form-stack" aria-busy={pending} onSubmit={(event) => {
             event.preventDefault();
-            if (pending) return;
+            if (pending || registrationDisabled || agreementMissing) return;
             const body = Object.fromEntries(new FormData(event.currentTarget));
             if (invitation || verification || reset) body.token = token;
             if (trialSignup) body.trial = selectedTrial;
+            if (agreementRequired) body.legalAgreement = legalAgreement;
             setUnverified(false);
             perform(formAction, body);
           }}>
@@ -203,7 +216,16 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
               </div>
               {!login && <small id="password-hint">Use at least 10 characters.</small>}
             </div>}
-            <button className="button primary auth-submit" type="submit" disabled={pending || registrationDisabled}>
+            {agreementRequired && <Stack as="section" gap={1} aria-label="Required agreement">
+              <Switch label={authAgreementLabel}
+                value={agreed} onChange={setAgreed} isRequired isDisabled={pending} />
+              <Text as="p" type="supporting">
+                Read the <Link href={`${native ? nativeApiOrigin : ''}/legal/${termsAndConditionsId}`} isExternalLink hasUnderline>Terms and Conditions</Link>
+                {' and the '}<Link href={`${native ? nativeApiOrigin : ''}/legal/${privacyPolicyId}`} isExternalLink hasUnderline>Privacy Policy</Link>.
+              </Text>
+            </Stack>}
+            <button className="button primary auth-submit" type="submit" disabled={pending || registrationDisabled || agreementMissing}>
+
               {busy ? 'Please wait…' : googleSetup ? (accountSetup ? 'Continue to setup' : 'Create workspace') : verification ? submitLabels.verify : login && emailCode && !codeEmail ? 'Send email code' : submitLabels[route]} <ArrowRight className="forward-icon" size={17} />
             </button>
             {login && options?.supabaseOtpEnabled && <button className="text-link resend" type="button" disabled={pending} onClick={() => {
@@ -214,10 +236,13 @@ export function AuthScreen({ route, token, options, onSession, initialError, tri
             }}>{emailCode ? 'Sign in with a password' : 'Sign in with an email code'} <ArrowRight size={15} /></button>}
             {unverified && <button className="text-link resend" type="button" disabled={pending} onClick={(event) => {
               const form = event.currentTarget.form;
-              if (form.reportValidity()) perform('resend', Object.fromEntries(new FormData(form)));
+              const { email, password } = form.elements;
+              if (email.reportValidity() && password.reportValidity()) {
+                perform('resend', { email: email.value, password: password.value });
+              }
             }}>Resend verification link <ArrowRight size={15} /></button>}
           </form>}
-        {!native && (login || register) && !delivery && <GoogleSignIn available={options?.googleEnabled} pending={pending} opening={opening} onContinue={continueWithGoogle} />}
+        {!native && (login || register) && !delivery && <GoogleSignIn available={options?.googleEnabled} pending={pending || registrationDisabled || agreementMissing} opening={opening} onContinue={continueWithGoogle} />}
         {login && !delivery && <>
           {!nativeStoreBuild && (!native || !options?.billingRequired) && <p className="auth-switch">New to BurnRate? <a href={options?.billingRequired && !trial ? "/pricing" : "#register"}>{trial ? "Create an account" : "Create a workspace"}</a></p>}
           {nativeStoreBuild && <p className="auth-switch">Use your existing BurnRate account. <a href={`${nativeApiOrigin}/privacy#contact`}>Get help signing in</a> · <a href={`${nativeApiOrigin}/privacy`}>Privacy policy</a></p>}

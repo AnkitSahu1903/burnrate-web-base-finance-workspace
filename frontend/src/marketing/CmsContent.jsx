@@ -3,9 +3,13 @@ import { ChartNoAxesCombined, ChevronDown, Clock3, FileText, Link2, LockKeyhole,
 import { Button } from '@astryxdesign/core/Button';
 import { Field } from '@astryxdesign/core/Field';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
+import { Heading } from '@astryxdesign/core/Heading';
+import { Link } from '@astryxdesign/core/Link';
+import { Text } from '@astryxdesign/core/Text';
 import { Stack } from '@astryxdesign/core/Stack';
 import { DesignText, useDesign } from './VisualDesign.jsx';
 import { assetUrl, inWindow, publicContactFields } from '../../../shared/cms.js';
+import { privacyPolicyId, termsAndConditionsId } from '../../../shared/legal.js';
 import { api } from '../api.js';
 import { Brand, ErrorBox, Modal } from '../ui.jsx';
 import { ContactSuccess } from './VisitorDialogs.jsx';
@@ -70,13 +74,26 @@ export function PublicDocument({ item, preview, hasSession, legal }) {
     } catch (failure) { setNotice(failure.message); }
     finally { setBusy(false); }
   }
+  const sections = legal && item.body.startsWith('## ') ? item.body.slice(3).split(/\n## /) : null;
   return <article className={`landing-wrap cms-document ${item.template === 'campaign' ? 'cms-campaign' : ''}`}>
     <DesignText as="h1" className="landing-page-title" target="document.title">{item.title}</DesignText>
     {item.description && <DesignText as="p" className="cms-intro" target="document.description">{item.description}</DesignText>}
     {legal && item.startsAt && <small>Effective {new Date(item.startsAt).toLocaleDateString()}</small>}
     <CmsMedia id={item.image} preview={preview} label={item.title} />
     <CmsMedia id={item.video} preview={preview} video label={item.title} />
-    <DesignText as="div" className="cms-prose" target="document.body">{item.body}</DesignText>
+    {sections ? <Stack className="cms-prose" gap={4}>
+      {sections.map((section) => {
+        const [heading, ...lines] = section.split('\n');
+        return <Stack as="section" key={heading} gap={2}>
+          <Heading level={2} color="inherit">{heading}</Heading>
+          {lines.join('\n').trim().split(/\n\s*\n/).map((paragraph, index) =>
+            <Text key={index} as="p" color="inherit">{paragraph}</Text>)}
+        </Stack>;
+      })}
+      <a href="/contact">Contact support</a>
+    </Stack> : <DesignText as="div" className="cms-prose" target="document.body">{item.body}</DesignText>}
+    {legal && item.id === termsAndConditionsId && <Link href={`/legal/${privacyPolicyId}`} hasUnderline>Read the Privacy Policy</Link>}
+    {legal && item.id === privacyPolicyId && <Link href={`/legal/${termsAndConditionsId}`} hasUnderline>Read the Terms and Conditions</Link>}
     {item.cta && item.href && <a className="landing-button" href={item.href}><DesignText target="document.cta">{item.cta}</DesignText></a>}
     {item.attachment && <a className="landing-button" href={assetUrl(item.attachment, preview)}>Download document</a>}
     {legal && item.acceptance && !preview && <div className="cms-legal-acceptance">

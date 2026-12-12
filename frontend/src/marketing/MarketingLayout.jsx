@@ -4,6 +4,7 @@ import { Menu, X } from 'lucide-react';
 import '@fontsource/playball/latin-400.css';
 import { useData } from '../api.js';
 import { assetUrl, inWindow, mergeCms, publicPagePath } from '../../../shared/cms.js';
+import { withDefaultLegalDocuments } from '../../../shared/legal.js';
 import { defaultWebsite } from '../../../shared/website.js';
 import { pageMetadata } from '../../../shared/search.js';
 import { Announcements, PublicDocument, SiteBrand, SiteNavigation } from './CmsContent.jsx';
@@ -47,9 +48,10 @@ export function MarketingLayout({ hasSession, page, signupHref = '/#register', t
   const frame = useCanvasBridge(root, editing, Boolean(site.data));
   const value = frame?.draft ?? site.data ?? { ...defaultWebsite, cms: mergeCms() };
   const cms = value.cms?.design ? value.cms : mergeCms(value.cms);
+  const legalDocuments = preview ? cms.legal : withDefaultLegalDocuments(cms.legal);
   const path = page?.path ?? '/';
   const custom = page?.custom && cms.pages.find((item) => publicPagePath(item) === path);
-  const legal = page?.custom && path.startsWith('/legal/') && cms.legal.find(({ id }) => `/legal/${id}` === path);
+  const legal = page?.custom && path.startsWith('/legal/') && legalDocuments.find(({ id }) => `/legal/${id}` === path);
   const pageConfig = page?.path === '/privacy' ? { title: 'Privacy policy', id: 'privacy' } : page?.custom ? custom || legal : cms.pages.find(({ id }) => id === (page?.id ?? 'home'));
   const designPage = legal ? `legal:${legal.id}` : pageConfig?.id ?? 'home';
   function region(target, scope = 'site') {
@@ -154,7 +156,7 @@ export function MarketingLayout({ hasSession, page, signupHref = '/#register', t
       {pageConfig && !maintenance && <DesignSlot slot="start" />}
       {preview && !site.data ? <div className="landing-wrap cms-document" role="status">{site.error || 'Loading website preview…'}</div> :
         maintenance ? <div className="landing-wrap cms-document"><h1>Website maintenance</h1><p>{settings.message}</p></div> :
-          page?.custom && site.loading ? <div className="landing-wrap cms-document" role="status">Loading page…</div> :
+          page?.custom && site.loading && !legal ? <div className="landing-wrap cms-document" role="status">Loading page…</div> :
             !pageConfig ? <div className="landing-wrap cms-document"><h1>Page unavailable</h1><p>{settings.missing}</p><a href="/">Go to BurnRate home</a></div> :
               page?.custom ? <PublicDocument key={path} item={pageConfig} preview={preview} legal={Boolean(legal)} hasSession={hasSession} /> :
                 <Content signupHref={signupHref} trialEnabled={trialEnabled && settings.registration} site={value} ratesReady={Boolean(site.data)} ratesError={site.error}
@@ -163,7 +165,7 @@ export function MarketingLayout({ hasSession, page, signupHref = '/#register', t
       {banners && <Announcements items={cms.announcements} pageId={page?.id ?? 'home'} placement="content" preview={preview}
         hasSession={hasSession} returning={analytics.returning} record={analytics.record} pausePopup={consentOpen} />}
     </main>
-    <MarketingFooter hasSession={hasSession} page={page} pages={footer} signupHref={signupHref} cms={cms} preview={preview} site={value}
+    <MarketingFooter hasSession={hasSession} page={page} pages={footer} signupHref={signupHref} cms={cms} legalDocuments={legalDocuments} preview={preview} site={value}
       changeTheme={changeTheme} showPreferences={() => setPreferences(true)} />
     {consentOpen && <CookiePreferences settings={settings} save={saveCookiePreference} close={() => {
       if (analytics.preference) setPreferences(false);

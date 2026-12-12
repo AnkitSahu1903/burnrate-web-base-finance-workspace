@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { plans } from '../../shared/billing.js';
 import { defaultWebsite, websiteSections } from '../../shared/website.js';
+import { withDefaultLegalDocuments } from '../../shared/legal.js';
 import { inWindow, mergeCms } from '../../shared/cms.js';
 import { cmsFields } from './cms-validation.js';
 import { activateDueSite, siteId } from './site-publishing.js';
@@ -39,6 +40,10 @@ export function websiteFields(input) {
   return { content, plans: catalog, cms: cmsFields(input?.cms) };
 }
 
+export function publishedLegalDocuments(legal) {
+  return withDefaultLegalDocuments(legal.filter((item) => item.state === 'published' && inWindow(item)));
+}
+
 export async function siteForVisitors() {
   const site = await publicSite();
   const { contact, announcements, legal, pages, products, design, ...rest } = site.cms;
@@ -48,7 +53,7 @@ export async function siteForVisitors() {
   const campaigns = codes.length ? await PromoCampaign.find({ code: { $in: codes }, mode: billingMode() }).select('code status startsAt endsAt').lean() : [];
   const enabledCodes = new Set(campaigns.filter((item) => campaignStatus(item) === 'active').map(({ code }) => code));
   const publishedPages = pages.filter((item) => item.state === 'published' && inWindow(item));
-  const publishedLegal = legal.filter((item) => item.state === 'published' && inWindow(item));
+  const publishedLegal = publishedLegalDocuments(legal);
   const visible = new Set(['site', ...publishedPages.map(({ id }) => id), ...publishedLegal.map(({ id }) => `legal:${id}`)]);
   return {
     ...site,

@@ -14,6 +14,9 @@ import { BillingDraft, BillingEvent, BillingMandate, BillingNotification, Billin
 import { authDetails, mandateId, paymentId, verifiedWebhook } from '../src/cashfree.js';
 import { databaseModels } from '../src/database.js';
 import { Company, Integration, User } from '../src/models.js';
+import { authLegalVersions } from '../src/auth-legal.js';
+
+const testLegalAgreement = { accepted: true, versions: authLegalVersions({ cms: { legal: [] } }) };
 
 const accountPassword = 'trial-test-password-only';
 const testSecret = 'sandbox-unit-test-secret';
@@ -115,7 +118,7 @@ async function startAccount(plan, cycle = 'monthly') {
   const email = `${plan}-${randomUUID()}@example.test`;
   const selection = { plan, cycle };
   const browser = new Browser();
-  const signup = await browser.request('/auth/register', 201, 'POST', { email, name: 'Trial Owner', password: accountPassword, trial: selection });
+  const signup = await browser.request('/auth/register', 201, 'POST', { email, name: 'Trial Owner', password: accountPassword, trial: selection, legalAgreement: testLegalAgreement });
   const [, token] = new URL(signup.link).hash.split('=');
   assert.match(signup.link, /#verify-trial=/);
   const identity = await browser.request('/auth/verify', 200, 'POST', { token });
@@ -123,7 +126,7 @@ async function startAccount(plan, cycle = 'monthly') {
   assert.equal(identity.user.phone, undefined);
   assert.equal((await User.findById(identity.user.id)).company, undefined);
   const restored = new Browser();
-  await restored.request('/auth/login', 200, 'POST', { email, password: accountPassword });
+  await restored.request('/auth/login', 200, 'POST', { email, password: accountPassword, legalAgreement: testLegalAgreement });
   assert.deepEqual((await restored.request('/billing', 200)).draft.selection, selection);
   await restored.request('/analytics', 403);
   const business = { name: `${plan} Example Company`, businessType: 'Private limited company', industry: 'Technology',
@@ -200,7 +203,7 @@ test('verified trial onboarding, renewal, cancellation, ownership and plan limit
         });
         const member = new Browser();
         await member.request('/auth/invitation', 200, 'POST', { token: new URL(invitation.link).hash.split('=')[1],
-          name: 'Finance member', password: accountPassword });
+          name: 'Finance member', password: accountPassword, legalAgreement: testLegalAgreement });
         const memberBilling = await member.request('/billing', 200);
         assert.equal(memberBilling.manageable, false);
         assert.equal(memberBilling.subscription.paymentMethod, null);

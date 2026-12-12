@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import ExcelJS from 'exceljs';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { openTestDatabase } from '../testing/database.js';
+import { LegalAcceptance } from '../src/cms-models.js';
 import { createApp } from '../src/app.js';
 import { buildSuggestions, prioritizeSuggestions } from '../../frontend/src/insight-suggestions.js';
 import { monthStart, project, summarize, summarizeQuarters } from '../src/analytics.js';
@@ -14,6 +15,9 @@ import { digest, hashPassword, token } from '../src/auth.js';
 import { BillingSubscription } from '../src/billing-models.js';
 import { checkRunwayEmail } from '../src/notifications.js';
 import { businessDay, dateKey, fiscalPeriod, fundingCategory, moneyLocale, transferCategory } from '../../shared/finance.js';
+import { authLegalVersions } from '../src/auth-legal.js';
+
+const testLegalAgreement = { accepted: true, versions: authLegalVersions({ cms: { legal: [] } }) };
 
 const dbName = `burnrate_test_${randomUUID().replaceAll('-', '')}`;
 const password = 'test-only-password';
@@ -87,13 +91,49 @@ function mockIdentityProvider(kid) {
   };
 }
 
+test('authentication stores versioned legal evidence only for a verified account', async () => {
+  const browser = new Client();
+  const email = 'legal-evidence@example.test';
+  const credentials = { email, password };
+  const details = { ...credentials, company: 'Legal evidence', name: 'Legal evidence' };
+
+  assert.equal((await browser.request('/auth/register', 400, 'POST', details)).code, 'LEGAL_AGREEMENT_REQUIRED');
+  assert.equal((await browser.request('/auth/login', 400, 'POST', credentials)).code, 'LEGAL_AGREEMENT_REQUIRED');
+  assert.equal((await browser.request('/auth/register', 409, 'POST', {
+    ...details, legalAgreement: { accepted: true, versions: {} },
+  })).code, 'LEGAL_AGREEMENT_CHANGED');
+
+  const { legalVersions } = await browser.request('/auth/options', 200);
+  const legalAgreement = { accepted: true, versions: legalVersions };
+  const { link } = await browser.request('/auth/register', 201, 'POST', { ...details, legalAgreement });
+  const pending = await PendingSignup.findOne({ email }).lean();
+  assert.match(pending.legalAgreement.acceptedAtIst, /[+]05:30$/);
+  assert.equal(await LegalAcceptance.countDocuments({ 'evidence.accountEmail': email }), 0);
+  await browser.request('/auth/verify', 200, 'POST', { token: linkToken(link), password });
+  const user = await User.findOne({ email });
+  await browser.request('/auth/login', 401, 'POST', { ...credentials, password: 'wrong-password', legalAgreement });
+  await browser.request('/auth/login', 200, 'POST', { ...credentials, legalAgreement });
+  const evidence = await LegalAcceptance.find({ user: user._id }).lean();
+  assert.equal(evidence.length, 4);
+  const signups = evidence.filter((row) => row.evidence.source === 'email-signup');
+  assert.equal(signups.length, 2);
+  assert.equal(signups[0].evidence.agreementId, signups[1].evidence.agreementId);
+  for (const row of evidence) {
+    assert.equal(row.version, legalVersions[row.document]);
+    assert.equal(+new Date(row.evidence.acceptedAtIst), +new Date(row.acceptedAt));
+    assert.equal(row.evidence.action, row.document === 'privacy-policy' ? 'acknowledged' : 'accepted');
+    assert.ok(row.evidence.body.length > 1000);
+  }
+  assert.equal(new Date(signups[0].acceptedAt).toISOString(), pending.legalAgreement.acceptedAt);
+});
+
 const linkToken = (link) => new URL(link).hash.split('=')[1];
-const requestLogin = (client, email, status = 200) => client.request('/auth/login', status, 'POST', { email, password });
+const requestLogin = (client, email, status = 200) => client.request('/auth/login', status, 'POST', { legalAgreement: testLegalAgreement, email, password });
 
 async function register(name) {
   const client = new Client();
   const email = `${name.toLowerCase()}@example.test`;
-  const registration = await client.request('/auth/register', 201, 'POST', { company: name, name, email, password });
+  const registration = await client.request('/auth/register', 201, 'POST', { legalAgreement: testLegalAgreement, company: name, name, email, password });
   assert.equal(registration.delivered, false);
   assert.equal((await requestLogin(client, email, 403)).code, 'UNVERIFIED');
   const resent = await client.request('/auth/resend', 200, 'POST', { email, password });
@@ -128,7 +168,7 @@ test('native and browser sessions share a workspace while keeping their credenti
     assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), appOrigin);
     assert.equal(preflight.headers.get('Access-Control-Allow-Credentials'), null);
     const login = await fetch(`${origin}/api/auth/login`, { method: 'POST', headers: { Origin: appOrigin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'mobileowner@example.test', password }) });
+      body: JSON.stringify({ email: 'mobileowner@example.test', password, legalAgreement: testLegalAgreement }) });
     assert.equal(login.status, 200);
     assert.equal(login.headers.get('Set-Cookie'), null);
     const authorization = `Bearer ${login.headers.get('X-BurnRate-Session')}`;
@@ -399,7 +439,7 @@ test('verification, tenant boundaries, roles, ledger, CSV, runway, alerts and ex
 
   const invitation = await admin.request('/team/invite', 201, 'POST', { email: 'viewer@example.test', role: 'viewer' });
   const viewer = new Client();
-  const joined = await viewer.request('/auth/invitation', 200, 'POST', { token: linkToken(invitation.link), name: 'Viewer', password });
+  const joined = await viewer.request('/auth/invitation', 200, 'POST', { legalAgreement: testLegalAgreement, token: linkToken(invitation.link), name: 'Viewer', password });
   assert.equal(joined.user.role, 'viewer');
   await viewer.request('/transactions', 403, 'POST', expense);
   await viewer.request('/transactions/import/bank', 403, 'POST', { records: [] });
@@ -599,7 +639,7 @@ test('Google authorization binds to the browser, creates a workspace, and links 
     }, tampered);
   });
   const start = async (client, mode = 'start', body) => {
-    authorization = new URL((await client.request(`/auth/google/${mode}`, 200, 'POST', body)).url);
+    authorization = new URL((await client.request(`/auth/google/${mode}`, 200, 'POST', mode === 'start' ? { ...body, legalAgreement: testLegalAgreement } : body)).url);
     assert.equal(authorization.origin, 'https://accounts.google.com');
     assert.notEqual(authorization.searchParams.get('state'), client.googleCookie.split('=')[1]);
     assert.equal(authorization.searchParams.get('prompt'), mode === 'link' ? 'select_account' : null);
@@ -625,10 +665,10 @@ test('Google authorization binds to the browser, creates a workspace, and links 
   assert.deepEqual(await googleUser.request('/auth/google/setup', 200), { email: claims.email, name: claims.name });
 
   const workspace = { name: 'New Google Owner', company: 'Google Workspace', currency: 'INR' };
-  const created = await googleUser.request('/auth/google/setup', 201, 'POST', workspace);
+  const created = await googleUser.request('/auth/google/setup', 201, 'POST', { ...workspace, legalAgreement: testLegalAgreement });
   assert.equal(created.user.googleLinked, true);
   assert.equal(created.company.currency, 'INR');
-  await googleUser.request('/auth/google/setup', 401, 'POST', workspace);
+  await googleUser.request('/auth/google/setup', 401, 'POST', { ...workspace, legalAgreement: testLegalAgreement });
   await googleUser.request('/auth/logout', 204, 'POST');
   claims.email = 'renamed-google-account@gmail.com';
   await callback(googleUser, await start(googleUser), 'overview');
@@ -653,7 +693,7 @@ test('Google authorization binds to the browser, creates a workspace, and links 
   claims = { sub: 'trial-google-user', email: 'google-trial@gmail.com', name: 'Google Trial' };
   await callback(trialUser, await start(trialUser, 'start', { trial }), 'google-setup');
   assert.deepEqual((await trialUser.request('/auth/google/setup', 200)).trial, trial);
-  const account = await trialUser.request('/auth/google/setup', 201, 'POST', { name: claims.name });
+  const account = await trialUser.request('/auth/google/setup', 201, 'POST', { legalAgreement: testLegalAgreement, name: claims.name });
   assert.equal(account.company, null);
   assert.equal(account.user.phone, undefined);
 });
@@ -671,11 +711,11 @@ test('an email owner can reclaim an unverified registration and reset their pass
   const email = 'recoverable@example.test';
   const staleWorkspace = await Company.create({ name: 'Stale signup' });
   await User.create({ company: staleWorkspace._id, email, role: 'admin', name: 'Unverified', password: await hashPassword('unverified-passphrase') });
-  const signup = await person.request('/auth/register', 201, 'POST', { email, name: 'Verified owner', company: 'New workspace', password });
+  const signup = await person.request('/auth/register', 201, 'POST', { legalAgreement: testLegalAgreement, email, name: 'Verified owner', company: 'New workspace', password });
   const chosen = 'new-owner-passphrase';
   await person.request('/auth/verify', 200, 'POST', { token: linkToken(signup.link), password: chosen });
   await requestLogin(person, email, 401);
-  const first = await person.request('/auth/login', 200, 'POST', { email, password: chosen });
+  const first = await person.request('/auth/login', 200, 'POST', { legalAgreement: testLegalAgreement, email, password: chosen });
   assert.equal(first.company.name, 'New workspace');
   const originalSession = person.cookie;
   assert.deepEqual(await person.request('/auth/forgot', 202, 'POST', { email: 'absent@example.test' }), { delivered: true });
@@ -686,14 +726,14 @@ test('an email owner can reclaim an unverified registration and reset their pass
   await person.request('/auth/reset', 400, 'POST', reset);
   person.cookie = originalSession;
   await person.request('/auth/me', 401);
-  await person.request('/auth/login', 401, 'POST', { email, password: chosen });
-  await person.request('/auth/login', 200, 'POST', { email, password: newPass });
+  await person.request('/auth/login', 401, 'POST', { legalAgreement: testLegalAgreement, email, password: chosen });
+  await person.request('/auth/login', 200, 'POST', { legalAgreement: testLegalAgreement, email, password: newPass });
 });
 
 test('a signup sets its password once at verification and can sign in again from a fresh session', async () => {
   const signupClient = new Client();
   const email = 'returning@example.test';
-  const { link } = await signupClient.request('/auth/register', 201, 'POST', { email, name: 'Returning user', company: 'Returning workspace' });
+  const { link } = await signupClient.request('/auth/register', 201, 'POST', { legalAgreement: testLegalAgreement, email, name: 'Returning user', company: 'Returning workspace' });
   const pending = await PendingSignup.findOne({ email }).lean();
   assert.ok(pending);
   assert.equal(pending.password, undefined);
@@ -720,7 +760,7 @@ test('failed registration rolls back the workspace and preserves the verificatio
   const email = 'retry-signup@example.test';
   const company = 'Retry signup workspace';
   const client = new Client();
-  const { link } = await client.request('/auth/register', 201, 'POST', { email, name: 'Retry signup', company });
+  const { link } = await client.request('/auth/register', 201, 'POST', { legalAgreement: testLegalAgreement, email, name: 'Retry signup', company });
   const verification = { token: linkToken(link), password };
   const failedWrite = t.mock.method(User, 'findOneAndUpdate', async () => {
     throw new Error('Simulated account write failure');
@@ -764,7 +804,7 @@ test('email registration stores provider outcomes without the message or verific
     assert.deepEqual(JSON.parse(init.body).to, [email]);
     return accepted ? Response.json({ id: 'test-provider-id' }) : new Response(null, { status: 422 });
   });
-  const input = { email: email.toUpperCase(), name: 'Email audit', company: 'Email workspace' };
+  const input = { email: email.toUpperCase(), name: 'Email audit', company: 'Email workspace', legalAgreement: testLegalAgreement };
   assert.deepEqual(await new Client().request('/auth/register', 201, 'POST', input), { delivered: true });
   accepted = false;
   await new Client().request('/auth/register', 502, 'POST', input);
@@ -840,7 +880,7 @@ test('only the owner can grant admin access or transfer to an active administrat
   const ownerId = (await owner.request('/auth/me', 200)).user.id;
   const invite = await owner.request('/team/invite', 201, 'POST', { email: 'second-admin@example.test', role: 'admin' });
   const admin = new Client();
-  const second = await admin.request('/auth/invitation', 200, 'POST', { token: linkToken(invite.link), name: 'Second admin', password });
+  const second = await admin.request('/auth/invitation', 200, 'POST', { legalAgreement: testLegalAgreement, token: linkToken(invite.link), name: 'Second admin', password });
   assert.equal(second.user.role, 'admin');
   await admin.request('/team/invite', 403, 'POST', { email: 'third-admin@example.test', role: 'admin' });
   await admin.request(`/team/${ownerId}/ownership`, 403, 'POST');
@@ -990,7 +1030,7 @@ test('Integration connections protect credentials and isolate the workspace and 
   const outsider = await register('IntegrationOutsider');
   const viewer = new Client();
   const invitation = await admin.request('/team/invite', 201, 'POST', { email: 'integration-viewer@example.test', role: 'viewer' });
-  await viewer.request('/auth/invitation', 200, 'POST', { token: linkToken(invitation.link), name: 'Viewer', password });
+  await viewer.request('/auth/invitation', 200, 'POST', { legalAgreement: testLegalAgreement, token: linkToken(invitation.link), name: 'Viewer', password });
 
   const refreshToken = 'fake-private-google-refresh-token';
   const apiKey = 'fake-private-model-key';

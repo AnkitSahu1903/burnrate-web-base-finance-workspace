@@ -7,6 +7,9 @@ import { billingWebhookRelay } from '../../supabase/functions/billing-webhook/re
 import { createApp } from '../src/app.js';
 import { hashPassword } from '../src/auth.js';
 import { openTestDatabase } from '../testing/database.js';
+import { authLegalVersions } from '../src/auth-legal.js';
+
+const testLegalAgreement = { accepted: true, versions: authLegalVersions({ cms: { legal: [] } }) };
 
 test('the Edge relay forwards signed bytes and provider event IDs, and rejects invalid signatures', async () => {
   const raw = Buffer.from('{  "event": "payment.captured" }');
@@ -114,7 +117,7 @@ test('Supabase email codes issue a session only for the mapped, active customer 
     });
   });
   const post = (path, body) => fetch(base + path, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(path === '/verify' ? { ...body, legalAgreement: testLegalAgreement } : body),
   });
   assert.equal((await post('/send', { email: 'unlinked@example.test' })).status, 202);
   assert.equal(requests, 0);

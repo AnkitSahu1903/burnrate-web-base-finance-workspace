@@ -1,3 +1,4 @@
+import { legalVersion } from './auth-legal.js';
 import { cmsObject, cmsStorageEnabled, mirrorCmsObject } from './supabase-storage.js';
 import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
@@ -268,13 +269,12 @@ export async function serveAsset(req, res) {
   res.type(item.mime).send(data);
 }
 
-const legalVersion = (doc) => hash(JSON.stringify([doc.id, doc.title, doc.body, doc.attachment, doc.startsAt]));
 export async function legalConsentState(req, res) {
   const site = await siteForVisitors();
   const docs = site.cms.legal.filter((item) => item.acceptance).map((item) => ({
     id: item.id, title: item.title, version: legalVersion(item),
   }));
-  const records = await LegalAcceptance.find({ user: req.user._id }).sort({ acceptedAt: -1 }).limit(300).lean();
+  const records = await LegalAcceptance.find({ user: req.user._id, evidence: null }).sort({ acceptedAt: -1 }).limit(300).lean();
   res.json(docs.map((doc) => ({ ...doc, accepted: Boolean(records.find((item) => item.document === doc.id && item.version === doc.version && !item.withdrawnAt)) })));
 }
 export async function changeLegalConsent(req, res) {
@@ -283,7 +283,7 @@ export async function changeLegalConsent(req, res) {
   if (!item?.acceptance) throw missing();
   const version = legalVersion(item);
   if (req.body.version !== version) throw new HttpError(409, 'The policy changed. Open the latest version before continuing.');
-  const target = { user: req.user._id, document: item.id, version, withdrawnAt: null };
+  const target = { user: req.user._id, document: item.id, version, withdrawnAt: null, evidence: null };
   if (req.body.accepted === false) {
     await LegalAcceptance.updateMany(target, { $set: { withdrawnAt: new Date() } });
   } else if (req.body.accepted === true) {

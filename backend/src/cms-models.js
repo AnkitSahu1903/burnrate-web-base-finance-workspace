@@ -19,7 +19,7 @@ const traffic = new Schema({
 traffic.index({ type: 1, at: -1 });
 traffic.index({ visitor: 1, at: -1 });
 const acceptance = new Schema({
-  user: objectId, document: String, version: String, siteVersion: Number, acceptedAt: Date, withdrawnAt: Date,
+  user: objectId, document: String, version: String, siteVersion: Number, acceptedAt: Date, withdrawnAt: Date, evidence: Schema.Types.Mixed,
 });
 acceptance.index({ user: 1, document: 1, acceptedAt: -1 });
 

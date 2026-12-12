@@ -94,6 +94,7 @@ const session = new Schema({
 });
 
 const pendingSignup = new Schema({
+  legalAgreement: Schema.Types.Mixed,
   email: accountEmail, name: String, phone: String, companyName: String, currency: String,
   trial: { plan: String, cycle: String },
   password: privateString, tokenHash: { ...privateString, unique: true }, expiresAt,
@@ -101,6 +102,7 @@ const pendingSignup = new Schema({
 pendingSignup.index({ email: 1, createdAt: -1 });
 
 const googleFlow = new Schema({
+  legalAgreement: Schema.Types.Mixed,
   digest: { type: String, unique: true },
   stateDigest: String,
   verifier: String,

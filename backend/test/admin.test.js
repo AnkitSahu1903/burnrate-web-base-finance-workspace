@@ -13,6 +13,9 @@ import { hashPassword } from '../src/auth.js';
 import { Company, User } from '../src/models.js';
 import { BillingUpgrade } from '../src/billing-models.js';
 import { billingConfig, promoCheckoutTerms } from '../src/billing-config.js';
+import { authLegalVersions } from '../src/auth-legal.js';
+
+const testLegalAgreement = { accepted: true, versions: authLegalVersions({ cms: { legal: [] } }) };
 
 const env = { ADMIN_PORTAL_ENABLED: 'true', ADMIN_PREVIEW: 'false', BILLING_MODE: 'disabled', INTEGRATION_ENCRYPTION_KEY: randomBytes(32).toString('hex') };
 
@@ -59,7 +62,7 @@ test('BurnRate staff permissions, promotions, support, and approval workflows', 
     staffLogin('support', 'support@example.test'),
   ]);
   const customer = browser();
-  const login = { email: user.email, password: pass };
+  const login = { email: user.email, password: pass, legalAgreement: testLegalAgreement };
   await customer('/auth/login', { body: login });
   await customer('/admin/directory', { status: 401 });
   await support('/admin/promotions', { status: 403 });
