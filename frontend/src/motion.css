@@ -45,7 +45,10 @@
 
   .route-content { animation: appear 260ms var(--ease-out); }
   .settings-section { animation: appear 220ms var(--ease-out); }
-  .settings-tabs a[aria-current] .settings-tab-icon::after { animation: orbit 780ms var(--ease-out); }
+  :is(.settings-tabs a[aria-current], .workspace-categories .astryx-tab[aria-selected='true']) .settings-tab-icon::after {
+    animation: orbit 780ms var(--ease-out);
+  }
+  .category-tile { animation: enter 320ms calc(var(--tile-index, 0) * 24ms) var(--ease-out) backwards; }
   .page-title { animation: enter 340ms var(--ease-out); }
   .runway-banner { animation: enter 480ms var(--ease-out); }
   .metric, .scenario { animation: enter 470ms var(--stagger, 0ms) var(--ease-out) backwards; }

@@ -209,6 +209,19 @@ test('workspace categories flow through transactions, imports, bank reviews and 
   await owner.request(`/transactions/${recorded.id}`, 200, 'PATCH', { ...expense, category: 'Fieldwork', notes: 'Existing category retained' });
   await change('restore', { current: 'Fieldwork' });
   await owner.request('/transactions', 201, 'POST', { ...expense, category: 'Fieldwork' });
+
+  const defaults = await change('mode', { mode: 'default' });
+  assert.equal(defaults.company.transactionCategories.expense.mode, 'default');
+  assert.equal(defaults.company.transactionCategories.income.mode, 'custom');
+  assert.ok(defaults.company.transactionCategories.expense.custom.some(({ name }) => name === 'Fieldwork'));
+  await owner.request('/transactions', 400, 'POST', { ...expense, category: 'Fieldwork' });
+  await owner.request('/transactions/import', 400, 'POST', { csv: csv.replace('Survey tools', 'Another field visit') });
+  await owner.request(`/transactions/${recorded.id}`, 200, 'PATCH', { ...expense, category: 'Fieldwork', notes: 'Retained in Default' });
+  await owner.request('/transactions', 201, 'POST', { ...expense, category: 'Travel' });
+  await owner.request('/transactions', 201, 'POST', { ...expense, type: 'income', category: 'Research grants' });
+  await change('mode', { mode: 'custom' });
+  await owner.request('/transactions', 400, 'POST', { ...expense, category: 'Travel' });
+  await owner.request('/transactions', 201, 'POST', { ...expense, category: 'Fieldwork' });
 });
 
 test('fiscal views scope the ledger, cash movement, trends and reports at the April boundary', async () => {

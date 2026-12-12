@@ -19,8 +19,9 @@ export function categorySettings(company, type) {
 
 export function categoryOptions(company, type, history = false) {
   const { mode, custom } = categorySettings(company, type);
-  const defaults = history || mode === 'default' ? defaultCategories(type) : [fallbackCategory(type), ...nonOperatingCategories];
-  return [...defaults, ...custom.filter(({ archived }) => history || !archived).map(({ name }) => name)];
+  if (history) return [...defaultCategories(type), ...custom.map(({ name }) => name)];
+  if (mode === 'default') return defaultCategories(type);
+  return [fallbackCategory(type), ...nonOperatingCategories, ...custom.filter(({ archived }) => !archived).map(({ name }) => name)];
 }
 
 export function categoryLabels(company, type, value) {
@@ -62,6 +63,7 @@ const incomeRules = [
 export function classifyTransaction({ type, description, notes, sourceCategory, account, counterparty }, company) {
   const fallback = fallbackCategory(type);
   const options = categoryOptions(company, type);
+  const { mode, custom } = categorySettings(company, type);
   const label = normalize(sourceCategory);
   const exact = options.find((option) => normalize(option) === label);
   if (exact && exact !== fallback) return exact;
@@ -71,9 +73,9 @@ export function classifyTransaction({ type, description, notes, sourceCategory, 
   const explicitMovement = commonRules.find(([name, pattern]) => options.includes(name) && details.some((value) => pattern.test(value)));
   if (explicitMovement) return explicitMovement[0];
   for (const value of details) {
-    const custom = categorySettings(company, type).custom.find(({ name, archived }) =>
+    const matchCustom = mode === 'custom' && custom.find(({ name, archived }) =>
       !archived && ` ${value} `.includes(` ${normalize(name)} `));
-    if (custom) return custom.name;
+    if (matchCustom) return matchCustom.name;
     const match = rules.find(([name, pattern]) => options.includes(name) && pattern.test(value));
     if (match) return match[0];
   }

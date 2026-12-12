@@ -570,8 +570,16 @@ dd { margin: 0; font-weight: 680; text-align: right; overflow-wrap: anywhere; }
 .settings-tabs { width: 100%; padding: 4px; gap: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .settings-tabs a { display: inline-flex; flex: 1 1 0; min-width: 0; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 8px; }
 .settings-tabs a:hover, .settings-tabs a[aria-current] { background: #eee8fc; }
-.settings-tab-icon { position: relative; display: grid; place-items: center; flex: 0 0 24px; height: 24px; }
-.settings-tabs a[aria-current] .settings-tab-icon::after { content: ''; position: absolute; inset: 0; border: 1px solid #cab9f2; border-top-color: var(--accent); border-radius: 50%; pointer-events: none; }
+.settings-tab-icon { position: relative; display: grid; place-items: center; flex: 0 0 var(--spacing-6); height: var(--spacing-6); }
+:is(.settings-tabs a[aria-current], .workspace-categories .astryx-tab[aria-selected='true']) .settings-tab-icon::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: thin solid color-mix(in srgb, var(--accent) 34%, var(--panel));
+  border-top-color: var(--accent);
+  border-radius: var(--radius-full);
+  pointer-events: none;
+}
 .settings-section { display: grid; gap: 14px; }
 .settings-section .profile-page { max-width: none; }
 .settings-section .settings-card { padding: clamp(16px, 3vw, 24px); }

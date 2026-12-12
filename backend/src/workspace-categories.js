@@ -32,6 +32,7 @@ export function changeWorkspaceCategories(companyId, input) {
         if (existing && existing !== item?.name) throw new HttpError(409, 'This category name is already in use.');
         if (action === 'add') {
           if (custom.length >= 50) throw new HttpError(400, 'You can add up to 50 custom categories per type.');
+          settings.mode = 'custom';
           settings.custom = [...custom, { name }];
         } else if (name !== item.name) {
           const aliases = [...new Set([...(item.aliases ?? []), item.name])].filter((alias) => alias !== name);
