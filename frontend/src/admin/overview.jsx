@@ -1,20 +1,19 @@
 import { MetricSummary } from '../MetricSummary.jsx';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { useState } from 'react';
-import { ArrowUpRight, CircleAlert, CircleCheck, CreditCard, FileText, Mail, TicketPercent, Users } from 'lucide-react';
+import { ArrowUpRight, CircleAlert, CreditCard, FileText, Mail, TicketPercent, Users } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Empty, PageTitle } from '../ui.jsx';
 import { AdminLink, adminPath, auditLabel, cash, date, number, PageBody, Panel, Select, State, time, useAdminPage } from './common.jsx';
 import { describeIncident, incidentPriorityLabels, incidentStatusLabels, incidentTime } from './incidents.js';
 
 function IncidentSummary({ alerts, total }) {
-  const hasIssues = alerts.length > 0 || total > 0;
-  const HealthIcon = hasIssues ? CircleAlert : CircleCheck;
+  if (!alerts.length && !total) return null;
   return <section className="panel ops-incident-summary" aria-labelledby="open-service-issues">
     <div className="ops-incident-header">
-      <HealthIcon className="ops-health-indicator" data-issue={hasIssues} size={22} aria-hidden="true" />
-      <h2 id="open-service-issues">{hasIssues ? 'Service issues to review' : 'No unresolved service issues'}</h2>
-      <a className="ops-inline-link" href={adminPath(hasIssues ? 'health?state=unresolved' : 'health')}>View service health</a>
+      <CircleAlert className="ops-health-indicator" data-issue="true" size={22} aria-hidden="true" />
+      <h2 id="open-service-issues">Service issues to review</h2>
+      <a className="ops-inline-link" href={adminPath('health?state=unresolved')}>View service health</a>
     </div>
     {alerts.length > 0 && <ul className="ops-incident-list">
       {alerts.map((item) => {
