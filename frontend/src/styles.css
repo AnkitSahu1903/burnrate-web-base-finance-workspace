@@ -767,6 +767,22 @@ dialog::backdrop { background: #26253f66; }
 .auth-card > h1 + p { margin-top: -13px; }
 .auth-card .error-box { margin-bottom: 12px; }
 .auth-card .form-stack { gap: 16px; }
+.auth-agreement {
+  background: var(--color-background-muted);
+  border: var(--border-width) solid var(--color-border-emphasized);
+  border-radius: var(--radius-container);
+}
+.auth-agreement:has(input:checked) { border-color: var(--color-accent); }
+.auth-agreement > :first-child { flex-shrink: 0; }
+.auth-agreement p { min-width: 0; }
+.auth-agreement a {
+  color: var(--color-data-blue-4);
+  text-decoration: underline;
+  text-decoration-thickness: from-font;
+  text-underline-offset: .16em;
+}
+.auth-agreement a:hover { text-decoration-thickness: .12em; }
+
 .auth-card input, .auth-card select, .auth-submit { min-height: 44px; font-size: 14px; }
 .auth-card .form-row { grid-template-columns: minmax(0, 1fr) minmax(104px, .44fr); }
 .auth-password { display: grid; gap: 5px; }
