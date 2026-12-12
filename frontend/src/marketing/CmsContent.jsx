@@ -12,6 +12,7 @@ import { assetUrl, inWindow, publicContactFields } from '../../../shared/cms.js'
 import { privacyPolicyId, termsAndConditionsId } from '../../../shared/legal.js';
 import { api } from '../api.js';
 import { Brand, ErrorBox, Modal } from '../ui.jsx';
+import { OrbitRings } from './MarketingGraphics.jsx';
 import { ContactSuccess } from './VisitorDialogs.jsx';
 
 const icons = { chart: ChartNoAxesCombined, wallet: Wallet, file: FileText, team: Users, lock: LockKeyhole, link: Link2, clock: Clock3 };
@@ -78,25 +79,30 @@ export function PublicDocument({ item, preview, hasSession, legal }) {
     const [heading, ...lines] = section.split('\n');
     return { id: `legal-section-${index + 1}`, heading, paragraphs: lines.join('\n').trim().split(/\n\s*\n/) };
   }) : null;
+  const privacy = item.id === privacyPolicyId;
   return <article className={`landing-wrap cms-document ${legal ? 'cms-legal-document' : item.template === 'campaign' ? 'cms-campaign' : ''}`}>
+    {legal && <Stack className="cms-legal-art cms-legal-art-start" aria-hidden="true">
+      <Stack className="landing-faq-orbits">
+        <OrbitRings />
+        <Stack className="landing-faq-orbit-icon">{privacy ? <LockKeyhole /> : <FileText />}</Stack>
+      </Stack>
+    </Stack>}
+    {legal && <Stack className="cms-legal-art cms-legal-art-end" aria-hidden="true">
+      <Stack className="landing-faq-orbits">
+        <OrbitRings />
+        <Stack className="landing-faq-orbit-icon">{privacy ? <Users /> : <Link2 />}</Stack>
+      </Stack>
+    </Stack>}
     <DesignText as="h1" className="landing-page-title" target="document.title">{item.title}</DesignText>
     {item.description && <DesignText as="p" className="cms-intro" target="document.description">{item.description}</DesignText>}
     {legal && item.startsAt && <small>Effective {new Date(item.startsAt).toLocaleDateString()}</small>}
     <CmsMedia id={item.image} preview={preview} label={item.title} />
     <CmsMedia id={item.video} preview={preview} video label={item.title} />
-    {sections ? <Stack className="cms-legal-layout" gap={4}>
-      <nav className="cms-legal-outline" aria-label="On this page">
-        <Heading level={2} color="inherit">On this page</Heading>
-        <ul>{sections.map(({ id, heading }) => <li key={id}>
-          <a href={`#${id}`}>{heading}</a>
-        </li>)}</ul>
-      </nav>
-      <Stack className="cms-prose cms-legal-prose" gap={4}>
-        {sections.map(({ id, heading, paragraphs }) => <Stack as="section" key={id} gap={2}>
-          <Heading level={2} id={id} color="inherit">{heading}</Heading>
-          {paragraphs.map((paragraph, index) => <Text key={index} as="p" color="inherit">{paragraph}</Text>)}
-        </Stack>)}
-      </Stack>
+    {sections ? <Stack className="cms-prose cms-legal-prose" gap={4}>
+      {sections.map(({ id, heading, paragraphs }) => <Stack as="section" key={id} gap={2}>
+        <Heading level={2} id={id} color="inherit">{heading}</Heading>
+        {paragraphs.map((paragraph, index) => <Text key={index} as="p" color="inherit">{paragraph}</Text>)}
+      </Stack>)}
     </Stack> : <DesignText as="div" className="cms-prose" target="document.body">{item.body}</DesignText>}
     {legal && <Stack className="cms-legal-links" direction="horizontal" gap={3} wrap="wrap">
       <Link href="/contact" hasUnderline>Contact support</Link>
