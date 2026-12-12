@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
-import { Activity, ArrowLeft, ArrowRight, Bell, ChevronDown, ChevronRight, CircleAlert, CreditCard, Eye, EyeOff, FileText, Globe2, House, LayoutDashboard, Link2, LockKeyhole, LogOut, Mail, Megaphone, Menu, Package, PanelLeftClose, PanelLeftOpen, Palette, ReceiptText, Search, ScrollText, Settings2, ShieldCheck, Tags, UserRoundPlus, Users, X } from 'lucide-react';
+import { Activity, ArrowLeft, ArrowRight, Bell, ChevronRight, CircleAlert, CreditCard, Eye, EyeOff, FileText, Globe2, House, LayoutDashboard, Link2, LockKeyhole, LogOut, Mail, Megaphone, Menu, Package, PanelLeftClose, PanelLeftOpen, Palette, ReceiptText, Search, ScrollText, Settings2, ShieldCheck, Tags, UserRoundPlus, Users, X } from 'lucide-react';
 import { api } from '../api.js';
 import { Avatar, Brand, ErrorBox, Modal, useNavigationDrawer } from '../ui.jsx';
 import { AdminLink, adminPath, Wait } from './common.jsx';
@@ -19,40 +19,44 @@ import './admin.css';
 const WebsiteEditorPage = lazy(() => import('./website.jsx'));
 
 const groups = [
+  { label: 'Overview', items: [
+    { key: 'overview', label: 'Dashboard', Icon: LayoutDashboard },
+  ] },
   { label: 'Operations', items: [
     { key: 'customers', label: 'Users & workspaces', Icon: Users, permission: 'directory' },
     { key: 'subscriptions', label: 'Subscriptions', Icon: CreditCard, permission: 'billing' },
     { key: 'billing', label: 'Payments', Icon: ReceiptText, permission: 'billing' },
     { key: 'leads', label: 'Enquiry inbox', Icon: Mail, permission: 'leads' },
     { key: 'health', label: 'Service health', Icon: CircleAlert, permission: 'incidents' },
-    { key: 'activity', label: 'Product activity', Icon: Activity, permission: 'activity' },
   ] },
-  { label: 'Website', items: [
+  { label: 'Website management', items: [
     { key: 'website', mode: 'pages', label: 'Pages', Icon: FileText, permission: 'website' },
     { key: 'homepage', mode: 'home', label: 'Homepage', Icon: House, permission: 'website' },
     { key: 'branding', mode: 'branding', label: 'Appearance & branding', Icon: Palette, permission: 'website' },
     { key: 'navigation', mode: 'navigation', label: 'Navigation', Icon: Link2, permission: 'website' },
     { key: 'products', mode: 'products', label: 'Products & features', Icon: Package, permission: 'website' },
   ] },
-  { label: 'Business', items: [
+  { label: 'Business management', items: [
     { key: 'pricing', mode: 'pricing', label: 'Pricing & subscriptions', Icon: CreditCard, permission: 'website' },
     { key: 'promotions', label: 'Promotions & discounts', Icon: Tags, permission: 'promotions' },
     { key: 'contact', mode: 'contact', label: 'Contact forms & leads', Icon: Mail, permission: 'website' },
     { key: 'announcements', mode: 'announcements', label: 'Announcements & popups', Icon: Megaphone, permission: 'website' },
   ] },
-  { label: 'Analytics & compliance', items: [
+  { label: 'Intelligence & compliance', items: [
     { key: 'analytics', label: 'Website analytics', Icon: Activity, permission: 'website-analytics' },
     { key: 'legal', mode: 'legal', label: 'Legal & compliance', Icon: ShieldCheck, permission: 'website' },
   ] },
-  { label: 'Administration', items: [
+  { label: 'System administration', items: [
     { key: 'technical', mode: 'technical', label: 'Technical controls', Icon: Settings2, permission: 'website' },
     { key: 'security', label: 'Admin security', Icon: LockKeyhole, permission: 'security' },
     { key: 'invitations', label: 'Invitations', Icon: UserRoundPlus, permission: 'invitations' },
     { key: 'audit', label: 'Audit log', Icon: ScrollText, permission: 'audit' },
-    { key: 'settings', label: 'Feature flags', Icon: Settings2, permission: 'settings' },
   ] },
 ];
-const dashboard = { key: 'overview', label: 'Dashboard', Icon: LayoutDashboard };
+const shortcuts = [
+  { key: 'activity', label: 'Product activity', Icon: Activity, permission: 'activity' },
+  { key: 'settings', label: 'Feature flags', Icon: Settings2, permission: 'settings' },
+];
 
 function ModuleLink({ item: { key, label, Icon, mode }, active, onClick }) {
   return <AdminLink className={`nav-link${active ? ' active' : ''}`} to={key} request={mode ? '/admin/website' : undefined}
@@ -209,7 +213,6 @@ export default function AdminApp() {
   const [menu, setMenu] = useState(false);
   const drawer = useNavigationDrawer(menu, setMenu);
   const [collapsed, setCollapsed] = useState(false);
-  const [expanded, setExpanded] = useState(null);
   const searchTrigger = useRef(null);
   const notificationsTrigger = useRef(null);
   const [dialog, setDialog] = useState('');
@@ -271,36 +274,22 @@ export default function AdminApp() {
   if (!staff) return <Login preview={options.preview} disabled={options.disabled} onLogin={(session) => { setError(''); setStaff({ ...session, preview: options.preview }); }} initialError={error} singleMaster={options.singleMaster} />;
   const visible = ({ permission }) => !permission || staff.permissions.includes(permission);
   const sideGroups = groups.map(({ label, items }) => ({ label, items: items.filter(visible) })).filter(({ items }) => items.length);
-  const navigation = [dashboard, ...sideGroups.flatMap(({ items }) => items)];
+  const navigation = [...sideGroups.flatMap(({ items }) => items), ...shortcuts.filter(visible)];
   const active = navigation.find(({ key }) => route.section === key);
-  const activeGroup = sideGroups.find(({ items }) => items.includes(active))?.label;
-  const openGroup = expanded?.route === route ? expanded.label : activeGroup;
-  const closeMenu = () => setMenu(false);
   return <AdminDataProvider key={staff.email}><section className={`app-shell ops-shell ${collapsed ? 'ops-sidebar-collapsed' : ''}`} aria-label="BurnRate Admin">
-    {menu && <button className="mobile-overlay" aria-label="Close navigation" tabIndex={-1} type="button" onClick={closeMenu} />}
+    {menu && <button className="mobile-overlay" aria-label="Close navigation" tabIndex={-1} type="button" onClick={() => setMenu(false)} />}
     <aside id="admin-sidebar" ref={drawer.sidebar} className={`sidebar ops-sidebar ${menu ? 'sidebar-open' : ''}`}>
-      <header className="side-head"><a href={adminPath()} onClick={closeMenu} aria-label="BurnRate admin dashboard"><Brand /></a>
-        <button type="button" className="icon-button ops-mobile-toggle" onClick={closeMenu} aria-label="Close navigation" data-close-navigation><X size={20} /></button>
-      </header>
-      {staff.preview && <p className="ops-preview-indicator">Local preview</p>}
-      <nav aria-label="Admin navigation">
-        <ModuleLink item={dashboard} active={active === dashboard} onClick={closeMenu} />
-        {sideGroups.map(({ label, items }, index) => {
-          const open = openGroup === label;
-          return <section className="ops-nav-group" key={label}>
-            <button type="button" className="ops-group-toggle" aria-expanded={open} aria-controls={`ops-nav-${index}`}
-              data-current={activeGroup === label} onClick={() => setExpanded({ route, label: open ? null : label })}>
-              {label}<ChevronDown size={16} aria-hidden="true" />
-            </button>
-            <ul id={`ops-nav-${index}`} className="ops-nav-items" hidden={!open}>
-              {items.map((item) => <li key={item.key}><ModuleLink item={item} active={active === item} onClick={closeMenu} /></li>)}
-            </ul>
-          </section>;
-        })}
-      </nav>
-      <footer className="ops-sidebar-footer">
-        <button type="button" className="nav-link" onClick={logout}><LogOut size={17} aria-hidden="true" />Sign out</button>
-      </footer>
+      <div className="side-head"><a href={adminPath()} onClick={() => setMenu(false)} aria-label="BurnRate admin dashboard"><Brand /></a>
+        <button type="button" className="icon-button ops-mobile-toggle" onClick={() => setMenu(false)} aria-label="Close navigation" data-close-navigation><X size={20} /></button></div>
+      <div className="ops-workspace"><span><ShieldCheck size={17} /></span><div><strong>Admin portal</strong><small>{staff.preview ? 'Local preview' : 'Management workspace'}</small></div></div>
+      <nav aria-label="Admin navigation">{sideGroups.map(({ label, items }) => <div className="ops-nav-group" key={label}>
+        <p>{label}</p>{items.map(({ key, label: itemLabel, Icon, mode }) => <AdminLink to={key} request={mode ? '/admin/website' : undefined} title={itemLabel}
+          className={`nav-link ${route.section === key ? 'active' : ''}`} onClick={() => setMenu(false)}
+          key={key} aria-current={route.section === key ? 'page' : undefined}><Icon size={17} strokeWidth={1.7} aria-hidden="true" /><span>{itemLabel}</span></AdminLink>)}
+      </div>)}</nav>
+      <div className="ops-sidebar-footer">
+        <button type="button" className="nav-link" title="Sign out" onClick={logout}><LogOut size={17} /><span>Sign out</span></button>
+      </div>
     </aside>
     <section className="workspace-main" inert={menu}>
       <header className="topbar ops-topbar"><nav className="breadcrumb" aria-label="Current location">
@@ -315,7 +304,7 @@ export default function AdminApp() {
         <a className="icon-button" href="/" target="_blank" rel="noreferrer" aria-label="Open public website" title="Open public website"><Globe2 size={18} /></a>
         <button ref={notificationsTrigger} type="button" className="icon-button" onClick={() => setDialog('notifications')} aria-label="Notifications"><Bell size={18} /></button>
         <a className="ops-staff" href={adminPath('profile')} aria-label="Open profile">
-          <Avatar user={staff} src={staffPhotoUrl(staff)} /><b className="ops-staff-name"><strong>{staff.name}</strong><small>{staffRole(staff.role)}</small></b></a>
+          <Avatar user={staff} src={staffPhotoUrl(staff)} /><div><strong>{staff.name}</strong><small>{staffRole(staff.role)}</small></div></a>
       </section></header>
       <main className="content ops-content" key={route.key}>
         {error && <ErrorBox>{error}</ErrorBox>}

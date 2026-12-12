@@ -52,14 +52,14 @@ export function useAdminData(path, revision, { keepPreviousData = false } = {}) 
   useEffect(() => {
     if (!path) return;
     let active = true;
-    setState((previous) => ({ path, data: cache.peek(path) ?? (previous?.path === path ? previous.data : null), loading: true, error: '' }));
+    setState((previous) => ({ path, data: cache.peek(path) ?? (keepPreviousData || previous?.path === path ? previous?.data ?? null : null), loading: true, error: '' }));
     cache.load(path).then((data) => {
       if (active) setState({ path, data, loading: false, error: '' });
     }).catch((failure) => {
       if (active) setState({ path, data: null, loading: false, error: failure.message, status: failure.status });
     });
     return () => { active = false; };
-  }, [cache, path, revision]);
+  }, [cache, keepPreviousData, path, revision]);
   if (path && state?.path === path) return state;
   return { data: path ? cache.peek(path) ?? (keepPreviousData ? state?.data : null) : null, loading: Boolean(path), error: '' };
 }
