@@ -16,7 +16,6 @@ const descriptions = {
   privacy: ['Privacy Policy', 'Read how BurnRate handles information across its website and mobile apps, and how to request account access, correction, or deletion.'],
 };
 const privacy = { id: 'privacy', title: 'BurnRate Privacy Policy' };
-const verificationTag = 'HCXcsxYZ7wHNJgYJIgFmfIwZXE1I25id6lWV_d_S2kY';
 
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -88,7 +87,6 @@ export function renderSearchPage(html, site, path, page, origin = searchOrigin) 
       .map(([name, content]) => tag('property', `og:${name}`, content)),
     ...Object.entries({ card: 'summary', title: meta.ogTitle, description: meta.ogDescription, image: meta.image,
       'image:alt': 'BurnRate logo' }).map(([name, content]) => tag('name', `twitter:${name}`, content)),
-    ...(path === '/' && origin === searchOrigin ? [tag('name', 'google-site-verification', verificationTag)] : []),
     ...(graph ? [`<script type="application/ld+json">${graph}</script>`] : []),
   ];
   const key = publicPages.find((entry) => entry.path === path)?.id;
