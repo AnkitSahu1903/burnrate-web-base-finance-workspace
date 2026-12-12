@@ -74,26 +74,35 @@ export function PublicDocument({ item, preview, hasSession, legal }) {
     } catch (failure) { setNotice(failure.message); }
     finally { setBusy(false); }
   }
-  const sections = legal && item.body.startsWith('## ') ? item.body.slice(3).split(/\n## /) : null;
-  return <article className={`landing-wrap cms-document ${item.template === 'campaign' ? 'cms-campaign' : ''}`}>
+  const sections = legal && item.body.startsWith('## ') ? item.body.slice(3).split(/\n## /).map((section, index) => {
+    const [heading, ...lines] = section.split('\n');
+    return { id: `legal-section-${index + 1}`, heading, paragraphs: lines.join('\n').trim().split(/\n\s*\n/) };
+  }) : null;
+  return <article className={`landing-wrap cms-document ${legal ? 'cms-legal-document' : item.template === 'campaign' ? 'cms-campaign' : ''}`}>
     <DesignText as="h1" className="landing-page-title" target="document.title">{item.title}</DesignText>
     {item.description && <DesignText as="p" className="cms-intro" target="document.description">{item.description}</DesignText>}
     {legal && item.startsAt && <small>Effective {new Date(item.startsAt).toLocaleDateString()}</small>}
     <CmsMedia id={item.image} preview={preview} label={item.title} />
     <CmsMedia id={item.video} preview={preview} video label={item.title} />
-    {sections ? <Stack className="cms-prose" gap={4}>
-      {sections.map((section) => {
-        const [heading, ...lines] = section.split('\n');
-        return <Stack as="section" key={heading} gap={2}>
-          <Heading level={2} color="inherit">{heading}</Heading>
-          {lines.join('\n').trim().split(/\n\s*\n/).map((paragraph, index) =>
-            <Text key={index} as="p" color="inherit">{paragraph}</Text>)}
-        </Stack>;
-      })}
-      <a href="/contact">Contact support</a>
+    {sections ? <Stack className="cms-legal-layout" gap={4}>
+      <nav className="cms-legal-outline" aria-label="On this page">
+        <Heading level={2} color="inherit">On this page</Heading>
+        <ul>{sections.map(({ id, heading }) => <li key={id}>
+          <a href={`#${id}`}>{heading}</a>
+        </li>)}</ul>
+      </nav>
+      <Stack className="cms-prose cms-legal-prose" gap={4}>
+        {sections.map(({ id, heading, paragraphs }) => <Stack as="section" key={id} gap={2}>
+          <Heading level={2} id={id} color="inherit">{heading}</Heading>
+          {paragraphs.map((paragraph, index) => <Text key={index} as="p" color="inherit">{paragraph}</Text>)}
+        </Stack>)}
+      </Stack>
     </Stack> : <DesignText as="div" className="cms-prose" target="document.body">{item.body}</DesignText>}
-    {legal && item.id === termsAndConditionsId && <Link href={`/legal/${privacyPolicyId}`} hasUnderline>Read the Privacy Policy</Link>}
-    {legal && item.id === privacyPolicyId && <Link href={`/legal/${termsAndConditionsId}`} hasUnderline>Read the Terms and Conditions</Link>}
+    {legal && <Stack className="cms-legal-links" direction="horizontal" gap={3} wrap="wrap">
+      <Link href="/contact" hasUnderline>Contact support</Link>
+      {item.id === termsAndConditionsId && <Link href={`/legal/${privacyPolicyId}`} hasUnderline>Read the Privacy Policy</Link>}
+      {item.id === privacyPolicyId && <Link href={`/legal/${termsAndConditionsId}`} hasUnderline>Read the Terms and Conditions</Link>}
+    </Stack>}
     {item.cta && item.href && <a className="landing-button" href={item.href}><DesignText target="document.cta">{item.cta}</DesignText></a>}
     {item.attachment && <a className="landing-button" href={assetUrl(item.attachment, preview)}>Download document</a>}
     {legal && item.acceptance && !preview && <div className="cms-legal-acceptance">
