@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowDown, ArrowRight, ArrowUp, Building2, Cloud, Box, CreditCard, Layers3, Megaphone, Plane, ReceiptText, UserRound, Users, X } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowRight, ArrowUp, Building2, Cloud, Box, CreditCard, Layers3, Megaphone, Plane, UserRound, Users, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { emberPath, flamePath } from '../../shared/brand.js';
 import { categories } from '../../shared/constants.js';
@@ -118,14 +118,10 @@ export function PageTitle({ title, description, children }) {
   </section>;
 }
 
-export const paymentsHref = '#profile=billing/payments';
-
-export function AccountTabs({ active, embedded = false }) {
-  if (native && embedded) return null;
+export function AccountTabs({ active }) {
   return <nav className="account-tabs profile-tabs" aria-label="Profile sections">
-    {!embedded && <a href="#profile" aria-current={active === 'profile' ? 'page' : undefined}><UserRound size={16} aria-hidden="true" /> Profile</a>}
+    <a href="#profile" aria-current={active === 'profile' ? 'page' : undefined}><UserRound size={16} aria-hidden="true" /> Profile</a>
     <a href="#profile=billing" aria-current={active === 'billing' ? 'page' : undefined}><CreditCard size={16} aria-hidden="true" /> Plan and Billing</a>
-    {!native && <a href={paymentsHref} aria-current={active === 'payments' ? 'page' : undefined}><ReceiptText size={16} aria-hidden="true" /> Payments</a>}
   </nav>;
 }
 

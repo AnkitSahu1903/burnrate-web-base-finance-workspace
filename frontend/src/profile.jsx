@@ -106,7 +106,7 @@ export function Profile({ session, billing, billingError, workspacePaused, repla
 
   return <>
     {!embedded && <PageTitle title="Profile" />}
-    {!company.demo && <AccountTabs active="profile" embedded={embedded} />}
+    {!embedded && !company.demo && <AccountTabs active="profile" />}
     {workspacePaused && <p className="billing-callout profile-access-note" role="status">Workspace access is paused. Open Plan and Billing above to review your subscription.</p>}
     <div className="profile-page">
       <section className="panel profile-hero" aria-label="Profile overview">

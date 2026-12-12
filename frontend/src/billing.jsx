@@ -7,16 +7,18 @@ import { fiscalStartMonth } from '../../shared/finance.js';
 import { businessTypes, countries, industries } from '../../shared/onboarding.js';
 import { api, money, useData } from './api.js';
 import { loadRazorpay, openRazorpay } from './razorpay-checkout.js';
-import { AccountTabs, Brand, CornerOrbits, ErrorBox, PageTitle, paymentsHref } from './ui.jsx';
+import { AccountTabs, Brand, CornerOrbits, ErrorBox, PageTitle } from './ui.jsx';
 import './billing.css';
 
 const checkoutKey = 'burnrate-payment-checkout';
 const razorpayOnboardingReturn = '#onboarding=razorpay-return';
 const billingHref = '#profile=billing';
+const paymentsHref = `${billingHref}/payments`;
 const checkoutHref = `${billingHref}/checkout`;
 export const workspaceCapacityHref = `${billingHref}/checkout-workspaces`;
 const billingSections = [
   { id: 'overview', label: 'Overview', href: billingHref, Icon: LayoutGrid },
+  { id: 'payments', label: 'Payments', href: paymentsHref, Icon: ReceiptText },
   { id: 'checkout', label: 'Checkout', href: checkoutHref, Icon: CreditCard },
 ];
 const periodLabel = (cycle) => cycle === 'yearly' ? 'year' : 'month';
@@ -630,12 +632,12 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
   return <div className="billing-dashboard">
     <PageTitle title={section === 'payments' ? 'Payments' : 'Plan and Billing'}
       description={section === 'payments' ? 'View payment history for your workspace.' : 'Manage your workspace subscription and payments.'} />
-    <AccountTabs active={section === 'payments' ? 'payments' : 'billing'} />
-    {section !== 'payments' && <nav className="billing-tabs" aria-label="Billing sections">
+    <AccountTabs active="billing" />
+    <nav className="billing-tabs" aria-label="Billing sections">
       {billingSections.map(({ id, label, href, Icon }) => <a key={id} href={href} aria-current={section === id ? 'page' : undefined}>
         <Icon size={17} aria-hidden="true" /> {label}
       </a>)}
-    </nav>}
+    </nav>
     <ErrorBox>{error}</ErrorBox>
     {outsidePlan && <p className="billing-callout" role="status">This workspace is outside your subscription. Switch to your primary workspace or add capacity in checkout.</p>}
     {unverified && <p className="billing-callout" role="status">Razorpay could not verify this return link. Review your order below.</p>}
