@@ -86,43 +86,42 @@
   .metric-summary-item:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 
-.fiscal-year-control {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+.fiscal-year-picker { flex: none; }
+.fiscal-year-picker .fiscal-year-trigger {
+  border-radius: var(--radius-element);
+  border-color: color-mix(in srgb, var(--accent) 19%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  color: var(--accent-dark);
+  font-weight: 750;
+  white-space: nowrap;
+}
+.fiscal-year-picker .fiscal-year-trigger:is(:hover, :focus-within, :has([aria-expanded='true'])) {
+  border-color: color-mix(in srgb, var(--accent) 47%, var(--line));
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+}
+.fiscal-year-label {
+  display: inline-flex;
   align-items: center;
-  column-gap: var(--spacing-2);
-  row-gap: var(--spacing-1);
-  padding: var(--spacing-2) var(--spacing-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-container);
-  background: var(--color-background-surface, var(--panel));
+  gap: var(--spacing-1);
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--radius-element);
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+  color: var(--accent-dark);
   font-size: .8125rem;
+  font-weight: 750;
+  white-space: nowrap;
 }
-.fiscal-year-control strong, .snapshot-heading > small {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-1);
+.runway-banner .fiscal-year-label {
+  background: color-mix(in srgb, var(--panel) 15%, transparent);
+  color: var(--panel);
 }
-.fiscal-year-control svg { color: var(--accent); }
-.fiscal-year-control select { min-width: 0; padding: var(--spacing-1); font: inherit; }
-.fiscal-year-control small { grid-column: 1 / -1; color: var(--muted); }
-.fiscal-year-control[data-compact] {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-1);
-  padding: 0 var(--spacing-2);
-  background: var(--panel);
-}
-.fiscal-year-control[data-compact] select {
-  background: transparent;
-  border: 0;
-  color: var(--ink);
-  font-weight: 650;
-  padding-block: var(--spacing-2);
+.runway-live-plan { margin-block-start: var(--spacing-4); }
+@media (max-width: 42.5rem) {
+  .topbar:has(.fiscal-year-picker) .breadcrumb > strong { display: none; }
+  .topbar:has(.fiscal-year-picker) .top-actions { gap: var(--spacing-2); }
 }
 .overview-content { display: grid; gap: var(--spacing-6); container-type: inline-size; }
 .overview-snapshot .snapshot-heading { flex-wrap: wrap; }
-.overview-snapshot .snapshot-heading > small { color: var(--muted); }
 .overview-runway {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto;
@@ -136,6 +135,7 @@
 .overview-runway h3 {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--spacing-1);
   font-size: .875rem;
   font-weight: 650;

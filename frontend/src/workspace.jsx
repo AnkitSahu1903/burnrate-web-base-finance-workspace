@@ -74,7 +74,7 @@ function Sidebar({ company, route, mobile, setMobile, allowed, features, workspa
   </>;
 }
 
-function Header({ route, user, company, count, logout, mobile, setMobile, showAlerts, menuTrigger }) {
+function Header({ route, user, company, count, logout, mobile, setMobile, showAlerts, menuTrigger, fiscalControl }) {
   const menu = useRef(null);
   useEffect(() => {
     const dismiss = (event) => { if (!menu.current?.contains(event.target)) menu.current?.removeAttribute('open'); };
@@ -89,6 +89,7 @@ function Header({ route, user, company, count, logout, mobile, setMobile, showAl
       {route === 'billing' ? <a href="#profile">Profile</a> : <a href="#overview">Workspace</a>}
       <ChevronRight size={14} /><strong>{workspacePages[route].label}</strong></div>
     <div className="top-actions">
+      {fiscalControl}
       {showAlerts && <a href="#alerts" className="icon-button notification" aria-current={route === 'alerts' ? 'page' : undefined} aria-label={count ? `${count} active alerts` : 'Alerts'}><Bell size={20} />{count > 0 && <i />}</a>}
       <div className="profile-control">
         <a href="#profile" className="profile" aria-label={`Open profile for ${user.name}`} aria-current={route === 'profile' ? 'page' : undefined} onClick={close}><Avatar user={user} /><span className="profile-name"><strong>{user.name}</strong><small>{user.role === 'admin' ? 'Admin' : user.role === 'finance' ? 'Finance team' : 'Viewer'}</small></span></a>
@@ -110,7 +111,10 @@ function Header({ route, user, company, count, logout, mobile, setMobile, showAl
 export default function Workspace({ route: requestedRoute, token, session, replace, logout, options, accountError, requestedPlan, clearTrial }) {
   const { user, company } = session;
   const [months, setMonths] = useState(12);
-  const [selectedYear, setSelectedYear] = useState(null);
+  const fiscalKey = `burnrate-fiscal-year:${user.id}:${company.id}`;
+  const [selectedYear, setSelectedYear] = useState(() => {
+    try { return Number(sessionStorage.getItem(fiscalKey)) || null; } catch { return null; }
+  });
   const [mobile, setMobile] = useState(false);
   const drawer = useNavigationDrawer(mobile, setMobile);
   const [modal, setModal] = useState(null);
@@ -148,14 +152,23 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   const [version, changed] = useLedgerRefresh(showWorkspaceData);
   const day = businessDay(company);
   const currentYear = fiscalYearOf(day);
-  const periodPage = ['overview', 'analytics', 'transactions', 'reports'].includes(route);
-  const fiscal = fiscalPeriod(day, periodPage ? selectedYear ?? currentYear : currentYear);
-  const stats = useData(showWorkspaceData ? `/analytics?months=${route === 'overview' ? 12 : months}&fiscalYear=${fiscal.year}` : null, `${version}:${features.growth}`, { keepPreviousData: true });
+  const periodPage = ['overview', 'analytics', 'transactions', 'reports', 'runway', 'alerts'].includes(route);
+  const validYear = Number.isInteger(selectedYear) && selectedYear >= 1899 && selectedYear <= currentYear;
+  const fiscal = fiscalPeriod(day, periodPage && validYear ? selectedYear : currentYear);
+  const trendMonths = route === 'overview' || route === 'runway' ? 12 : months;
+  const stats = useData(showWorkspaceData ? `/analytics?months=${trendMonths}&fiscalYear=${fiscal.year}` : null, `${version}:${features.growth}`, { keepPreviousData: true });
   const fiscalStats = stats.data?.fiscalYear?.year === fiscal.year ? stats.data : null;
   const oldest = stats.data?.fiscalYear?.firstEntry;
   const firstYear = oldest ? Math.min(currentYear - 1, fiscalYearOf(new Date(oldest)), fiscal.year) : Math.min(currentYear - 1, fiscal.year);
-  const fiscalControl = <FiscalYearControl {...{ fiscal, currentYear, firstYear }} compact={route === 'overview'}
-    onChange={(value) => setSelectedYear(value === currentYear ? null : value)} />;
+  const selectFiscalYear = (year) => {
+    setSelectedYear(year === currentYear ? null : year);
+    try {
+      if (year === currentYear) sessionStorage.removeItem(fiscalKey);
+      else sessionStorage.setItem(fiscalKey, String(year));
+    } catch { /* Browser storage is optional. */ }
+  };
+  const fiscalControl = showWorkspaceData && periodPage && <FiscalYearControl year={fiscal.year}
+    {...{ currentYear, firstYear }} onChange={selectFiscalYear} />;
   const canEdit = allowed && user.role !== 'viewer';
 
   useEffect(() => {
@@ -241,28 +254,28 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   else if (route === 'workspaces') content = <WorkspaceList {...{ company, workspaces, billing, isOwner, allowed, addWorkspace }} refresh={refreshBilling} />;
   else if (lockedRoute) content = <div className="panel panel-padding"><Empty title={workspacePages[route].label}>Included with Growth and Team.</Empty></div>;
   else if (route === 'transactions') content = <Transactions key={`${token ?? 'ledger'}:${fiscal.year}`} token={token} company={company} version={version} retry={changed}
-    canEdit={canEdit} open={setModal} multiCurrency={features.multiCurrency} activity={features.team} showUpgrade={showUpgrade} {...{ fiscal, fiscalControl }} />;
-  else if (route === 'reports') content = <Reports key={fiscal.year} company={company} version={version} passwordProtection={features.team} showUpgrade={showUpgrade} {...{ fiscal, fiscalControl }} />;
+    canEdit={canEdit} open={setModal} multiCurrency={features.multiCurrency} activity={features.team} showUpgrade={showUpgrade} fiscal={fiscal} />;
+  else if (route === 'reports') content = <Reports key={fiscal.year} company={company} version={version} passwordProtection={features.team} showUpgrade={showUpgrade} fiscal={fiscal} />;
   else if (route === 'settings') content = <Settings section={token} session={session} cash={fiscalStats?.cash} cashError={stats.error}
     replace={replace} refreshed={changed} notice={setToast} features={features} showUpgrade={showUpgrade} profile={profile} version={version} />;
   else if (route === 'profile') content = profile;
   else if (route === 'runway') content = <Runway stats={fiscalStats?.trend ? fiscalStats : null} statsError={stats.error}
-    company={company} section={token} version={version} canEdit={canEdit} changed={changed} notice={setToast} />;
+    company={company} section={token} version={version} canEdit={canEdit} changed={changed} notice={setToast} year={fiscal.year} currentYear={currentYear} />;
   else if (route === 'overview') content = <Dashboard stats={features.growth && !fiscalStats?.trend ? null : fiscalStats}
-    {...{ company, canEdit, features, fiscalControl }} error={stats.error} retry={changed} refreshing={stats.loading}
+    {...{ company, canEdit, features }} error={stats.error} retry={changed} refreshing={stats.loading}
     open={setModal} edit={(record) => setModal({ kind: 'entry', record })} />;
   else if (stats.error) content = <div className="panel panel-padding"><ErrorBox>{stats.error}</ErrorBox><button className="button secondary" onClick={changed}>Retry</button></div>;
   else if (!fiscalStats || (features.growth && !fiscalStats.trend)) content = <section className="panel panel-padding"><Empty title="Loading workspace…" /></section>;
   else {
-    const props = { stats: fiscalStats, company, months, setMonths, features, refreshing: stats.loading, fiscalControl };
+    const props = { stats: fiscalStats, company, months, setMonths, features, refreshing: stats.loading };
     if (route === 'analytics') content = <Analytics {...props} version={version} section={token} />;
-    else content = <Alerts {...props} />;
+    else content = <Alerts {...props} historical={fiscal.year !== currentYear} />;
   }
-  const count = stats.data?.alerts?.length ?? 0;
+  const count = fiscalStats?.fiscalYear.year === currentYear ? fiscalStats.alerts?.length ?? 0 : 0;
   return <div className="app-shell">
     <Sidebar {...{ company, route, mobile, setMobile, allowed, features, addWorkspace }} sidebarRef={drawer.sidebar} workspaces={subscription?.access ? workspaces.data : null} />
     <div className="workspace-main" inert={mobile}>
-      <Header {...{ route, user, company, count, logout, mobile, setMobile }} menuTrigger={drawer.trigger} showAlerts={allowed} />
+      <Header {...{ route, user, company, count, logout, mobile, setMobile, fiscalControl }} menuTrigger={drawer.trigger} showAlerts={allowed} />
       <main className="content route-content" id="main-content" key={route}>
         <ErrorBox>{accountError}</ErrorBox>
         <div className="workspace-greeting">

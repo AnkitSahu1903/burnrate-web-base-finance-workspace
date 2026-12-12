@@ -49,7 +49,7 @@ function analyticsDetail(section) {
   return section === 'movement' || section === 'insights' ? section : 'cash-flow';
 }
 
-export function Analytics({ stats, company, months, setMonths, version, refreshing, section, fiscalControl }) {
+export function Analytics({ stats, company, months, setMonths, version, refreshing, section }) {
   const [period, setPeriod] = useState('month');
   const [chart, setChart] = useState('donut');
   const [view, setView] = useState(() => analyticsDetail(section));
@@ -71,7 +71,7 @@ export function Analytics({ stats, company, months, setMonths, version, refreshi
   const totals = quarterly ? quarter : stats.fiscalTotals;
   const net = totals ? totals.income - totals.expense : 0;
   const movements = quarterly ? quarter?.transactionCategories : stats.transactionCategories;
-  const summaryLabel = quarterly ? quarterPeriod : `${fiscalLabel} · Through ${dateLabel(stats.asOf)}`;
+  const summaryLabel = quarterly ? `${fiscalLabel} · ${quarterPeriod ?? 'Quarterly'}` : fiscalLabel;
 
   useEffect(() => {
     if (!section) return;
@@ -85,7 +85,6 @@ export function Analytics({ stats, company, months, setMonths, version, refreshi
 
   return <>
     <PageTitle title="Analytics" description="Compare operating income, expenses, and cash movement.">
-      {fiscalControl}
       <SegmentedControl label="Analytics period" value={period} onChange={setPeriod}>
         <SegmentedControlItem value="month" label="Monthly" /><SegmentedControlItem value="quarter" label="Quarterly" />
       </SegmentedControl>
@@ -138,19 +137,36 @@ function depletionLabel({ depletion, net }) {
   return net <= 0 ? 'None projected' : 'More than 100 years';
 }
 
-export function Runway({ stats, statsError, company, section, version, canEdit, changed, notice }) {
+export function Runway({ stats, statsError, company, section, version, canEdit, changed, notice, year, currentYear }) {
   const [view, scenarioId] = (section ?? '').split('/');
   const selected = runwayScreens.some(({ id }) => id === view) ? view : 'estimate';
   const suggestedCost = section?.startsWith('cost/') && /^-?[0-9]+(?:\.[0-9]{1,2})?$/.test(section.slice(5)) ? section.slice(5) : '';
+  const fiscalLabel = fiscalYearLabel(year);
   let content;
-  if (selected !== 'estimate') content = <Planning key={selected} {...{ company, version, canEdit, changed, notice, selected, scenarioId }} />;
+  if (selected !== 'estimate') content = <>
+    {selected === 'scenarios' && (stats?.forecast.net != null ? <CostComparison stats={stats} currency={company.currency} /> :
+      <section className="panel panel-padding">
+        {statsError ? <><ErrorBox>{statsError}</ErrorBox><Button label="Retry comparison" onClick={changed} /></> :
+          <Empty title={stats ? `No cost comparison for ${fiscalLabel}` : `Loading cost comparison for ${fiscalLabel}…`}>
+            {stats && 'Comparisons are available once operating activity is recorded for the year.'}
+          </Empty>}
+      </section>)}
+    <section className="runway-live-plan" aria-label="Live cash plan">
+      {(selected === 'scenarios' || year !== currentYear) && <header className="snapshot-heading">
+        <h2>Live cash plan</h2><small className="fiscal-year-label">{fiscalYearLabel(currentYear)}</small>
+      </header>}
+      <Planning key={selected} {...{ company, version, canEdit, changed, notice, selected, scenarioId }} />
+    </section>
+  </>;
   else if (statsError) content = <div className="panel panel-padding">
     <ErrorBox>{statsError}</ErrorBox><Button label="Retry estimate" onClick={changed} />
   </div>;
   else if (stats) content = <RunwayEstimate {...{ stats, company, suggestedCost }} />;
   else content = <div className="panel"><Empty title="Loading runway estimate…" /></div>;
   return <>
-    <PageTitle title="Runway forecast" description="See how long cash may last and compare ways to extend it.">
+    <PageTitle title="Runway forecast" description={selected === 'estimate' || selected === 'scenarios'
+      ? `Forecasts based on cash and operating activity in ${fiscalLabel}.`
+      : `Manage the live cash plan for ${fiscalYearLabel(currentYear)}.`}>
       <Button label="Cash settings" href="#settings=cash" icon={<SlidersHorizontal size={16} aria-hidden="true" />} />
     </PageTitle>
     <RunwayNavigation selected={selected} />
@@ -161,6 +177,8 @@ export function Runway({ stats, statsError, company, section, version, canEdit, 
 function RunwayEstimate({ stats, company, suggestedCost }) {
   const { cash, forecast, current, categories } = stats;
   const { currency } = company;
+  const fiscalLabel = fiscalYearLabel(stats.fiscalYear.year);
+  const forecastMonth = dateLabel(current.month, { month: 'long', year: 'numeric' });
   const { months: target, gap } = forecast.target;
   const projected = forecast.net === null ? null : -forecast.net;
   const thresholdText = gap === null
@@ -170,10 +188,11 @@ function RunwayEstimate({ stats, company, suggestedCost }) {
     <section className="dashboard-top runway-estimate-top" aria-label="Cash runway and alert threshold">
       <Card className="runway-banner" padding={0}>
         <section className="runway-content" aria-labelledby="runway-estimate-value">
-          <header className="runway-label"><span className="runway-icon"><Hourglass size={15} aria-hidden="true" /></span><h2 id="runway-estimate-value">Estimated cash runway</h2></header>
+          <header className="runway-label"><span className="runway-icon"><Hourglass size={15} aria-hidden="true" /></span><h2 id="runway-estimate-value">Estimated cash runway</h2><small className="fiscal-year-label">{fiscalLabel}</small></header>
           <strong className="runway-value">{forecast.months === null ? runwayLabel(forecast) : <>{forecast.months.toFixed(1)} <span>months</span></>}</strong>
-          {projected === null ? <p>Record an operating transaction to start forecasting.</p> :
-            <p>{forecast.months !== null ? `Estimated depletion: ${depletionLabel(forecast)}` : projectedMonthlyCashLabel(projected, currency)}</p>}
+          {projected === null ? <p>Record operating activity in {fiscalLabel} to start forecasting.</p> :
+            <p>{forecast.months !== null ? `Estimated depletion: ${depletionLabel(forecast)}` : projectedMonthlyCashLabel(projected, currency)}
+              {forecast.provisional && ` · Based on ${forecastMonth} activity`}</p>}
           {stats.bankPending > 0 && <Button className="runway-button" label="Review pending bank transactions" size="sm" href="#transactions=bank" />}
         </section>
       </Card>
@@ -188,7 +207,7 @@ function RunwayEstimate({ stats, company, suggestedCost }) {
       </Card>
     </section>
     <section className="snapshot" aria-label="Forecast inputs">
-      <header className="snapshot-heading"><h2>Forecast inputs</h2>{forecast.provisional && <span>Based on this month’s pace</span>}</header>
+      <header className="snapshot-heading"><h2>Forecast inputs</h2><small className="fiscal-year-label">{fiscalLabel}</small></header>
       <MetricSummary label="Cash balance and projected monthly activity" items={[
         { label: 'Estimated cash on hand', value: money(cash.balance, currency), flow: Math.sign(cash.balance),
           hint: cash.reconciledAsOf ? `Closing balance dated ${dateLabel(cash.reconciledAsOf)}` : 'Closing balance unconfirmed' },
@@ -199,30 +218,37 @@ function RunwayEstimate({ stats, company, suggestedCost }) {
       ]} />
     </section>
     {forecast.net !== null && <section className="runway-scenarios-grid" aria-label="Scenario planning">
-      <Card className="panel runway-comparison" padding={0}>
-        <header className="panel-heading"><div><h2>Compare costs</h2><p>See how a 15% change in expenses affects runway.</p></div></header>
-        <Table aria-label="Cost scenario comparison" density="compact">
-          <thead><tr><th scope="col">Scenario</th><th scope="col" className="numeric">Runway</th></tr></thead>
-          <tbody>{stats.scenarios.map((scenario) => <tr key={scenario.change} data-baseline={scenario.change === 0 || undefined}>
-            <th scope="row">{scenario.change === 0 ? 'Current plan' : scenario.change > 0 ? 'Higher costs' : 'Reduced costs'}
-              <small className="table-note">{scenario.change > 0 ? '+15% expenses' : scenario.change < 0 ? '−15% expenses' : 'Recent operating pace'}</small>
-              <small className="table-note">Depletion: {depletionLabel(scenario)}</small>
-            </th>
-            <td className="numeric"><strong>{runwayLabel(scenario)}</strong><small className="table-note">
-              {scenario.net === null ? 'Cash flow unavailable' : projectedMonthlyCashLabel(-scenario.net, currency)}
-            </small></td>
-          </tr>)}</tbody>
-        </Table>
-        <footer><Button label="Open saved scenarios" size="sm" variant="ghost" href="#runway=scenarios" /></footer>
-      </Card>
+      <CostComparison {...{ stats, currency }} showLink />
       <CustomScenario key={suggestedCost} stats={stats} currency={currency} initialCost={suggestedCost} />
     </section>}
     {current.net > 0 && <details className="panel explanatory runway-burn-details">
-      <summary>What drove this month’s cash burn</summary>
-      <p>{money(current.expense, currency)} in expenses and {money(current.income, currency)} in income resulted in <b data-flow="-1">{signedMoney(-current.net, currency)}</b> in net cash flow this month.</p>
+      <summary>What drove cash burn in {forecastMonth}</summary>
+      <p>{money(current.expense, currency)} in expenses and {money(current.income, currency)} in income resulted in <b data-flow="-1">{signedMoney(-current.net, currency)}</b> in net cash flow.</p>
       <dl>{categories.map(({ name, cents }) => <div key={name}><dt>{name}</dt><dd>{money(cents, currency)}</dd></div>)}</dl>
     </details>}
   </>;
+}
+
+function CostComparison({ stats, currency, showLink = false }) {
+  const fiscalLabel = fiscalYearLabel(stats.fiscalYear.year);
+  return <Card className="panel runway-comparison" padding={0}>
+    <header className="panel-heading"><section><h2>Compare costs</h2><p>See how a 15% change in expenses affects runway.</p></section>
+      <small className="fiscal-year-label">{fiscalLabel}</small>
+    </header>
+    <Table aria-label={`Cost scenario comparison for ${fiscalLabel}`} density="compact">
+      <thead><tr><th scope="col">Scenario</th><th scope="col" className="numeric">Runway</th></tr></thead>
+      <tbody>{stats.scenarios.map((scenario) => <tr key={scenario.change} data-baseline={scenario.change === 0 || undefined}>
+        <th scope="row">{scenario.change === 0 ? 'Baseline' : scenario.change > 0 ? 'Higher costs' : 'Reduced costs'}
+          <small className="table-note">{scenario.change > 0 ? '+15% expenses' : scenario.change < 0 ? '−15% expenses' : 'Recorded operating pace'}</small>
+          <small className="table-note">Depletion: {depletionLabel(scenario)}</small>
+        </th>
+        <td className="numeric"><strong>{runwayLabel(scenario)}</strong><small className="table-note">
+          {scenario.net === null ? 'Cash flow unavailable' : projectedMonthlyCashLabel(-scenario.net, currency)}
+        </small></td>
+      </tr>)}</tbody>
+    </Table>
+    {showLink && <footer><Button label="Open saved scenarios" size="sm" variant="ghost" href="#runway=scenarios" /></footer>}
+  </Card>;
 }
 
 function CustomScenario({ stats, currency, initialCost }) {
@@ -259,15 +285,16 @@ function CustomScenario({ stats, currency, initialCost }) {
   </section>;
 }
 
-export function Alerts({ stats, company }) {
+export function Alerts({ stats, company, historical }) {
   const waiting = stats.forecast.status === 'insufficient';
+  const fiscalLabel = fiscalYearLabel(stats.fiscalYear.year);
   return <>
-    <PageTitle title="Alerts" description="Review changes that may affect your cash runway.">
+    <PageTitle title="Alerts" description={historical ? `Runway and spending alerts at the close of ${fiscalLabel}.` : `Review changes that may affect your cash runway in ${fiscalLabel}.`}>
       <Button label="Alert settings" href="#settings" icon={<SlidersHorizontal size={16} aria-hidden="true" />} />
     </PageTitle>
     <div className="alert-inbox">
       <MetricSummary label="Alert summary" items={[
-        { label: 'Active alerts', value: stats.alerts.length },
+        { label: historical ? 'Alerts at year end' : 'Active alerts', value: stats.alerts.length },
         { label: 'Runway threshold', value: `${company.threshold} ${company.threshold === 1 ? 'month' : 'months'}` },
       ]} />
       <Card className="panel alert-panel" padding={0}>
@@ -276,8 +303,8 @@ export function Alerts({ stats, company }) {
           <div><small>{alert.level === 'critical' ? 'Critical' : 'Warning'}</small><h2>{alert.title}</h2><p>{alert.message}</p></div>
           <Button size="sm" variant="secondary" href={alert.id === 'runway' ? '#runway' : '#analytics'}
             label={alert.id === 'runway' ? 'View runway' : 'View spending'} />
-        </li>)}</ul> : <Empty title={waiting ? 'Waiting for forecast data' : 'No active alerts'}>
-          {waiting ? 'Record operating transactions to start calculating runway alerts.' : 'Runway and spending are within the alert limits.'}
+        </li>)}</ul> : <Empty title={waiting ? 'Waiting for forecast data' : `No alerts for ${fiscalLabel}`}>
+          {waiting ? `Runway alerts require operating activity in ${fiscalLabel}.` : 'Runway and spending are within the alert limits.'}
         </Empty>}
       </Card>
     </div>

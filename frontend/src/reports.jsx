@@ -36,7 +36,7 @@ function previewReport(history, months, scope) {
   return { start: since ?? matching[0]?.firstDate, end, count, cents };
 }
 
-export function Reports({ company, version, passwordProtection = true, showUpgrade, fiscal, fiscalControl }) {
+export function Reports({ company, version, passwordProtection = true, showUpgrade, fiscal }) {
   const [duration, setDuration] = useState(null);
   const [scope, setScope] = useState('all');
   const [encryptPdf, setEncryptPdf] = useState(false);
@@ -101,7 +101,7 @@ export function Reports({ company, version, passwordProtection = true, showUpgra
   }
 
   return <>
-    <PageTitle title="Reports" description="Export your financial records as a PDF or Excel workbook.">{fiscalControl}</PageTitle>
+    <PageTitle title="Reports" description="Export your financial records as a PDF or Excel workbook." />
     <section className="reports-layout" aria-label="Report builder">
       <Card className="panel report-card" padding={0}>
         <section aria-labelledby="report-filters-title">

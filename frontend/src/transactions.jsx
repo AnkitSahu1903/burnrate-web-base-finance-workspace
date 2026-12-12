@@ -80,7 +80,7 @@ function transactionFilters(token, company) {
   };
 }
 
-export function Transactions({ company, token, version, retry, canEdit, open, activity = true, showUpgrade, fiscal, fiscalControl }) {
+export function Transactions({ company, token, version, retry, canEdit, open, activity = true, showUpgrade, fiscal }) {
   const filtersId = useId();
   const [view, setView] = useState(['bank', 'inbox'].includes(token) ? token : 'ledger');
   const [initial] = useState(() => transactionFilters(token, company));
@@ -184,7 +184,6 @@ export function Transactions({ company, token, version, retry, canEdit, open, ac
 
   return <>
     <PageTitle title="Transactions" description="Record money in and out, import statements, and review your bank accounts.">
-      {fiscalControl}
       <Button label="Activity" variant="ghost" icon={<History size={16} aria-hidden="true" />} onClick={() => activity ? setShowActivity(true) : showUpgrade('Transaction activity', 'team')} />
       {canEdit && <>
         <Button label="Import CSV" icon={<Upload size={16} aria-hidden="true" />} onClick={() => open({ kind: 'import' })} />

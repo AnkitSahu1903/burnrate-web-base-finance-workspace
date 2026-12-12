@@ -110,13 +110,13 @@ function OverviewPanel({ title, description, href, action, tone, icon: Icon, chi
   </section>;
 }
 
-function OverviewRunway({ forecast, currency }) {
+function OverviewRunway({ forecast, currency, fiscalLabel }) {
   const { months, net, depletion, target, provisional } = forecast;
   const thresholdStatus = target?.gap == null ? null : target.gap < 0 ? 'Below' : target.gap > 0 ? 'Above' : 'At';
   return <section className="runway-banner overview-runway overview-card-link" aria-labelledby="overview-runway-title"
     onClick={(event) => followCard(event, '#runway')}>
     <header>
-      <h3 id="overview-runway-title"><Hourglass size={15} aria-hidden="true" /> Runway forecast</h3>
+      <h3 id="overview-runway-title"><Hourglass size={15} aria-hidden="true" /> Runway forecast <small className="fiscal-year-label">{fiscalLabel}</small></h3>
       <strong className="overview-runway-value">{runwayLabel(forecast)}</strong>
     </header>
     <section className="overview-runway-detail" aria-label="Forecast details">
@@ -126,7 +126,7 @@ function OverviewRunway({ forecast, currency }) {
         {[
           thresholdStatus && `${thresholdStatus} your ${target.months}-month threshold`,
           depletion && `Estimated depletion ${dateLabel(depletion)}`,
-          provisional && 'Based on this month’s pace',
+          provisional && 'Based on the latest month in this fiscal year',
         ].filter(Boolean).join(' · ')}
       </p>}
     </section>
@@ -136,6 +136,7 @@ function OverviewRunway({ forecast, currency }) {
 
 function DashboardSnapshot({ stats, currency, canPlan }) {
   const { cash, fiscalYear, fiscalTotals, forecast } = stats;
+  const fiscalLabel = fiscalYearLabel(fiscalYear.year);
   const net = fiscalTotals.income - fiscalTotals.expense;
   const closingDate = cash.reconciledAsOf;
   const stale = closingDate && +new Date(stats.asOf) - +new Date(closingDate) > 14 * 86_400_000;
@@ -145,10 +146,10 @@ function DashboardSnapshot({ stats, currency, canPlan }) {
   return <section className="overview-snapshot" aria-labelledby="overview-snapshot-title">
     <header className="snapshot-heading">
       <h2 id="overview-snapshot-title">Financial snapshot</h2>
-      <small>{dateLabel(fiscalYear.start)} to {dateLabel(stats.asOf)}</small>
+      <small className="fiscal-year-label">{fiscalLabel}</small>
     </header>
-    <OverviewRunway {...{ forecast, currency }} />
-    <MetricSummary label={`Financial snapshot for ${fiscalYearLabel(fiscalYear.year)}`} layout="cards" items={[
+    <OverviewRunway {...{ forecast, currency, fiscalLabel }} />
+    <MetricSummary label={`Financial snapshot for ${fiscalLabel}`} layout="cards" items={[
       { label: 'Estimated cash on hand', value: money(cash.balance, currency), flow: Math.sign(cash.balance), hint: cashHint, href: '#settings=cash', tone: 'blue' },
       { label: 'Net operating cash flow', value: signedMoney(net, currency), flow: Math.sign(net), href: canPlan ? '#analytics=cash-flow' : '#transactions', tone: 'purple' },
       { label: 'Operating income', value: money(fiscalTotals.income, currency), href: ledgerLink('income'), tone: 'green' },
@@ -160,14 +161,13 @@ function DashboardSnapshot({ stats, currency, canPlan }) {
   </section>;
 }
 
-export function Dashboard({ stats, company, canEdit, open, edit, features, refreshing, fiscalControl, error, retry }) {
+export function Dashboard({ stats, company, canEdit, open, edit, features, refreshing, error, retry }) {
   const { currency } = company;
   const fiscalLabel = stats && fiscalYearLabel(stats.fiscalYear.year);
   const canAnalyze = features.growth;
 
   return <>
     <PageTitle title="Financial overview" description={company.name}>
-      {fiscalControl}
       {canEdit && <Button label="Add transaction" variant="primary" icon={<Plus size={16} aria-hidden="true" />} onClick={() => open({ kind: 'entry' })} />}
     </PageTitle>
     {error ? <section className="panel panel-padding"><ErrorBox>{error}</ErrorBox><Button label="Retry overview" onClick={retry} /></section> :
@@ -192,7 +192,7 @@ export function Dashboard({ stats, company, canEdit, open, edit, features, refre
           action="Open ledger" tone="blue" icon={ReceiptText}>
           <Ledger records={stats.recent} currency={currency} canEdit={canEdit} open={edit} />
         </OverviewPanel>
-        <OverviewPanel title="Runway scenarios" description="Estimated runway at three levels of operating costs"
+        <OverviewPanel title="Runway scenarios" description={`Estimated runway at three levels of operating costs · ${fiscalLabel}`}
           href="#runway=scenarios" action="Open scenarios" tone="pink" icon={SlidersHorizontal}>
           {canAnalyze && stats.forecast.net !== null ? <dl className="overview-scenario-list">
             {stats.scenarios.map((scenario) => <Stack className="overview-scenario-row" data-cost-change={Math.sign(scenario.change)} key={scenario.change}>
