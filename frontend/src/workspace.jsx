@@ -2,7 +2,7 @@ import { businessDay, currencyOptionLabel, fiscalPeriod, fiscalYearOf } from '..
 import { ArrowUpRight, Bell, Building2, ChartNoAxesCombined, ChevronDown, ChevronRight, CreditCard, FileText, Hourglass, LayoutGrid, LockKeyhole, LogOut, Menu, Plus, ReceiptText, Settings as SettingsIcon, Sparkles, UserRound, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isPlanUpgrade, planAccess, planById } from '../../shared/billing.js';
-import { paymentsHref, PlanDetails, SubscriptionBanner, SubscriptionPage } from './billing.jsx';
+import { PlanDetails, SubscriptionBanner, SubscriptionPage } from './billing.jsx';
 import { currencies } from '../../shared/constants.js';
 import { api, useData, useLedgerRefresh } from './api.js';
 import { Dashboard } from './dashboard.jsx';
@@ -27,7 +27,7 @@ const workspacePages = {
   settings: { label: 'Settings', Icon: SettingsIcon },
   workspaces: { label: 'Workspaces', Icon: Building2, independent: true },
   profile: { label: 'Profile', Icon: UserRound },
-  billing: { label: 'Payments', Icon: CreditCard, href: paymentsHref, independent: true },
+  billing: { label: 'Plan and Billing' },
 };
 
 const growthPages = ['analytics', 'runway', 'alerts', 'reports'];
@@ -64,7 +64,7 @@ function Sidebar({ company, route, mobile, setMobile, allowed, features, workspa
         <p>Workspace</p>
         <Navigation items={['overview', 'transactions', 'analytics', 'runway']} {...{ route, allowed, features }} onNavigate={close} />
         <p>Management</p>
-        <Navigation items={native || company.demo ? ['reports', 'alerts', 'settings'] : ['reports', 'alerts', 'workspaces', 'billing', 'settings']}
+        <Navigation items={native || company.demo ? ['reports', 'alerts', 'settings'] : ['reports', 'alerts', 'workspaces', 'settings']}
           {...{ route, allowed, features }} onNavigate={close} />
       </nav>
       {company.demo && <div className="feedback">
@@ -74,7 +74,7 @@ function Sidebar({ company, route, mobile, setMobile, allowed, features, workspa
   </>;
 }
 
-function Header({ route, user, company, count, logout, mobile, setMobile, showAlerts, menuTrigger, fiscalControl }) {
+function Header({ route, pageLabel, user, company, count, logout, mobile, setMobile, showAlerts, menuTrigger, fiscalControl }) {
   const menu = useRef(null);
   useEffect(() => {
     const dismiss = (event) => { if (!menu.current?.contains(event.target)) menu.current?.removeAttribute('open'); };
@@ -87,7 +87,7 @@ function Header({ route, user, company, count, logout, mobile, setMobile, showAl
   return <header className="topbar">
     <div className="breadcrumb"><button ref={menuTrigger} type="button" className="icon-button mobile-menu" aria-label="Open navigation" aria-controls="workspace-sidebar" aria-expanded={mobile} onClick={() => setMobile(true)}><Menu size={23} /></button>
       {route === 'billing' ? <a href="#profile">Profile</a> : <a href="#overview">Workspace</a>}
-      <ChevronRight size={14} /><strong>{workspacePages[route].label}</strong></div>
+      <ChevronRight size={14} /><strong>{pageLabel}</strong></div>
     <div className="top-actions">
       {fiscalControl}
       {showAlerts && <a href="#alerts" className="icon-button notification" aria-current={route === 'alerts' ? 'page' : undefined} aria-label={count ? `${count} active alerts` : 'Alerts'}><Bell size={20} />{count > 0 && <i />}</a>}
@@ -147,6 +147,8 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   const route = requestedPlan ? existing ? 'overview' : 'billing' :
     (!allowed && !accountPage && !pendingAccess) || (company.demo && requestedRoute === 'billing') ? 'profile' :
       Object.hasOwn(workspacePages, requestedRoute) && !(native && requestedRoute === 'workspaces') ? requestedRoute : 'overview';
+  const pageLabel = !native && route === 'billing' && ['payments', 'checkout-return', 'cashfree-return'].includes(token)
+    ? 'Payments' : workspacePages[route].label;
   const lockedRoute = allowed && growthPages.includes(route) && !features.growth;
   const showWorkspaceData = allowed && !lockedRoute && !['billing', 'profile', 'workspaces'].includes(route);
   const [version, changed] = useLedgerRefresh(showWorkspaceData);
@@ -230,7 +232,9 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   }, [toast]);
 
   useEffect(() => {
-    document.title = `${workspacePages[route].label} | BurnRate`;
+    document.title = `${pageLabel} | BurnRate`;
+  }, [pageLabel]);
+  useEffect(() => {
     window.scrollTo(0, 0);
   }, [route]);
   useEffect(() => { setModal(null); setUpgradeFeature(null); setMobile(false); }, [requestedRoute, token]);
@@ -275,7 +279,7 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   return <div className="app-shell">
     <Sidebar {...{ company, route, mobile, setMobile, allowed, features, addWorkspace }} sidebarRef={drawer.sidebar} workspaces={subscription?.access ? workspaces.data : null} />
     <div className="workspace-main" inert={mobile}>
-      <Header {...{ route, user, company, count, logout, mobile, setMobile, fiscalControl }} menuTrigger={drawer.trigger} showAlerts={allowed} />
+      <Header {...{ route, pageLabel, user, company, count, logout, mobile, setMobile, fiscalControl }} menuTrigger={drawer.trigger} showAlerts={allowed} />
       <main className="content route-content" id="main-content" key={route}>
         <ErrorBox>{accountError}</ErrorBox>
         <div className="workspace-greeting">

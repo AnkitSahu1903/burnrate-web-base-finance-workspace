@@ -7,18 +7,17 @@ import { fiscalStartMonth } from '../../shared/finance.js';
 import { businessTypes, countries, industries } from '../../shared/onboarding.js';
 import { api, money, useData } from './api.js';
 import { loadRazorpay, openRazorpay } from './razorpay-checkout.js';
-import { AccountTabs, Brand, CornerOrbits, ErrorBox, PageTitle } from './ui.jsx';
+import { AccountTabs, Brand, CornerOrbits, ErrorBox, PageTitle, paymentsHref } from './ui.jsx';
 import './billing.css';
 
 const checkoutKey = 'burnrate-payment-checkout';
 const razorpayOnboardingReturn = '#onboarding=razorpay-return';
 const billingHref = '#profile=billing';
-export const paymentsHref = `${billingHref}/payments`;
+const checkoutHref = `${billingHref}/checkout`;
 export const workspaceCapacityHref = `${billingHref}/checkout-workspaces`;
 const billingSections = [
   { id: 'overview', label: 'Overview', href: billingHref, Icon: LayoutGrid },
-  { id: 'payments', label: 'Payments', href: paymentsHref, Icon: ReceiptText },
-  { id: 'checkout', label: 'Checkout', href: `${billingHref}/checkout`, Icon: CreditCard },
+  { id: 'checkout', label: 'Checkout', href: checkoutHref, Icon: CreditCard },
 ];
 const periodLabel = (cycle) => cycle === 'yearly' ? 'year' : 'month';
 const dateTime = (value) => value ? new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(value)) + ' IST' : '—';
@@ -380,7 +379,7 @@ function BillingCheckout({ billing, checkout, recommended, refresh, initiallyEdi
       </div>
       {notices}
       {paymentNeedsReview && <p className="billing-callout" role="status">Razorpay captured a payment on this earlier order.
-        {' '}<a className="text-link" href={billingSections[1].href}>View payment history</a></p>}
+        {' '}<a className="text-link" href={paymentsHref}>View payment history</a></p>}
       {step === 'saved' ? <>
         {checkout.promo && <p className="billing-promo-applied"><Check size={15} aria-hidden="true" /> {checkout.promo.code} applied</p>}
       </> : promo ? <>
@@ -467,7 +466,7 @@ function BillingOverview({ billing }) {
           billing.upgrade ? 'See your selected plan and the total due.' : 'Change your plan, billing period, or workspace limits.'}</p>
       </div>
       {billing.manageable && !processing && <div className="billing-actions">
-        <a className="button primary" href={billingSections[2].href}>
+        <a className="button primary" href={checkoutHref}>
           {billing.upgrade ? 'Review order' : subscription.paidThrough ? 'Change plan' : 'Buy a plan'} <ArrowRight size={16} aria-hidden="true" />
         </a>
         <a className="button secondary" href={`${billingHref}/checkout-${nextCycle}`}>Switch to {nextCycle} billing</a>
@@ -570,7 +569,7 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
           window.location.replace(paymentsHref);
         } else if (result.status === 'payment_review') {
           refresh();
-          window.location.replace(billingSections[1].href);
+          window.location.replace(paymentsHref);
         } else if (result.status === 'open' && ++checks < 8) {
           timer = setTimeout(check, 5000);
         } else {
@@ -618,7 +617,7 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
   else if (!checkout && reviewPath) content = review.error ? <section className="panel billing-payment-card">
     <ErrorBox>{review.error}</ErrorBox>
     <button type="button" className="button secondary" onClick={refresh}>Retry</button>
-    <a className="text-link" href={billingSections[2].href}>Go to Checkout</a>
+    <a className="text-link" href={checkoutHref}>Go to Checkout</a>
   </section> : <p className="panel billing-loading" role="status">Loading your order…</p>;
   else if (section === 'checkout') content = manageable ?
     <BillingCheckout key={`${checkout?.id ?? recommended ?? 'checkout'}:${requestedCycle ?? ''}:${addCapacity}`}
@@ -630,13 +629,13 @@ export function SubscriptionPage({ billing, loadError, outsidePlan, requested, r
 
   return <div className="billing-dashboard">
     <PageTitle title={section === 'payments' ? 'Payments' : 'Plan and Billing'}
-      description="Manage your workspace subscription and payments." />
-    <AccountTabs active="billing" />
-    <nav className="billing-tabs" aria-label="Billing sections">
+      description={section === 'payments' ? 'View payment history for your workspace.' : 'Manage your workspace subscription and payments.'} />
+    <AccountTabs active={section === 'payments' ? 'payments' : 'billing'} />
+    {section !== 'payments' && <nav className="billing-tabs" aria-label="Billing sections">
       {billingSections.map(({ id, label, href, Icon }) => <a key={id} href={href} aria-current={section === id ? 'page' : undefined}>
         <Icon size={17} aria-hidden="true" /> {label}
       </a>)}
-    </nav>
+    </nav>}
     <ErrorBox>{error}</ErrorBox>
     {outsidePlan && <p className="billing-callout" role="status">This workspace is outside your subscription. Switch to your primary workspace or add capacity in checkout.</p>}
     {unverified && <p className="billing-callout" role="status">Razorpay could not verify this return link. Review your order below.</p>}
