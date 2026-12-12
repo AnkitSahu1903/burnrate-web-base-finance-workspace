@@ -13,7 +13,7 @@ import { describeIncident, incidentPriorityLabels, incidentStatusLabels, inciden
 function IncidentSummary({ alerts, total }) {
   const hasIssues = total > 0 || alerts.length > 0;
   const HealthIcon = hasIssues ? CircleAlert : CircleCheck;
-  return <section className={`panel ops-incident-summary ops-dashboard-card ${hasIssues ? "ops-overview-coral" : "ops-overview-teal"}`} aria-labelledby="open-service-issues">
+  return <section className="panel ops-incident-summary ops-dashboard-card" aria-labelledby="open-service-issues">
     <header className="ops-incident-header">
       <HealthIcon className="ops-health-indicator" data-issue={hasIssues} size={22} aria-hidden="true" />
       <h2 id="open-service-issues">Service health</h2>
@@ -62,8 +62,8 @@ function CardLink({ route, label }) {
   </a>;
 }
 
-function DashboardCard({ title, subtitle, route, action, tone, children }) {
-  return <Panel title={title} subtitle={subtitle} className={`ops-dashboard-card ops-overview-${tone}`}
+function DashboardCard({ title, subtitle, route, action, children }) {
+  return <Panel title={title} subtitle={subtitle} className="ops-dashboard-card"
     action={<CardLink route={route} label={action} />}>
     {children}
   </Panel>;
@@ -109,15 +109,15 @@ export default function Overview({ staff }) {
       const site = data.siteMetrics;
       const max = Math.max(1, ...data.flow.map(({ value }) => value));
       const website = [
-        can('website-analytics') && { label: 'Public page views', tone: 'blue', value: number(site.views), hint: `${number(site.visitors)} opted-in visitors`, href: adminPath(`analytics?days=${data.days}`) },
-        can('leads') && { label: 'Contact enquiries', tone: 'coral', value: number(site.enquiries), hint: `${number(site.unread)} unread across all dates`, href: adminPath(`leads?days=${data.days}`) },
-        can('directory') && { label: 'Verified users', tone: 'purple', value: number(data.users), hint: can('activity') ? `${number(data.active7)} active over 7 days` : 'Confirmed email accounts', href: adminPath('customers?view=users') },
-        can('directory') && { label: 'Organizations', tone: 'purple', value: number(data.organizations), hint: `${number(data.workspaces)} workspaces`, href: adminPath('customers?view=organizations') },
+        can('website-analytics') && { label: 'Public page views', value: number(site.views), hint: `${number(site.visitors)} opted-in visitors`, href: adminPath(`analytics?days=${data.days}`) },
+        can('leads') && { label: 'Contact enquiries', value: number(site.enquiries), hint: `${number(site.unread)} unread across all dates`, href: adminPath(`leads?days=${data.days}`) },
+        can('directory') && { label: 'Verified users', value: number(data.users), hint: can('activity') ? `${number(data.active7)} active over 7 days` : 'Confirmed email accounts', href: adminPath('customers?view=users') },
+        can('directory') && { label: 'Organizations', value: number(data.organizations), hint: `${number(data.workspaces)} workspaces`, href: adminPath('customers?view=organizations') },
       ].filter(Boolean);
       const payments = [
-        can('directory') && { label: 'Active trials', tone: 'teal', value: number(data.trials), hint: data.conversion == null ? 'Current trial access' : `${data.conversion}% of period trials converted`, href: adminPath(can('billing') ? `subscriptions?access=trial${subscriptionFilter}` : 'customers') },
-        can('directory') && { label: 'Paid organizations', tone: 'green', value: number(data.paid), hint: 'Within a paid period', href: adminPath(can('billing') ? `subscriptions?access=paid${subscriptionFilter}` : 'customers?view=organizations') },
-        can('billing') && { label: 'Confirmed payments', tone: 'green', value: cash(data.payments?.amount), hint: `${number(data.payments?.count ?? 0)} ${data.payments?.count === 1 ? 'payment' : 'payments'} in period`, href: adminPath(`billing?state=paid&days=${data.days}${subscriptionFilter}`) },
+        can('directory') && { label: 'Active trials', value: number(data.trials), hint: data.conversion == null ? 'Current trial access' : `${data.conversion}% of period trials converted`, href: adminPath(can('billing') ? `subscriptions?access=trial${subscriptionFilter}` : 'customers') },
+        can('directory') && { label: 'Paid organizations', value: number(data.paid), hint: 'Within a paid period', href: adminPath(can('billing') ? `subscriptions?access=paid${subscriptionFilter}` : 'customers?view=organizations') },
+        can('billing') && { label: 'Confirmed payments', value: cash(data.payments?.amount), hint: `${number(data.payments?.count ?? 0)} ${data.payments?.count === 1 ? 'payment' : 'payments'} in period`, href: adminPath(`billing?state=paid&days=${data.days}${subscriptionFilter}`) },
       ].filter(Boolean);
       const followUp = [
         can('leads') && site.unread > 0 && [`${number(site.unread)} unread ${site.unread === 1 ? 'enquiry' : 'enquiries'}`, 'leads?state=new'],
@@ -126,12 +126,12 @@ export default function Overview({ staff }) {
         can('website') && (site.scheduled || site.hasDraft) && [site.scheduled ? 'Scheduled website publication' : 'Unpublished website changes', 'website'],
       ].filter(Boolean);
       const metrics = [...website, ...payments];
-      if (can('activity')) metrics.push({ label: 'Active users', tone: 'blue', value: number(data.active30), hint: 'Past 30 days', href: adminPath('activity') });
+      if (can('activity')) metrics.push({ label: 'Active users', value: number(data.active30), hint: 'Past 30 days', href: adminPath('activity') });
       const followUpRoute = followUp[0]?.[1] ?? (can('leads') ? 'leads' : can('directory') ? 'customers' : can('website') ? 'website' : null);
       return <section className="ops-dashboard-body" aria-label="Dashboard results" aria-busy={page.loading}>
         {metrics.length > 0 && <MetricSummary label="Key metrics" items={metrics} layout="cards" />}
         <Grid columns={{ minWidth: 340, max: 2 }} gap={4} align="stretch">
-          {can('activity') && <DashboardCard title="Product activity" tone="blue" route="activity" action="View activity"
+          {can('activity') && <DashboardCard title="Product activity" route="activity" action="View activity"
             subtitle={`${number(data.series.reduce((total, entry) => total + entry.actions, 0))} tracked actions in ${data.days} days`}>
             {data.series.length ? <figure className="ops-chart" role="img" aria-label="Area chart of tracked product actions per day">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
@@ -139,12 +139,12 @@ export default function Overview({ staff }) {
                   <CartesianGrid stroke="var(--line)" vertical={false} />
                   <XAxis dataKey="date" tickFormatter={shorten} minTickGap={26} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: 'var(--muted)' }} />
                   <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: 'var(--muted)' }} />
-                  <Area type="monotone" dataKey="actions" stroke="var(--ops-overview-tone)" strokeWidth={2.5} fill="var(--ops-overview-wash)" fillOpacity={0.65} isAnimationActive={false} />
+                  <Area type="monotone" dataKey="actions" stroke="var(--accent)" strokeWidth={2.5} fill="var(--ops-accent-soft)" fillOpacity={0.65} isAnimationActive={false} />
                 </AreaChart>
               </ResponsiveContainer>
             </figure> : <Empty title="No activity in this period">Activity appears as customers use BurnRate.</Empty>}
           </DashboardCard>}
-          {can('activity') && <DashboardCard title="Onboarding funnel" tone="purple" subtitle={`Events in ${data.days} days`}
+          {can('activity') && <DashboardCard title="Onboarding funnel" subtitle={`Events in ${data.days} days`}
             route="activity" action="View events">
             <Stack as="ol" gap={3} className="ops-funnel ops-dashboard-funnel">
               {data.flow.map(({ label, value }) => <li key={label}>
@@ -153,7 +153,7 @@ export default function Overview({ staff }) {
               </li>)}
             </Stack>
           </DashboardCard>}
-          {followUpRoute && <DashboardCard title="Needs attention" tone="coral" route={followUpRoute} action="Review follow-up">
+          {followUpRoute && <DashboardCard title="Needs attention" route={followUpRoute} action="Review follow-up">
             {followUp.length ? <ul className="ops-dashboard-rows">
               {followUp.map(([label, route]) => <li key={label}>
                 <Stack as="a" direction="horizontal" justify="between" align="center" gap={3} href={adminPath(route)}>
@@ -163,7 +163,7 @@ export default function Overview({ staff }) {
             </ul> : <Empty title="No outstanding follow-up" />}
           </DashboardCard>}
           {can('incidents') && <IncidentSummary alerts={data.alerts} total={data.openErrors} />}
-          {can('billing') && <DashboardCard title="Recurring revenue" tone="green" subtitle="Active mandate-backed contracts, before GST"
+          {can('billing') && <DashboardCard title="Recurring revenue" subtitle="Active mandate-backed contracts, before GST"
             route="subscriptions" action="View subscriptions">
             <Figures rows={[
               ['Monthly recurring revenue', cash(site.mrr), 'subscriptions'],
@@ -172,13 +172,13 @@ export default function Overview({ staff }) {
               ['Cancellations in period', number(site.cancellations), 'subscriptions?status=cancelled'],
             ]} />
           </DashboardCard>}
-          {can('promotions') && <DashboardCard title="Promotions" tone="purple" route="promotions" action="Open campaigns">
+          {can('promotions') && <DashboardCard title="Promotions" route="promotions" action="Open campaigns">
             <Figures rows={[
               ['Live promotions', number(site.livePromos), 'promotions'],
               ['Paid redemptions in period', number(site.redemptions), 'promotions'],
             ]} />
           </DashboardCard>}
-          {can('website') && <DashboardCard title="Website publishing" tone="teal" subtitle={site.scheduled ? `Next publication scheduled for ${time(site.scheduled)}` : undefined}
+          {can('website') && <DashboardCard title="Website publishing" subtitle={site.scheduled ? `Next publication scheduled for ${time(site.scheduled)}` : undefined}
             route="website" action="Open pages">
             <Figures rows={[
               ['Published pages', number(site.publishedPages), 'website'],
@@ -186,7 +186,7 @@ export default function Overview({ staff }) {
               ['Active announcements', number(site.announcements), 'announcements'],
             ]} />
           </DashboardCard>}
-          {can('audit') && <DashboardCard title="Recent admin activity" tone="blue" route="audit" action="Open audit log">
+          {can('audit') && <DashboardCard title="Recent admin activity" route="audit" action="Open audit log">
             {site.audit.length ? <Figures rows={site.audit.map((item) => [`${auditLabel(item.action)} · ${item.actor}`, time(item.at), 'audit', item._id])} /> : <Empty title="No admin activity recorded" />}
           </DashboardCard>}
         </Grid>

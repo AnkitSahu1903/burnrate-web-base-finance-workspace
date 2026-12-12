@@ -532,19 +532,6 @@
 @keyframes ops-orbit { to { transform: rotate(1turn); } }
 @keyframes ops-bar-in { from { transform: scaleX(0); } }
 
-/* Accent colors pair related overview metrics and cards. */
-.ops-dashboard-body :is([data-overview-tone='blue'], .ops-overview-blue) { --ops-overview-tone: var(--color-data-categorical-blue); }
-.ops-dashboard-body :is([data-overview-tone='purple'], .ops-overview-purple) { --ops-overview-tone: var(--color-data-categorical-purple); }
-.ops-dashboard-body :is([data-overview-tone='green'], .ops-overview-green) { --ops-overview-tone: var(--color-data-categorical-green); }
-.ops-dashboard-body :is([data-overview-tone='teal'], .ops-overview-teal) { --ops-overview-tone: var(--color-data-categorical-teal); }
-.ops-dashboard-body :is([data-overview-tone='coral'], .ops-overview-coral) { --ops-overview-tone: var(--color-data-categorical-orange); }
-.ops-dashboard-body :is(.metric-summary-item, .ops-dashboard-card) {
-  --ops-overview-wash: color-mix(in srgb, var(--ops-overview-tone, var(--accent)) 13%, var(--panel));
-}
-.ops-dashboard-card :is(.ops-panel-heading, .ops-incident-header) { background: var(--ops-overview-wash); }
-.ops-dashboard-card .ops-bar i { background: var(--ops-overview-tone, var(--accent)); }
-.ops-dashboard-card .ops-dashboard-card-link svg { color: var(--ops-overview-tone, var(--accent)); }
-
 /* Both overview grids reflow without hiding cards. Detail cards share a row height. */
 .ops-dashboard-body > .metric-summary-grid[data-layout='cards'] {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
@@ -553,8 +540,7 @@
 .ops-dashboard-body .metric-summary-grid[data-layout='cards'] > .metric-summary-item {
   position: relative;
   padding: var(--spacing-4);
-  background: linear-gradient(145deg, var(--ops-overview-wash), var(--panel) 90%);
-  border-block-start: var(--spacing-0-5) solid var(--ops-overview-tone, var(--accent));
+  background: var(--panel);
 }
 .ops-dashboard-body .metric-summary-item dt a {
   display: flex;
@@ -562,7 +548,7 @@
   gap: var(--spacing-2);
   text-decoration: none;
 }
-.ops-dashboard-body .metric-summary-item dt a svg { flex: none; color: var(--ops-overview-tone, var(--accent)); }
+.ops-dashboard-body .metric-summary-item dt a svg { flex: none; }
 .ops-dashboard-card { position: relative; isolation: isolate; min-inline-size: 0; }
 .ops-dashboard-card-link {
   display: inline-flex;
