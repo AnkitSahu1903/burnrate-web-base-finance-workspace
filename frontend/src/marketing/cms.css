@@ -44,9 +44,7 @@
   .cms-legal-art-end { inset-block-start: 23rem; inset-inline-start: calc(100% + var(--spacing-6)); }
   .cms-legal-art .landing-faq-orbits { margin: 0; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .cms-site:not(.cms-motion-off) .cms-legal-art { --landing-play-state: running; }
-}
+.cms-legal-art :is(.landing-orbit, .landing-faq-orbit-icon) { animation: none; }
 .cms-legal-prose section { padding-block-end: var(--spacing-4); border-bottom: var(--border-width) solid var(--cms-border); }
 .cms-legal-prose h2 { font-family: var(--heading); scroll-margin-top: 8rem; }
 .cms-legal-prose p { margin: 0; font: inherit; }
