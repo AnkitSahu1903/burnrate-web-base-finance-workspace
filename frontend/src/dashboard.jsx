@@ -1,5 +1,6 @@
 import { ArrowDownUp, ArrowRight, ChartNoAxesCombined, ChartPie, Hourglass, Plus, ReceiptText, SlidersHorizontal } from 'lucide-react';
-import { useSyncExternalStore } from 'react';
+import { useId, useMemo } from 'react';
+import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
@@ -15,26 +16,17 @@ import { Ledger, TransactionBreakdown } from './transactions.jsx';
 
 const scenarioLabels = { 15: 'Operating costs +15%', 0: 'Current operating costs', '-15': 'Operating costs −15%' };
 const ledgerLink = (type) => `#transactions=type%3D${type}`;
-const motionPreference = window.matchMedia('(prefers-reduced-motion: no-preference)');
-
-function subscribeToMotion(callback) {
-  motionPreference.addEventListener('change', callback);
-  return () => motionPreference.removeEventListener('change', callback);
-}
-
-function useChartMotion() {
-  return useSyncExternalStore(subscribeToMotion, () => motionPreference.matches);
-}
-
 function ChartTooltip({ active, payload, label, currency }) {
   if (!active || !payload?.length) return null;
   return <div className="chart-tooltip"><strong>{label}</strong>{payload.map((entry) => <div key={entry.dataKey}><i style={{ background: entry.color }} />{entry.name}<b>{money(entry.value, currency)}</b></div>)}</div>;
 }
 
 export function Trends({ trend, currency, range, onRangeChange, quarterly = false, fiscalMonths = 12, embedded = false, sectionRef }) {
-  const animate = useChartMotion();
-  const rows = quarterly ? trend : trend.map((row) => ({ ...row, label: dateLabel(row.month, { month: 'short' }) }));
-  const axis = { fill: '#65647b', fontSize: 11 };
+  const chartId = useId();
+  const rows = useMemo(() => quarterly ? trend : trend.map((row) => ({
+    ...row, label: dateLabel(row.month, { month: 'short' }),
+  })), [quarterly, trend]);
+  const axis = { fill: 'var(--muted)', fontSize: 11 };
   const shorter = quarterly ? [[1, 'This quarter'], [2, '2 quarters']] : [[3, '3 months'], [6, '6 months']];
   const ranges = shorter.filter(([count]) => count < (quarterly ? Math.ceil(fiscalMonths / 3) : fiscalMonths));
   ranges.push([quarterly ? 4 : 12, 'Fiscal year']);
@@ -51,15 +43,15 @@ export function Trends({ trend, currency, range, onRangeChange, quarterly = fals
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={rows} margin={{ top: 8, left: -10, right: 12, bottom: 0 }}>
           <defs>
-            <linearGradient id="spend-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--chart-expense)" stopOpacity={0.23} /><stop offset="100%" stopColor="var(--chart-expense)" stopOpacity={0.02} /></linearGradient>
-            <linearGradient id="income-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--chart-income)" stopOpacity={0.16} /><stop offset="100%" stopColor="var(--chart-income)" stopOpacity={0.015} /></linearGradient>
+            <linearGradient id={`${chartId}-spend`} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--chart-expense)" stopOpacity={0.23} /><stop offset="100%" stopColor="var(--chart-expense)" stopOpacity={0.02} /></linearGradient>
+            <linearGradient id={`${chartId}-income`} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--chart-income)" stopOpacity={0.16} /><stop offset="100%" stopColor="var(--chart-income)" stopOpacity={0.015} /></linearGradient>
           </defs>
           <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 5" />
           <XAxis dataKey="label" axisLine={false} tickLine={false} tick={axis} tickMargin={11} />
           <YAxis tickFormatter={(value) => shortMoney(value, currency)} axisLine={false} tickLine={false} tick={axis} width={currency === 'INR' ? 61 : 78} />
           <Tooltip content={<ChartTooltip currency={currency} />} />
-          <Area type="monotone" dataKey="expense" name="Expenses" stroke="var(--chart-expense)" strokeWidth={3} fill="url(#spend-fill)" dot={rows.length === 1} isAnimationActive={animate} animationBegin={0} animationDuration={600} />
-          <Area type="monotone" dataKey="income" name="Income" stroke="var(--chart-income)" strokeWidth={2.5} fill="url(#income-fill)" dot={rows.length === 1} isAnimationActive={animate} animationBegin={80} animationDuration={600} />
+          <Area type="monotone" dataKey="expense" name="Expenses" stroke="var(--chart-expense)" strokeWidth={3} fill={`url(#${chartId}-spend)`} dot={rows.length === 1} isAnimationActive={false} />
+          <Area type="monotone" dataKey="income" name="Income" stroke="var(--chart-income)" strokeWidth={2.5} fill={`url(#${chartId}-income)`} dot={rows.length === 1} isAnimationActive={false} />
         </AreaChart>
       </ResponsiveContainer>
     </div>
@@ -67,20 +59,19 @@ export function Trends({ trend, currency, range, onRangeChange, quarterly = fals
 }
 
 export function Categories({ values, total, period = 'This month', currency, bar = false, controls, embedded = false, sectionRef }) {
-  const animate = useChartMotion();
   return <section ref={sectionRef} className={embedded ? 'overview-chart-body' : 'panel category-panel'}>
     {!embedded && <header className="panel-heading trend-heading"><section><h2>Spend by category</h2><p>{period}</p></section>
       {controls}</header>}
     {values.length === 0 ? <Empty title="No operating expenses in this period" /> : <>
       {bar ? <div className="trend-chart" role="img" aria-label={period + ' expenses by category'}><ResponsiveContainer width="100%" height="100%"><BarChart data={values} margin={{ top: 8, left: -10, right: 10, bottom: 0 }}>
         <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 5" />
-        <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#65647b', fontSize: 10 }} />
-        <YAxis tickFormatter={(value) => shortMoney(value, currency)} axisLine={false} tickLine={false} tick={{ fill: '#65647b', fontSize: 11 }} width={currency === 'INR' ? 61 : 78} />
+        <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 10 }} />
+        <YAxis tickFormatter={(value) => shortMoney(value, currency)} axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 11 }} width={currency === 'INR' ? 61 : 78} />
         <Tooltip content={<ChartTooltip currency={currency} />} />
-        <Bar dataKey="cents" name="Expenses" radius={[5, 5, 0, 0]} isAnimationActive={animate} animationBegin={0} animationDuration={550}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Bar>
+        <Bar dataKey="cents" name="Expenses" radius={[5, 5, 0, 0]} isAnimationActive={false}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Bar>
       </BarChart></ResponsiveContainer></div> : <div className="donut" role="img" aria-label={`${period} expenses ${money(total, currency)}`}>
         <ResponsiveContainer width="100%" height="100%"><PieChart>
-          <Pie data={values} dataKey="cents" nameKey="name" innerRadius={embedded ? '67%' : 54} outerRadius={embedded ? '95%' : 75} paddingAngle={3} cornerRadius={4} stroke="none" startAngle={90} endAngle={-270} isAnimationActive={animate} animationBegin={0} animationDuration={650}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Pie>
+          <Pie data={values} dataKey="cents" nameKey="name" innerRadius={embedded ? '67%' : 54} outerRadius={embedded ? '95%' : 75} paddingAngle={3} cornerRadius={4} stroke="none" startAngle={90} endAngle={-270} isAnimationActive={false}>{values.map((item) => <Cell key={item.name} fill={item.color} />)}</Pie>
           <Tooltip formatter={(value) => money(value, currency)} />
         </PieChart></ResponsiveContainer>
         <div className="donut-text"><span>Total spend</span><strong>{shortMoney(total, currency)}</strong></div>
@@ -134,6 +125,29 @@ function OverviewRunway({ forecast, currency, fiscalLabel }) {
   </section>;
 }
 
+function OverviewLoading({ canAnalyze }) {
+  return <section className="overview-content" role="status" aria-busy="true" aria-label="Loading financial overview">
+    <section className="overview-snapshot" aria-hidden="true">
+      <header className="snapshot-heading"><h2>Financial snapshot</h2></header>
+      <Stack className="panel overview-loading-runway" padding={5} gap={2}>
+        <Skeleton width="9rem" height="var(--spacing-4)" />
+        <Skeleton width="12rem" height="var(--spacing-8)" />
+      </Stack>
+      <section className="metric-summary-grid" data-layout="cards">
+        {['cash', 'cash-flow', 'income', 'expenses'].map((metric) =>
+          <Stack key={metric} className="metric-summary-item" gap={2}>
+            <Skeleton width="75%" height="var(--spacing-3)" />
+            <Skeleton width="55%" height="var(--spacing-6)" />
+          </Stack>)}
+      </section>
+    </section>
+    <section className="overview-performance" aria-hidden="true">
+      {canAnalyze && <Stack className="panel overview-loading-chart" padding={5}><Skeleton height="100%" /></Stack>}
+      <Stack className="panel overview-loading-chart" padding={5}><Skeleton height="100%" /></Stack>
+    </section>
+  </section>;
+}
+
 function DashboardSnapshot({ stats, currency, canPlan }) {
   const { cash, fiscalYear, fiscalTotals, forecast } = stats;
   const fiscalLabel = fiscalYearLabel(fiscalYear.year);
@@ -171,7 +185,7 @@ export function Dashboard({ stats, company, canEdit, open, edit, features, refre
       {canEdit && <Button label="Add transaction" variant="primary" icon={<Plus size={16} aria-hidden="true" />} onClick={() => open({ kind: 'entry' })} />}
     </PageTitle>
     {error ? <section className="panel panel-padding"><ErrorBox>{error}</ErrorBox><Button label="Retry overview" onClick={retry} /></section> :
-      !stats ? <section className="panel panel-padding" role="status"><Empty title="Loading financial overview…" /></section> :
+      !stats ? <OverviewLoading canAnalyze={canAnalyze} /> :
       <section className="overview-content" aria-label="Financial overview" aria-busy={refreshing}>
         <DashboardSnapshot {...{ stats, currency }} canPlan={canAnalyze} />
         <section className="overview-performance" aria-label="Fiscal year charts">

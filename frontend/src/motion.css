@@ -1,87 +1,55 @@
 @media (prefers-reduced-motion: no-preference) {
-  .profile-hero::before { animation: profile-orbit 9s ease-in-out infinite alternate; }
   .profile-section { animation: profile-enter 340ms var(--ease-out) both; }
   .profile-section:nth-child(3) { animation-delay: 65ms; }
   .profile-section:nth-child(4) { animation-delay: 130ms; }
-  @keyframes profile-orbit { to { transform: translate(-18px, 10px) scale(1.1); } }
   @keyframes profile-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
   :root {
     --ease-out: cubic-bezier(.22, 1, .36, 1);
   }
 
-  .auth-layout { --auth-motion-cycle: 6s; }
-  .auth-intro::before { animation: reveal-light 8s ease-in-out infinite alternate; }
-  .auth-intro::after { animation: drift-grid 15s ease-in-out infinite alternate; }
   .auth-intro > a { animation: enter 420ms var(--ease-out) backwards; }
   .auth-intro-copy > h2 { animation: enter 500ms 45ms var(--ease-out) backwards; }
   .auth-intro-copy > p { animation: enter 500ms 100ms var(--ease-out) backwards; }
   .auth-preview { animation: enter 560ms 140ms var(--ease-out) backwards; }
   .auth-preview-result { animation: enter 420ms 560ms var(--ease-out) backwards; }
-  .auth-equalizer i { animation: equalizer-beat 900ms var(--beat, 0ms) ease-in-out infinite alternate; }
-  .auth-equalizer i:nth-child(2) { --beat: -440ms; }
-  .auth-equalizer i:nth-child(3) { --beat: -700ms; }
-  .auth-equalizer i:nth-child(4) { --beat: -220ms; }
   .auth-preview-bars i {
     transform-origin: bottom;
     animation: grow-up 760ms calc(190ms + 65ms * var(--point)) var(--ease-out) backwards;
   }
-  .auth-preview-bars i::after { animation: sweep-bar 4.2s calc(720ms + 170ms * var(--point) + var(--series-delay, 0ms)) ease-in-out infinite; }
-  .auth-preview-bars .preview-income { --series-delay: 110ms; animation-delay: calc(250ms + 65ms * var(--point)); }
+  .auth-preview-bars .preview-income { animation-delay: calc(250ms + 65ms * var(--point)); }
   .auth-features li { animation: enter 380ms calc(240ms + var(--stagger, 0ms)) var(--ease-out) backwards; }
-  .auth-features li:nth-child(2) { --stagger: 55ms; --feature-phase: -4s; }
-  .auth-features li:nth-child(3) { --stagger: 110ms; --feature-phase: -2s; }
-  .auth-features li::after { animation: feature-glow var(--auth-motion-cycle) var(--feature-phase, 0s) ease-in-out infinite; }
-  .auth-feature-icon svg { animation: float-feature var(--auth-motion-cycle) var(--feature-phase, 0s) ease-in-out infinite; }
+  .auth-features li:nth-child(2) { --stagger: 55ms; }
+  .auth-features li:nth-child(3) { --stagger: 110ms; }
   .auth-card { animation: appear 400ms var(--ease-out); }
-  .auth-orbit { animation: orbit 24s linear infinite; }
-  .auth-orbit-mint { animation: orbit 31s -11s linear infinite reverse; }
-  .auth-ambient-widget { animation: float-widget var(--auth-motion-cycle) ease-in-out infinite; }
-  .auth-ambient-allocation { animation-delay: -2.6s; }
-  .auth-allocation-ring { animation: orbit 18s linear infinite; }
-  .auth-trend-bars i { transform-origin: bottom; animation: breathe-bar 2.2s calc(-220ms * var(--bar-order)) ease-in-out infinite alternate; }
   .auth-social-option:active:not(:disabled) .auth-social-logo { transform: scale(.94); }
   .auth-social-option[aria-busy='true'] .auth-social-logo,
   .google-button[aria-busy='true'] svg { animation: press-google 190ms ease-out; }
 
-  .route-content { animation: appear 260ms var(--ease-out); }
-  .settings-section { animation: appear 220ms var(--ease-out); }
-  :is(.settings-tabs a[aria-current], .workspace-categories .astryx-tab[aria-selected='true']) .settings-tab-icon::after {
-    animation: orbit 780ms var(--ease-out);
-  }
-  .category-tile { animation: enter 320ms calc(var(--tile-index, 0) * 24ms) var(--ease-out) backwards; }
-  .page-title { animation: enter 340ms var(--ease-out); }
-  .runway-banner { animation: enter 480ms var(--ease-out); }
-  .metric, .scenario { animation: enter 470ms var(--stagger, 0ms) var(--ease-out) backwards; }
-  .metric:nth-child(2), .scenario:nth-child(2) { --stagger: 50ms; }
-  .metric:nth-child(3), .scenario:nth-child(3) { --stagger: 100ms; }
-  .metric:nth-child(4) { --stagger: 150ms; }
-  .scenario-track i, .threshold-fill {
+  .scenario-track i {
     transform-origin: left;
     animation: grow-right 720ms 130ms var(--ease-out) backwards;
     transition: width 420ms var(--ease-out), background-color 220ms ease;
   }
   .scenario-preview li:nth-child(2) i { animation-delay: 190ms; }
   .scenario-preview li:nth-child(3) i { animation-delay: 250ms; }
-  .threshold-marker { animation: appear 280ms 460ms ease backwards; transition: left 420ms var(--ease-out); }
+
   .profile-menu[open] .profile-popover, .toast { animation: enter 260ms var(--ease-out); }
   .mobile-overlay { animation: appear 180ms ease; }
   dialog[open] { animation: enter 260ms var(--ease-out); }
   dialog[open]::backdrop { animation: appear 200ms ease; }
   .notification i { animation: alert-pulse 750ms ease-in-out 2; }
 
-  .button, .icon-button, .nav-link, .workspace-card {
-    transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 180ms ease, transform 230ms var(--ease-out);
+  .button, .icon-button {
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 160ms var(--ease-out);
   }
-  .nav-link svg, .forward-icon, .text-link svg, .runway-button svg { transition: transform 220ms var(--ease-out); }
+  .forward-icon, .text-link svg, .runway-button svg { transition: transform 220ms var(--ease-out); }
   input:not([type='checkbox']), select, textarea { transition: border-color 180ms ease, box-shadow 180ms ease; }
   .auth-card input:focus, .auth-card select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px #5b44c41a; }
   .button:active:not(:disabled) { transform: scale(.98); }
 
-  @media (hover: hover) {
+  @media (hover: hover) and (pointer: fine) {
     .button.primary:hover:not(:disabled) { box-shadow: 0 6px 15px #5b44c438; }
     .button:hover:not(:disabled) .forward-icon, .text-link:hover svg, .runway-button:hover svg { transform: translateX(3px); }
-    .nav-link:hover svg { transform: translateX(2px); }
-    .workspace-card:hover { transform: translateY(-1px); }
   }
 
   @keyframes enter {
@@ -108,46 +76,6 @@
   @keyframes grow-right {
     from { transform: scaleX(0); }
     to { transform: scaleX(1); }
-  }
-
-  @keyframes reveal-light {
-    from { opacity: .57; }
-    to { opacity: 1; }
-  }
-
-  @keyframes drift-grid {
-    from { transform: translate3d(-9px, -9px, 0); }
-    to { transform: translate3d(9px, 9px, 0); }
-  }
-
-  @keyframes orbit { to { transform: rotate(1turn); } }
-
-  @keyframes float-widget { 50% { transform: translateY(-7px); } }
-
-  @keyframes breathe-bar {
-    from { transform: scaleY(.72); }
-    to { transform: scaleY(1); }
-  }
-
-  @keyframes equalizer-beat {
-    from { transform: scaleY(.36); }
-    to { transform: scaleY(1); }
-  }
-
-  @keyframes sweep-bar {
-    0% { opacity: 0; transform: translateY(60%); }
-    14% { opacity: .8; }
-    34%, 100% { opacity: 0; transform: translateY(-65%); }
-  }
-
-  @keyframes feature-glow {
-    0%, 52%, 100% { opacity: .25; }
-    26% { opacity: 1; }
-  }
-
-  @keyframes float-feature {
-    0%, 52%, 100% { transform: translateY(0); }
-    26% { transform: translateY(-2px); }
   }
 
   @keyframes alert-pulse {
