@@ -1,3 +1,4 @@
+import { Text } from '@astryxdesign/core/Text';
 import { ProductCatalogue } from './CmsContent.jsx';
 import { DesignText } from './VisualDesign.jsx';
 import { defaultWebsite } from '../../../shared/website.js';
@@ -25,9 +26,48 @@ const workspaceFeatures = [
   { Icon: Users, title: 'Manage team access', accent: 'and activity', description: 'Invite admins, finance members, and viewers with role-based permissions. See who added, edited, imported, or deleted a transaction in the activity log.' },
 ];
 const featureHighlights = [
-  { Icon: Bell, title: 'Get a heads-up', accent: 'when runway gets short', description: 'See when projected cash first falls below your target. Test a hiring plan or a late invoice in a saved scenario.' },
-  { Icon: FileSpreadsheet, title: 'Give your team', accent: 'the same numbers', description: 'Invite teammates with role-based access and export finance reports to PDF or Excel.' },
+  { Icon: Bell, Preview: RunwayAlertPreview, title: 'Get a heads-up', accent: 'when runway gets short', description: 'See when projected cash first falls below your target. Test a hiring plan or a late invoice in a saved scenario.' },
+  { Icon: FileSpreadsheet, Preview: TeamReportingPreview, title: 'Give your team', accent: 'the same numbers', description: 'Invite teammates with role-based access and export finance reports to PDF or Excel.' },
 ];
+
+function RunwayAlertPreview() {
+  const cashTarget = 40;
+  const projectedCash = [90, 65, 35, 15];
+  return (
+    <figure className="landing-feature-preview landing-runway-preview">
+      <figcaption>
+        <strong>Sample cash forecast</strong>
+        <Text type="supporting" color="secondary">Below target in month 3</Text>
+      </figcaption>
+      <figure className="landing-runway-plot" aria-hidden="true">
+        <i className="landing-runway-target" style={{ insetBlockEnd: `${cashTarget}%` }} />
+        {projectedCash.map((cash) => (
+          <i key={cash} className="landing-runway-bar" data-below-target={cash < cashTarget} style={{ blockSize: `${cash}%` }} />
+        ))}
+      </figure>
+      <ol className="landing-runway-months" aria-hidden="true">
+        {projectedCash.map((cash, index) => <li key={cash}>Month {index + 1}</li>)}
+      </ol>
+    </figure>
+  );
+}
+
+function TeamReportingPreview() {
+  return (
+    <ul className="landing-ledger landing-feature-preview landing-team-preview" aria-label="Team access and report export examples">
+      <li>
+        <Users size={18} aria-hidden="true" />
+        <strong>Team access</strong>
+        <Text type="supporting" color="secondary">Finance member</Text>
+      </li>
+      <li>
+        <FileSpreadsheet size={18} aria-hidden="true" />
+        <strong>Finance report</strong>
+        <Text type="supporting" color="secondary">PDF / Excel</Text>
+      </li>
+    </ul>
+  );
+}
 
 export function FeaturesPage({ overview = false, site = defaultWebsite, preview }) {
   const copy = site.content.features;
@@ -44,7 +84,7 @@ export function FeaturesPage({ overview = false, site = defaultWebsite, preview 
           </Title>
           <p>{overview ? defaultWebsite.content.features.description : <DesignText target="copy.features.description">{copy.description}</DesignText>}</p>
         </div>
-        <div className="landing-feature-grid">
+        <div className={overview ? 'landing-feature-grid landing-feature-grid-overview' : 'landing-feature-grid'}>
           <article className="landing-feature" id={overview ? undefined : 'expense-tracking'} data-reveal>
             <span className="landing-feature-icon"><ChartNoAxesCombined size={21} /></span>
             <CardTitle><DesignText target="text.features.spendingTitle">See where</DesignText> <DesignText target="text.features.spendingAccent" className="landing-heading-accent">your money goes</DesignText></CardTitle>
@@ -63,9 +103,13 @@ export function FeaturesPage({ overview = false, site = defaultWebsite, preview 
               <li><span><Wallet size={16} /></span><div>Client payment<small>Operating income</small></div><strong>{signedMoney(480_000)}</strong></li>
             </ul>
           </article>
-          {(overview ? featureHighlights : workspaceFeatures).map(({ id, Icon, title, accent, description }, index) => <article className="landing-feature landing-feature-compact" id={id} key={title} data-reveal>
+          {(overview ? featureHighlights : workspaceFeatures).map(({ id, Icon, Preview, title, accent, description }, index) => <article className={overview ? 'landing-feature landing-feature-highlight' : 'landing-feature landing-feature-highlight landing-feature-compact'} id={id} key={title} data-reveal>
             <span className="landing-feature-icon"><Icon size={21} /></span>
-            <div><CardTitle><DesignText target={`text.features.card${index}Title`}>{title}</DesignText> <DesignText target={`text.features.card${index}Accent`} className="landing-heading-accent">{accent}</DesignText></CardTitle><DesignText as="p" target={`text.features.card${index}Description`}>{description}</DesignText></div>
+            <header>
+              <CardTitle><DesignText target={`text.features.card${index}Title`}>{title}</DesignText> <DesignText target={`text.features.card${index}Accent`} className="landing-heading-accent">{accent}</DesignText></CardTitle>
+              <DesignText as="p" target={`text.features.card${index}Description`}>{description}</DesignText>
+            </header>
+            {Preview && <Preview />}
           </article>)}
         </div>
       </div>
