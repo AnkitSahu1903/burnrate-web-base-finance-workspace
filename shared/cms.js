@@ -8,16 +8,31 @@ export const homeSections = [
   ['faq', 'FAQ'], ['pricing', 'Pricing preview'], ['benefits', 'Highlights and testimonials'], ['signup', 'Final call to action'],
 ].map(([id, label]) => ({ id, label }));
 
-export const designElements = ['section', 'heading', 'text', 'button', 'image', 'divider', 'spacer'];
+export const designElements = ['section', 'heading', 'text', 'button', 'image', 'divider', 'spacer', 'tabs', 'table'];
+export const pageTemplates = [
+  { id: 'article', label: 'Article', description: 'Introduce the topic of this page.', body: 'Write your page content here.' },
+  { id: 'campaign', label: 'Campaign', description: 'Explain what visitors can do on this page.', body: 'Describe the offer and why it matters.', cta: 'Contact us', href: '/contact' },
+];
 export const designMotion = ['inherit', 'none', 'fade', 'rise', 'reveal'];
 export const designFonts = ['inherit', 'heading', 'body', 'Manrope', 'Inter', 'System', 'Georgia', 'Monospace'];
 export const brandingFonts = ['Manrope', 'Inter', 'System', 'Georgia', 'Monospace', 'Custom'];
 export const designAlign = ['inherit', 'start', 'center', 'end'];
-export const designSlots = [
-  { id: 'start', label: 'Top of page' },
-  ...homeSections.map(({ id, label }) => ({ id: `after-${id}`, label: `After ${label.toLowerCase()}` })),
-  { id: 'end', label: 'Bottom of page' },
-];
+export const pageRegions = {
+  features: [['feature-grid', 'Feature overview'], ['feature-catalogue', 'Feature catalogue'], ['feature-example', 'Net burn example']],
+  calculator: [['calculator', 'Calculator'], ['scenarios', 'Spending scenarios'], ['method', 'Calculation method']],
+  pricing: [['pricing-hero', 'Pricing introduction'], ['plans', 'Plan cards'], ['comparison', 'Plan comparison'], ['pricing-faq', 'Pricing FAQ']],
+  faq: [['faq', 'Questions and answers']],
+  contact: [['contact-hero', 'Contact heading'], ['contact-panel', 'Contact details and form']],
+};
+
+export function slotsForPage(page) {
+  const sections = page === 'home' ? homeSections.map(({ id, label }) => [id, label]) : pageRegions[page] ?? [];
+  return [
+    { id: 'start', label: 'Top of page' },
+    ...sections.map(([id, label]) => ({ id: `after-${id}`, label: `After ${label.toLowerCase()}` })),
+    { id: 'end', label: 'Bottom of page' },
+  ];
+}
 
 export const featureStatus = ['Available', 'Beta', 'Coming soon', 'Under development', 'Deprecated', 'Hidden'];
 export const productIcons = ['chart', 'wallet', 'file', 'team', 'lock', 'link', 'clock'];
@@ -40,7 +55,7 @@ export const legalKinds = ['Terms and Conditions', 'Privacy Policy', 'Cookie Pol
 export const defaultCms = {
   pages: publicPages.map(({ id, label }) => ({ id, title: label, indexed: true, sitemap: true, state: 'published' })),
   home: { sections: homeSections.map(({ id }) => ({ id, enabled: true })), cta: '/pricing', secondaryLabel: 'Calculate runway', secondaryHref: '/runway-calculator',
-    heroMedia: '', badge: 'Cash flow and runway for founders', variant: 'light', blocks: [] },
+    heroMedia: '', heroPlacement: 'side', badge: 'Cash flow and runway for founders', variant: 'light', blocks: [] },
   branding: { name: 'BurnRate', tagline: 'Track spending, understand your cash position, and plan your runway.',
     primary: '#60409c', accent: '#dfccff', background: '#f6f3ed', ink: '#21182b', dark: '#272146', border: '#d8cedb',
     radius: 12, spacing: 24, width: 1240, font: 'Georgia', bodyFont: 'Inter', theme: 'system', motion: true,
@@ -49,7 +64,7 @@ export const defaultCms = {
   navigation: {
     header: publicPages.slice(1).map(({ path, label }) => ({ label, href: path, enabled: true, children: [] })),
     footer: publicPages.slice(1).map(({ path, label }) => ({ label, href: path, enabled: true, children: [] })),
-    login: 'Sign in', signup: 'Sign up', sticky: true, footerTitle: 'Explore', copyright: 'BurnRate',
+    login: 'Sign in', signup: 'Sign up', sticky: true, footerTitle: 'Explore', footerLayout: 'columns', footerChart: true, copyright: 'BurnRate',
   },
   products: { categories: ['Financial management', 'Reporting and analytics', 'Integrations'], items: [] },
   announcements: [],

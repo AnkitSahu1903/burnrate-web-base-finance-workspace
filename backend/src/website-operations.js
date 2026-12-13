@@ -266,7 +266,17 @@ export async function serveAsset(req, res) {
     data = Buffer.isBuffer(saved.data) ? saved.data : Buffer.from(saved.data.buffer);
   }
   if (item.mime === 'application/pdf') res.attachment(item.filename);
-  res.type(item.mime).send(data);
+  res.type(item.mime);
+  if (item.mime === 'video/mp4') {
+    res.set('Accept-Ranges', 'bytes');
+    const range = req.range(data.length);
+    if (range === -1) return res.status(416).set('Content-Range', `bytes */${data.length}`).end();
+    if (!req.headers['if-range'] && range?.type === 'bytes' && range.length === 1) {
+      const [{ start, end }] = range;
+      return res.status(206).set('Content-Range', `bytes ${start}-${end}/${data.length}`).send(data.subarray(start, end + 1));
+    }
+  }
+  res.send(data);
 }
 
 export async function legalConsentState(req, res) {

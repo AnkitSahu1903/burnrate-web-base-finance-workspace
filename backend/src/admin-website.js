@@ -75,6 +75,10 @@ export async function saveWebsiteDraft(req, res, audit) {
   const types = new Map(assets.map(({ _id, mime }) => [String(_id), mime]));
   const { headingFontAsset, bodyFontAsset } = draft.cms.branding;
   if ([headingFontAsset, bodyFontAsset].some((id) => id && types.get(id) !== 'font/woff2')) throw new HttpError(400, 'Choose a WOFF2 asset for custom typography.');
+  const { heroMedia, heroVideo } = draft.cms.home;
+  if (heroMedia && !types.get(heroMedia)?.startsWith(heroVideo ? 'video/' : 'image/')) {
+    throw new HttpError(400, 'Choose a hero asset matching the selected media type.');
+  }
   if (draft.cms.design.blocks.some(({ image }) => image && !types.get(image)?.startsWith('image/'))) throw new HttpError(400, 'Choose an image asset for canvas elements.');
   if (Buffer.byteLength(JSON.stringify(draft)) > 650_000) throw new HttpError(413, 'This draft is too large to publish.');
 

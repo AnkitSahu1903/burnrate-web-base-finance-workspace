@@ -29,41 +29,41 @@ export function MarketingFooter({ hasSession, page, pages, signupHref, cms, lega
         <h2><DesignText target="copy.home.signupTitle">{site.content.home.signupTitle}</DesignText> <em><DesignText target="copy.home.signupAccent">{site.content.home.signupAccent}</DesignText></em></h2>
         <DesignText as="p" target="copy.home.signupDescription">{site.content.home.signupDescription}</DesignText>
       </div>
-      <a className="landing-button" href={signupHref}>Create your workspace</a>
+      <a className="landing-button" href={signupHref}><DesignText target="text.site.footer.create-your-workspace">Create your workspace</DesignText></a>
     </div>}
     <DesignSlot slot="after-signup" />
-    <div className="landing-wrap landing-footer-inner">
+    <div className="landing-wrap landing-footer-inner" data-footer-layout={cms.navigation.footerLayout} data-footer-chart={cms.navigation.footerChart !== false}>
       <div className="landing-footer-brand" data-reveal>
         <a href="/" className="landing-home" aria-label={`${cms.branding.name} home`}><SiteBrand branding={cms.branding} preview={preview} dark /></a>
-        <DesignText as="p" target="branding.tagline">{cms.branding.tagline}</DesignText>
+        <DesignText as="p" global target="branding.tagline">{cms.branding.tagline}</DesignText>
       </div>
       <nav className="landing-footer-nav" aria-label="Footer navigation" data-reveal>
-        <div><DesignText as="h2" target="navigation.footerTitle">{cms.navigation.footerTitle}</DesignText><ul>{pages.filter(({ enabled }) => enabled).map(({ href, label, children, index }, position) => <li key={position}><a {...mark(`nav.footer.${index}`, { inline: true })} href={href} aria-current={page?.path === href ? 'page' : undefined}>{label}</a>{children?.filter(({ enabled }) => enabled).map((item, child) => <a key={child} {...mark(`nav.footer.${index}.${item.index}`, { inline: true })} href={item.href}>{item.label}</a>)}</li>)}</ul></div>
+        <div><DesignText as="h2" global target="navigation.footerTitle">{cms.navigation.footerTitle}</DesignText><ul>{pages.filter(({ enabled }) => enabled).map(({ href, label, children, index }, position) => <li key={position}><a {...mark(`nav.footer.${index}`, { inline: true })} href={href} aria-current={page?.path === href ? 'page' : undefined}>{label}</a>{children?.filter(({ enabled }) => enabled).map((item, child) => <a key={child} {...mark(`nav.footer.${index}.${item.index}`, { inline: true })} href={item.href}>{item.label}</a>)}</li>)}</ul></div>
         <section>
-          <h2>Account</h2>
+          <h2><DesignText target="text.site.footer.account">Account</DesignText></h2>
           <ul>
             <li><a href={hasSession ? '/#overview' : '/#login'}>{hasSession ? 'Workspace' : cms.navigation.login}</a></li>
             {cms.technical.registration && <li><a href={signupHref}>{cms.navigation.signup}</a></li>}
           </ul>
         </section>
         <section>
-          <h2>Legal</h2>
+          <h2><DesignText target="text.site.footer.legal">Legal</DesignText></h2>
           <ul>
             {legalDocuments.map(({ id, title }) => <li key={id}>
               <a href={`/legal/${id}`} aria-current={page?.path === `/legal/${id}` ? 'page' : undefined}>{title}</a>
             </li>)}
             {!preview && cms.technical.analytics && <li>
-              <button type="button" className="landing-footer-preferences" onClick={showPreferences}>Cookie preferences</button>
+              <button type="button" className="landing-footer-preferences" onClick={showPreferences}><DesignText target="text.site.footer.cookie-preferences">Cookie preferences</DesignText></button>
             </li>}
           </ul>
         </section>
       </nav>
-      <figure className="landing-footer-chart" data-reveal>
-        <figcaption><span className="landing-footer-chart-icon"><ChartNoAxesCombined size={18} /></span><strong>Cash runway example</strong><small>Sample data</small></figcaption>
+      {cms.navigation.footerChart !== false && <figure className="landing-footer-chart" data-reveal {...mark('site.footer-chart', { global: true })}>
+        <figcaption><span className="landing-footer-chart-icon"><ChartNoAxesCombined size={18} /></span><strong><DesignText target="text.site.footer.cash-runway-example">Cash runway example</DesignText></strong><small><DesignText target="text.site.footer.sample-data">Sample data</DesignText></small></figcaption>
         <dl className="landing-footer-metrics">
-          <div><dt>Cash on hand</dt><dd>{shortMoney(sample.cash)}</dd></div>
-          <div><dt>Monthly net burn</dt><dd>{shortMoney(sampleForecast.net)}</dd></div>
-          <div><dt>Cash runway</dt><dd>{sampleForecast.months} <small>months</small></dd></div>
+          <div><dt><DesignText target="text.site.footer.cash-on-hand">Cash on hand</DesignText></dt><dd>{shortMoney(sample.cash)}</dd></div>
+          <div><dt><DesignText target="text.site.footer.monthly-net-burn">Monthly net burn</DesignText></dt><dd>{shortMoney(sampleForecast.net)}</dd></div>
+          <div><dt><DesignText target="text.site.footer.cash-runway">Cash runway</DesignText></dt><dd>{sampleForecast.months} <small><DesignText target="text.site.footer.months">months</DesignText></small></dd></div>
         </dl>
         <ol className="landing-footer-plot" role="list" aria-label="Projected cash balance">
           {checkpointMonths.map((month, index) => {
@@ -78,8 +78,8 @@ export function MarketingFooter({ hasSession, page, pages, signupHref, cms, lega
           })}
         </ol>
         <p className="sr-only">At the same monthly burn, the sample cash balance falls to zero in {sampleForecast.months} months.</p>
-      </figure>
+      </figure>}
     </div>
-    <div className="landing-wrap landing-footer-base" data-motion><small>© {new Date().getFullYear()} <DesignText target="navigation.copyright">{cms.navigation.copyright}</DesignText></small><a href="#landing-main" onClick={scrollToLandingTop}>Back to top</a></div>
+    <div className="landing-wrap landing-footer-base" data-motion><small>© {new Date().getFullYear()} <DesignText global target="navigation.copyright">{cms.navigation.copyright}</DesignText></small><a href="#landing-main" onClick={scrollToLandingTop}><DesignText target="text.site.footer.back-to-top">Back to top</DesignText></a></div>
   </footer>;
 }

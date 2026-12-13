@@ -133,3 +133,11 @@
   .site-editor-inspector { height: auto; border-inline-start: 0; border-block-start: 1px solid var(--line); }
   .site-editor-toolbar select { max-width: 160px; }
 }
+
+.site-editor-inspector-heading p { margin: 0; overflow-wrap: anywhere; }
+.site-editor-inspector-heading h2:focus-visible,
+.site-editor :is(.site-editor-layer, .site-editor-text-action, summary):focus-visible {
+  outline: thin solid var(--accent);
+  outline-offset: var(--spacing-1);
+}
+.site-editor-inspector .site-editor-layer { min-inline-size: 0; }

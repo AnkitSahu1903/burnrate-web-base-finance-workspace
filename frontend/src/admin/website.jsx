@@ -77,7 +77,7 @@ const modes = {
 
 function snapshot(data) {
   const value = data.draft ?? data.live;
-  return value.cms.design ? value : { ...value, cms: mergeCms(value.cms) };
+  return { ...value, cms: mergeCms(value.cms) };
 }
 
 function WebsiteEditor({ data, staff, page, mode, settings }) {

@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import { defaultCms } from '../../../shared/cms.js';
+import { assetUrl, defaultCms } from '../../../shared/cms.js';
 import { defaultWebsite, productSummary } from '../../../shared/website.js';
 import { CmsMedia, HomeHighlights } from './CmsContent.jsx';
 import { DesignSlot, DesignText, useDesign } from './VisualDesign.jsx';
@@ -17,14 +17,14 @@ function BurnRateOverview() {
     <div className="landing-wrap landing-feature-example-inner landing-burn-overview">
       <BurnInfographic />
       <div className="landing-burn-copy" data-reveal>
-        <p className="landing-kicker">Burn rate explained</p>
-        <h2 id="landing-burn-title">How fast are you <span className="landing-heading-accent">using cash?</span></h2>
-        <p>{productSummary}</p>
-        <p>Burn rate measures how much cash a business uses over time, usually in a month. It helps you understand how long your cash can support the business at its current pace.</p>
+        <p className="landing-kicker"><DesignText target="text.home.burn-rate-explained">Burn rate explained</DesignText></p>
+        <h2 id="landing-burn-title"><DesignText target="text.home.how-fast-are-you">How fast are you</DesignText> <span className="landing-heading-accent"><DesignText target="text.home.using-cash">using cash?</DesignText></span></h2>
+        <DesignText as="p" target="text.home.product-summary">{productSummary}</DesignText>
+        <p><DesignText target="text.home.burn-rate-measures-how-much-cash-a-business">Burn rate measures how much cash a business uses over time, usually in a month. It helps you understand how long your cash can support the business at its current pace.</DesignText></p>
         <dl className="landing-definitions">
-          <div data-reveal><dt><span><ReceiptText size={17} /></span>Gross burn</dt><dd>What you spend on operations each month.</dd></div>
-          <div data-reveal><dt><span><Flame size={17} /></span>Net burn</dt><dd>Operating expenses minus operating income, when spending exceeds income.</dd></div>
-          <div data-reveal><dt><span><Hourglass size={17} /></span>Cash runway</dt><dd>Cash on hand divided by monthly net burn. The result is an estimate in months.</dd></div>
+          <div data-reveal><dt><span><ReceiptText size={17} /></span><DesignText target="text.home.gross-burn">Gross burn</DesignText></dt><dd><DesignText target="text.home.what-you-spend-on-operations-each-month">What you spend on operations each month.</DesignText></dd></div>
+          <div data-reveal><dt><span><Flame size={17} /></span><DesignText target="text.home.net-burn-2">Net burn</DesignText></dt><dd><DesignText target="text.home.operating-expenses-minus-operating-income-w">Operating expenses minus operating income, when spending exceeds income.</DesignText></dd></div>
+          <div data-reveal><dt><span><Hourglass size={17} /></span><DesignText target="text.home.cash-runway-2">Cash runway</DesignText></dt><dd><DesignText target="text.home.cash-on-hand-divided-by-monthly-net-burn-th">Cash on hand divided by monthly net burn. The result is an estimate in months.</DesignText></dd></div>
         </dl>
       </div>
     </div>
@@ -35,9 +35,13 @@ export function HomePage({ signupHref, trialEnabled, site = defaultWebsite, rate
   const copy = site.content.home;
   const config = site.cms?.home ?? defaultCms.home;
   const { mark } = useDesign();
+  const background = config.heroMedia && config.heroPlacement === 'background' ? assetUrl(config.heroMedia, preview) : '';
   const sections = {
     hero: <section className={`landing-hero ${config.variant === 'dark' ? 'landing-dark' : ''}`} aria-labelledby="landing-hero-title">
-      <div className="landing-wrap landing-hero-inner">
+      {background && (config.heroVideo
+        ? <video className="cms-hero-backdrop" src={background} muted autoPlay loop playsInline aria-hidden="true" />
+        : <img className="cms-hero-backdrop" src={background} alt="" />)}
+      <div className={`landing-wrap landing-hero-inner ${background ? 'cms-hero-full' : ''}`}>
         <div className="landing-hero-copy">
           <DesignText as="p" className="landing-kicker" target="home.badge">{config.badge}</DesignText>
           <h1 id="landing-hero-title"><DesignText target="copy.home.title">{copy.title}</DesignText> <em><DesignText target="copy.home.accent">{copy.accent}</DesignText></em></h1>
@@ -47,7 +51,8 @@ export function HomePage({ signupHref, trialEnabled, site = defaultWebsite, rate
             {config.secondaryLabel && config.secondaryHref && <a className="landing-button landing-button-secondary" href={config.secondaryHref}><DesignText target="home.secondaryLabel">{config.secondaryLabel}</DesignText></a>}
           </div>
         </div>
-        {config.heroMedia ? <CmsMedia id={config.heroMedia} preview={preview} video={config.heroVideo} label="BurnRate product preview" /> : <RunwayShowcase />}
+        {!background && (config.heroMedia ? <CmsMedia id={config.heroMedia} preview={preview} video={config.heroVideo}
+          label={config.heroVideo ? config.heroVideoLabel || 'BurnRate product video' : config.heroAlt ?? 'BurnRate product preview'} /> : <RunwayShowcase />)}
       </div>
       <ul className="landing-wrap landing-capabilities" aria-label="Explore BurnRate capabilities">
         {[
@@ -55,7 +60,7 @@ export function HomePage({ signupHref, trialEnabled, site = defaultWebsite, rate
           [Wallet, 'Cash balances', '/features#cash-balances'],
           [Hourglass, 'Runway forecasting', '/runway-calculator'],
           [FileSpreadsheet, 'Finance reports', '/features#finance-reports'],
-        ].map(([Icon, label, href]) => <li key={label}><a href={href}><Icon size={18} aria-hidden="true" />{label}</a></li>)}
+        ].map(([Icon, label, href], index) => <li key={label}><a href={href}><Icon size={18} aria-hidden="true" /><DesignText target={`text.home.capability.${index}`}>{label}</DesignText></a></li>)}
       </ul>
     </section>,
     overview: <BurnRateOverview />,

@@ -7,7 +7,7 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Link } from '@astryxdesign/core/Link';
 import { Text } from '@astryxdesign/core/Text';
 import { Stack } from '@astryxdesign/core/Stack';
-import { DesignText, useDesign } from './VisualDesign.jsx';
+import { DesignText, useDesign, useDesignCopy } from './VisualDesign.jsx';
 import { assetUrl, inWindow, publicContactFields } from '../../../shared/cms.js';
 import { privacyPolicyId, termsAndConditionsId } from '../../../shared/legal.js';
 import { api } from '../api.js';
@@ -19,7 +19,7 @@ const icons = { chart: ChartNoAxesCombined, wallet: Wallet, file: FileText, team
 export function SiteBrand({ branding, preview, dark = false }) {
   const logo = (dark && branding.darkLogo) || branding.logo;
   if (logo) return <img className="cms-logo" src={assetUrl(logo, preview)} alt={branding.name} />;
-  return branding.name === 'BurnRate' ? <Brand /> : <strong className="cms-brand-name">{branding.name}</strong>;
+  return branding.name === 'BurnRate' ? <Brand /> : <DesignText as="strong" global className="cms-brand-name" target="branding.name">{branding.name}</DesignText>;
 }
 
 export function CmsMedia({ id, preview, video, label = '' }) {
@@ -32,7 +32,7 @@ export function ProductCatalogue({ items, preview }) {
   const { mark } = useDesign();
   const visible = items.filter(({ status }) => status !== 'Hidden');
   if (!visible.length) return null;
-  return <section className="landing-wrap cms-section"><h2>BurnRate feature catalogue</h2>
+  return <section className="landing-wrap cms-section" {...mark('region.feature-catalogue')}><DesignText as="h2" target="text.features.catalogueTitle">BurnRate feature catalogue</DesignText>
     <div className="cms-card-grid">{visible.map((item) => {
       const Icon = icons[item.icon] ?? FileText;
       return <article className="cms-card" key={item.id} {...mark(`product.${item.id}`)}><Icon size={20} aria-hidden="true" />
@@ -49,13 +49,14 @@ export function HomeHighlights({ items, preview }) {
   const { mark } = useDesign();
   const visible = items.filter(({ enabled }) => enabled);
   if (!visible.length) return null;
-  return <section className="landing-wrap cms-section"><h2>BurnRate highlights</h2><div className="cms-card-grid">
+  return <section className="landing-wrap cms-section"><h2><DesignText target="text.content.burnrate-highlights">BurnRate highlights</DesignText></h2><div className="cms-card-grid">
     {visible.map((item) => <article className="cms-card" key={item.id} {...mark(`highlight.${item.id}`)}><DesignText as="h3" target={`highlight.${item.id}.title`}>{item.title}</DesignText><DesignText as="p" target={`highlight.${item.id}.description`}>{item.description}</DesignText>
       <CmsMedia id={item.image} preview={preview} label="" /></article>)}
   </div></section>;
 }
 
 export function PublicDocument({ item, preview, hasSession, legal }) {
+  const { mark } = useDesign();
   const [status, setStatus] = useState(null);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -95,9 +96,11 @@ export function PublicDocument({ item, preview, hasSession, legal }) {
     </Stack>}
     <DesignText as="h1" className="landing-page-title" target="document.title">{item.title}</DesignText>
     {item.description && <DesignText as="p" className="cms-intro" target="document.description">{item.description}</DesignText>}
-    {legal && item.startsAt && <small>Effective {new Date(item.startsAt).toLocaleDateString()}</small>}
-    <CmsMedia id={item.image} preview={preview} label={item.title} />
-    <CmsMedia id={item.video} preview={preview} video label={item.title} />
+    {legal && item.startsAt && <small><DesignText target="text.content.effective">Effective</DesignText> {new Date(item.startsAt).toLocaleDateString()}</small>}
+    {(item.image || item.video) && <section {...mark('document.media', { label: 'Page media' })}>
+      <CmsMedia id={item.image} preview={preview} label={item.imageAlt ?? item.title} />
+      <CmsMedia id={item.video} preview={preview} video label={item.videoLabel || item.title} />
+    </section>}
     {sections ? <Stack className="cms-prose cms-legal-prose" gap={4}>
       {sections.map(({ id, heading, paragraphs }) => <Stack as="section" key={id} gap={2}>
         <Heading level={2} id={id} color="inherit">{heading}</Heading>
@@ -105,17 +108,17 @@ export function PublicDocument({ item, preview, hasSession, legal }) {
       </Stack>)}
     </Stack> : <DesignText as="div" className="cms-prose" target="document.body">{item.body}</DesignText>}
     {legal && <Stack className="cms-legal-links" direction="horizontal" gap={3} wrap="wrap">
-      <Link href="/contact" hasUnderline>Contact support</Link>
-      {item.id === termsAndConditionsId && <Link href={`/legal/${privacyPolicyId}`} hasUnderline>Read the Privacy Policy</Link>}
-      {item.id === privacyPolicyId && <Link href={`/legal/${termsAndConditionsId}`} hasUnderline>Read the Terms and Conditions</Link>}
+      <Link href="/contact" hasUnderline><DesignText target="text.content.contact-support">Contact support</DesignText></Link>
+      {item.id === termsAndConditionsId && <Link href={`/legal/${privacyPolicyId}`} hasUnderline><DesignText target="text.content.read-the-privacy-policy">Read the Privacy Policy</DesignText></Link>}
+      {item.id === privacyPolicyId && <Link href={`/legal/${termsAndConditionsId}`} hasUnderline><DesignText target="text.content.read-the-terms-and-conditions">Read the Terms and Conditions</DesignText></Link>}
     </Stack>}
     {item.cta && item.href && <a className="landing-button" href={item.href}><DesignText target="document.cta">{item.cta}</DesignText></a>}
-    {item.attachment && <a className="landing-button" href={assetUrl(item.attachment, preview)}>Download document</a>}
+    {item.attachment && <a className="landing-button" href={assetUrl(item.attachment, preview)}><DesignText target="text.content.download-document">Download document</DesignText></a>}
     {legal && item.acceptance && !preview && <div className="cms-legal-acceptance">
       {status ? <><p>{status.accepted ? 'You accepted this version.' : 'Review and accept this version.'}</p>
         <button className="landing-button" type="button" onClick={() => consent(!status.accepted)} disabled={busy}>
           {status.accepted ? 'Withdraw acceptance' : 'Accept this version'}
-        </button></> : !hasSession && <a className="landing-button" href="/#login">Sign in to record acceptance</a>}
+        </button></> : !hasSession && <a className="landing-button" href="/#login"><DesignText target="text.content.sign-in-to-record-acceptance">Sign in to record acceptance</DesignText></a>}
       {notice && <p role="status">{notice}</p>}
     </div>}
   </article>;
@@ -170,13 +173,16 @@ export function Announcements({ items, pageId, placement, preview, hasSession, r
     }
   }, [displayed, popupVisible, record]);
   const body = (item) => <>
-    <p>{item.message}</p>{item.promo && <strong>Use code {item.promo}</strong>}
+    <DesignText as="p" target={`announcement.${item.id}.message`}>{item.message}</DesignText>
+    {item.promo && <strong><DesignText target="text.content.use-code">Use code</DesignText> {item.promo}</strong>}
     <CmsMedia id={item.image} preview={preview} />
-    {item.cta && item.href && <a className="landing-button" href={item.href} onClick={() => record('cta', item.id)}>{item.cta}</a>}
+    {item.cta && item.href && <a className="landing-button" href={item.href} onClick={() => record('cta', item.id)}>
+      <DesignText target={`announcement.${item.id}.cta`}>{item.cta}</DesignText>
+    </a>}
   </>;
   return <>
     {[...displayed, ...(previewPopup ? [previewPopup] : [])].map((item) => <section className={`cms-announcement ${item.type === 'bar' ? 'cms-announcement-bar' : 'landing-wrap'}`} key={item.id} aria-label={item.title} {...mark(`announcement.${item.id}`)}>
-      <div><strong>{item.title}</strong>{body(item)}</div>
+      <Stack><DesignText as="strong" target={`announcement.${item.id}.title`}>{item.title}</DesignText>{body(item)}</Stack>
       {item.dismissible && <button className="icon-button" aria-label="Dismiss announcement" type="button" onClick={() => dismiss(item)}><X size={18} /></button>}
     </section>)}
     {popupVisible && <Modal title={popup.title} close={() => dismiss(popup)} className="cms-popup">{body(popup)}</Modal>}
@@ -185,6 +191,8 @@ export function Announcements({ items, pageId, placement, preview, hasSession, r
 
 export function PublicContactForm({ site, preview, record, planSubject }) {
   const config = site.cms.contact;
+  const { mark } = useDesign();
+  const [sendLabel, sendMark] = useDesignCopy('text.contact.send-enquiry', 'Send enquiry');
   const fieldId = useId();
   const requestKey = useRef(null);
   const submitButton = useRef(null);
@@ -210,31 +218,35 @@ export function PublicContactForm({ site, preview, record, planSubject }) {
     finally { setBusy(false); }
   }
   if (!config.enabled) return null;
-  return <section className="cms-contact" aria-labelledby="enquiry-title"><h2 id="enquiry-title">Send an enquiry</h2>
-    {config.instructions && <p>{config.instructions}</p>}
+  return <section className="cms-contact" aria-labelledby="enquiry-title" {...mark('region.enquiry-form', { label: 'Enquiry form' })}><h2 id="enquiry-title"><DesignText target="text.content.send-an-enquiry">Send an enquiry</DesignText></h2>
+    {config.instructions && <DesignText as="p" target="contact.instructions">{config.instructions}</DesignText>}
     <form className="cms-form" onSubmit={submit}>
       <FormLayout defaultOptionality="required">
         <Stack className="cms-form-grid">
           {publicContactFields(config.fields).map(({ key, label, placeholder }) => {
             const inputId = `${fieldId}-${key}`;
             const isMessage = key === 'message';
-            return <Field key={key} inputID={inputId} label={label} isRequired className={isMessage ? 'cms-wide' : undefined}>
+            return <section key={key} className={isMessage ? 'cms-wide' : undefined} {...mark(`contact-field.${key}`, { inline: true })}>
+              <Field inputID={inputId} label={label} isRequired>
               {isMessage ? <textarea id={inputId} rows={5} name={key} required maxLength={5000} placeholder={placeholder} /> :
                 <input id={inputId} name={key} type={key === 'email' ? 'email' : 'text'} autoComplete={key}
                   required maxLength={254} placeholder={placeholder} />}
-            </Field>;
+              </Field>
+            </section>;
           })}
         </Stack>
       </FormLayout>
       <input className="sr-only" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" />
       {error && <ErrorBox>{error}</ErrorBox>}
-      <Button variant="primary" size="lg" width="100%" type="submit" label={busy ? 'Sending…' : 'Send enquiry'} isLoading={busy}
-        icon={<Send aria-hidden="true" strokeWidth={1.75} />} ref={submitButton} />
+      <section {...sendMark}>
+        <Button variant="primary" size="lg" width="100%" type="submit" label={busy ? 'Sending…' : sendLabel} isLoading={busy}
+          icon={<Send aria-hidden="true" strokeWidth={1.75} />} ref={submitButton} />
+      </section>
     </form>
     {submission && <ContactSuccess message={submission.message} preview={preview} close={() => setSubmission(null)} returnFocusRef={submitButton} />}
     {(config.supportEmail || config.businessPhone || config.address || config.hours) && <Stack className="cms-contact-details">
-      {config.supportEmail && <p>Support · {config.supportEmail}</p>}{config.businessPhone && <p>{config.businessPhone}</p>}
-      {config.address && <p>{config.address}</p>}{config.hours && <p>{config.hours}</p>}
+      {config.supportEmail && <p><DesignText target="text.content.support">Support ·</DesignText> <DesignText target="contact.supportEmail">{config.supportEmail}</DesignText></p>}{config.businessPhone && <DesignText as="p" target="contact.businessPhone">{config.businessPhone}</DesignText>}
+      {config.address && <DesignText as="p" target="contact.address">{config.address}</DesignText>}{config.hours && <DesignText as="p" target="contact.hours">{config.hours}</DesignText>}
     </Stack>}
   </section>;
 }

@@ -31,7 +31,7 @@ export const marketingPages = [
 ];
 
 function usableLinks(links, cms) {
-  const allowed = (href) => !href.startsWith('/p/') || cms.pages.some((item) => publicPagePath(item) === href);
+  const allowed = (href) => !href.startsWith('/legal/') && (!href.startsWith('/p/') || cms.pages.some((item) => publicPagePath(item) === href));
   const disabled = new Set(marketingPages.filter((page) => !cms.pages.some(({ id }) => id === page.id)).map(({ path }) => path));
   return links.map((item, index) => ({
     ...item, index, children: item.children?.map((child, i) => ({ ...child, index: i })).filter(({ href }) => !disabled.has(href) && allowed(href)) ?? [],
@@ -47,7 +47,7 @@ export function MarketingLayout({ hasSession, page, signupHref = '/#register', t
   const site = useData(preview ? '/admin/website/preview' : '/website');
   const frame = useCanvasBridge(root, editing, Boolean(site.data));
   const value = frame?.draft ?? site.data ?? { ...defaultWebsite, cms: mergeCms() };
-  const cms = value.cms?.design ? value.cms : mergeCms(value.cms);
+  const cms = mergeCms(value.cms);
   const legalDocuments = preview ? cms.legal : withDefaultLegalDocuments(cms.legal);
   const path = page?.path ?? '/';
   const custom = page?.custom && cms.pages.find((item) => publicPagePath(item) === path);
@@ -129,8 +129,8 @@ export function MarketingLayout({ hasSession, page, signupHref = '/#register', t
       else if (link?.matches('.landing-button, .pricing-overview-link')) analytics.record('cta');
     }}>
     {typography.rules && <style>{typography.rules}</style>}
-    <a className="landing-skip" href="#landing-main">Skip to content</a>
-    {preview && !editing && <div className="cms-preview-note">Website draft preview</div>}
+    <a className="landing-skip" href="#landing-main"><DesignText target="text.site.layout.skip-to-content">Skip to content</DesignText></a>
+    {preview && !editing && <div className="cms-preview-note"><DesignText target="text.site.layout.website-draft-preview">Website draft preview</DesignText></div>}
     {banners && <Announcements items={cms.announcements} pageId={page?.id ?? 'home'} placement="top" preview={preview}
       hasSession={hasSession} returning={analytics.returning} record={analytics.record} />}
     <header {...region('site.header')} className={`landing-header ${cms.navigation.sticky ? '' : 'cms-header-static'}`} onKeyDown={(event) => {

@@ -1,3 +1,4 @@
+import { DesignText, useDesign } from './VisualDesign.jsx';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import './workflow.css';
 
@@ -35,6 +36,7 @@ function scrollProgress(section, list, marker, stacked) {
 }
 
 export function WorkflowTimeline() {
+  const { mark } = useDesign();
   const group = useId();
   const sectionRef = useRef(null);
   const listRef = useRef(null);
@@ -95,12 +97,12 @@ export function WorkflowTimeline() {
     selectStep(index, true);
   }
 
-  return <section className="landing-workflow" id="how-it-works" aria-labelledby="workflow-title" ref={sectionRef}>
+  return <section className="landing-workflow" id="how-it-works" aria-labelledby="workflow-title" {...mark('region.workflow', { label: 'How it works' })} ref={sectionRef}>
     <div className="landing-wrap">
       <header className="workflow-intro" data-reveal>
-        <p className="landing-kicker">How it works</p>
-        <h2 id="workflow-title">From bank statement to <span className="landing-heading-accent">cash decision.</span></h2>
-        <p>Four steps to see where your money went and what you can afford next.</p>
+        <p className="landing-kicker"><DesignText target="text.home.workflow.how-it-works">How it works</DesignText></p>
+        <h2 id="workflow-title"><DesignText target="text.home.workflow.from-bank-statement-to">From bank statement to</DesignText> <span className="landing-heading-accent"><DesignText target="text.home.workflow.cash-decision">cash decision.</DesignText></span></h2>
+        <p><DesignText target="text.home.workflow.four-steps-to-see-where-your-money-went-and">Four steps to see where your money went and what you can afford next.</DesignText></p>
       </header>
       <fieldset className="workflow-selector">
         <legend className="sr-only">Select a workflow step</legend>

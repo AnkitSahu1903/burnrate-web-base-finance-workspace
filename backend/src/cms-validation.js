@@ -1,4 +1,4 @@
-import { brandingFonts, defaultCms, designAlign, designElements, designFonts, designMotion, designSlots, featureStatus, homeSections, leadFields, legalKinds, mergeCms, productIcons, publicPages } from '../../shared/cms.js';
+import { brandingFonts, defaultCms, designAlign, designElements, designFonts, designMotion, slotsForPage, pageTemplates, featureStatus, homeSections, leadFields, legalKinds, mergeCms, productIcons, publicPages } from '../../shared/cms.js';
 import { HttpError, choice, emailAddress, string } from './validation.js';
 
 const bad = (message) => { throw new HttpError(400, message); };
@@ -81,9 +81,29 @@ function visualStyle(item = {}) {
     motion: choice(item.motion ?? 'inherit', designMotion, 'animation'),
     font: choice(item.font ?? 'inherit', designFonts, 'element font'),
     size: item.size == null ? null : integer(item.size, 12, 96),
+    opacity: item.opacity == null ? null : integer(item.opacity, 0, 100),
     spacing: item.spacing == null ? null : integer(item.spacing, 0, 120),
     color: item.color ? color(item.color) : '', background: item.background ? color(item.background) : '',
   };
+}
+
+function canvasTabs(items) {
+  const tabs = unique(list(items, 12, 'tabs').map((tab) => ({
+    id: identifier(tab.id), label: text(tab.label, 'Tab label', 65, true), body: text(tab.body, 'Tab content', 1800),
+  })), 'id', 'tab ID');
+  if (!tabs.length) bad('Add at least one tab.');
+  return tabs;
+}
+
+function canvasTable(item) {
+  const columns = list(item.columns, 8, 'table columns').map((column) => text(column, 'Column heading', 65, true));
+  if (!columns.length) bad('Add a column to the table.');
+  const rows = unique(list(item.rows, 30, 'table rows').map((row) => {
+    const cells = list(row.cells, columns.length, 'cells per row');
+    if (cells.length !== columns.length) bad('Each row must have a cell for every column.');
+    return { id: identifier(row.id), cells: cells.map((cell) => text(cell, 'Table cell', 240)) };
+  }), 'id', 'table row ID');
+  return { columns, rows };
 }
 
 function visualDesign(design, pages, legal) {
@@ -95,16 +115,18 @@ function visualDesign(design, pages, legal) {
       const pageId = page(item.page);
       return {
         id: identifier(item.id), page: pageId, type,
-        slot: choice(item.slot, (pageId === 'home' ? designSlots : designSlots.filter(({ id }) => ['start', 'end'].includes(id))).map(({ id }) => id), 'element placement'),
+        slot: choice(item.slot, slotsForPage(pageId).map(({ id }) => id), 'element placement'),
         text: text(item.text, 'Element text', 1800, ['heading', 'text', 'button', 'section'].includes(type)),
         description: text(item.description, 'Section description', 1800),
         href: safeLink(item.href, { required: type === 'button' }),
         image: asset(item.image), alt: text(item.alt, 'Image description', 220),
         variant: choice(item.variant ?? 'primary', ['primary', 'secondary', 'link'], 'button appearance'),
+        ...(type === 'tabs' && { tabs: canvasTabs(item.tabs) }),
+        ...(type === 'table' && canvasTable(item)),
         style: visualStyle(item.style),
       };
     }), 'id', 'element ID'),
-    styles: unique(list(design.styles, 200, 'canvas style overrides').map((item) => {
+    styles: unique(list(design.styles, 800, 'canvas style overrides').map((item) => {
       const pageId = choice(item.page, ['site', ...pageIds], 'style page');
       if (typeof item.target !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,179}$/.test(item.target)) bad('Choose a valid canvas element.');
       return { page: pageId, target: item.target, ...visualStyle(item),
@@ -125,10 +147,12 @@ export function cmsFields(input) {
     return {
       id, ...(builtin ? {} : { slug: identifier(page.slug, 'page slug') }), title: text(page.title, 'Page title', 140, true),
       description: text(page.description, 'Page description', 320), body: builtin ? '' : text(page.body, 'Page content', 12_000),
-      template: builtin ? 'existing' : choice(page.template ?? 'article', ['article', 'campaign'], 'page template'), state,
+      template: builtin ? 'existing' : choice(page.template ?? 'article', pageTemplates.map(({ id }) => id), 'page template'), state,
       ...span(page), indexed: page.indexed !== false, sitemap: page.sitemap !== false,
       metaTitle: text(page.metaTitle, 'Meta title', 100), metaDescription: text(page.metaDescription, 'Meta description', 250),
       canonical: safeLink(page.canonical), ogTitle: text(page.ogTitle, 'Social title', 120), ogDescription: text(page.ogDescription, 'Social description', 250),
+      imageAlt: page.imageAlt == null ? undefined : text(page.imageAlt, 'Header image alternative text', 220),
+      videoLabel: text(page.videoLabel, 'Header video label', 140),
       image: asset(page.image), video: asset(page.video), socialImage: asset(page.socialImage),
       cta: text(page.cta, 'Button label', 65), href: safeLink(page.href),
     };
@@ -178,7 +202,10 @@ export function cmsFields(input) {
 
   return { pages, legal, design: visualDesign(value.design, pages, legal),
     home: { sections, cta: safeLink(home.cta, { required: true }), secondaryLabel: text(home.secondaryLabel, 'Second button label', 65),
-      secondaryHref: safeLink(home.secondaryHref), heroMedia: asset(home.heroMedia), heroVideo: home.heroVideo === true, badge: text(home.badge, 'Hero announcement', 85),
+      secondaryHref: safeLink(home.secondaryHref), heroMedia: asset(home.heroMedia), heroVideo: home.heroVideo === true,
+      heroAlt: home.heroAlt == null ? undefined : text(home.heroAlt, 'Hero image alternative text', 220),
+      heroVideoLabel: text(home.heroVideoLabel, 'Hero video label', 140),
+      heroPlacement: choice(home.heroPlacement, ['side', 'background'], 'hero media placement'), badge: text(home.badge, 'Hero announcement', 85),
       variant: choice(home.variant, ['dark', 'light'], 'hero appearance'),
       blocks: unique(list(home.blocks, 24, 'homepage highlights').map((item) => ({
         id: identifier(item.id), type: choice(item.type, ['benefit', 'testimonial', 'partner', 'statistic', 'integration', 'security'], 'highlight type'),
@@ -194,6 +221,8 @@ export function cmsFields(input) {
     navigation: { header: navigationItems(navigation.header), footer: navigationItems(navigation.footer),
       login: text(navigation.login, 'Sign-in label', 40, true), signup: text(navigation.signup, 'Signup label', 40, true),
       sticky: navigation.sticky !== false, footerTitle: text(navigation.footerTitle, 'Footer heading', 85, true),
+      footerLayout: choice(navigation.footerLayout, ['columns', 'stacked'], 'footer layout'),
+      footerChart: navigation.footerChart !== false,
       copyright: text(navigation.copyright, 'Copyright name', 80, true) },
     products: { categories, items: unique(list(products.items, 70, 'public features').map((item) => ({
       id: identifier(item.id), title: text(item.title, 'Feature name', 100, true), description: text(item.description, 'Feature description', 480, true),

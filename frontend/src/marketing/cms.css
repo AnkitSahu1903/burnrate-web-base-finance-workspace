@@ -273,3 +273,12 @@
 @keyframes cms-design-fade { from { opacity: 0; } }
 @keyframes cms-design-rise { from { opacity: 0; translate: 0 16px; } }
 @keyframes cms-design-reveal { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+
+.cms-site [data-design-style~="opacity"] { opacity: var(--design-opacity); }
+.cms-hero-backdrop { position: absolute; inset: 0; z-index: -1; inline-size: 100%; block-size: 100%; object-fit: cover; opacity: .32; pointer-events: none; }
+.cms-site .cms-hero-full { grid-template-columns: minmax(0, 1fr); }
+@media (prefers-reduced-motion: reduce) {
+  video.cms-hero-backdrop { display: none; }
+}
+.cms-site .landing-footer-inner[data-footer-chart="false"] { grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
+.cms-site .landing-footer-inner[data-footer-layout="stacked"] { grid-template-columns: minmax(0, 1fr); }

@@ -1,3 +1,4 @@
+import { DesignText, useDesign } from './VisualDesign.jsx';
 import { ChartNoAxesCombined, Flame, Wallet } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { project } from '../../../shared/finance.js';
@@ -12,6 +13,7 @@ const scenarios = [
 const months = [0, 3, 6, 9, 12];
 
 export function RunwayShowcase() {
+  const { mark } = useDesign();
   const [active, setActive] = useState(0);
   const pointer = useRef(null);
   const [pan, setPan] = useState(0);
@@ -48,29 +50,29 @@ export function RunwayShowcase() {
     setActive((index) => (index + (x < 0 ? 1 : -1) + scenarios.length) % scenarios.length);
   }
 
-  return <div className="runway-showcase" data-scenario={active}>
+  return <div className="runway-showcase" {...mark('card.workspace-example', { label: 'Workspace example' })} data-scenario={active}>
     <div className="runway-showcase-stage" style={{ '--showcase-pan': pan + 'px' }} data-panning={pan !== 0 || undefined}
       onPointerDown={startSwipe} onPointerMove={moveSwipe} onPointerUp={endSwipe}
       onPointerCancel={cancelSwipe} onLostPointerCapture={cancelSwipe}>
       <div className="runway-showcase-halo" aria-hidden="true" />
       <div className="runway-showcase-slip runway-showcase-slip-ledger" aria-hidden="true">
-        <span><Wallet size={15} /> Cash on hand</span>
+        <span><Wallet size={15} /> <DesignText target="text.home.showcase.cash-on-hand">Cash on hand</DesignText></span>
         <strong>{shortMoney(sample.cash)}</strong>
         <div><i /><i /><i /><i /></div>
       </div>
       <div className="runway-showcase-slip runway-showcase-slip-burn" aria-hidden="true">
-        <span><Flame size={15} /> Monthly burn</span>
+        <span><Flame size={15} /> <DesignText target="text.home.showcase.monthly-burn">Monthly burn</DesignText></span>
         <strong>{shortMoney(forecast.net)}</strong>
         <div className="runway-showcase-mini">{cashFlow.map(([month, , expense]) => <i key={month} style={{ height: expense / 60 * 100 + '%' }} />)}</div>
       </div>
       <figure className="runway-showcase-card" id="runway-showcase-result">
-        <figcaption><ChartNoAxesCombined size={19} aria-hidden="true" /> Runway forecast <small>Sample data</small></figcaption>
+        <figcaption><ChartNoAxesCombined size={19} aria-hidden="true" /> <DesignText target="text.home.showcase.runway-forecast">Runway forecast</DesignText> <small><DesignText target="text.home.showcase.sample-data">Sample data</DesignText></small></figcaption>
         <div className="runway-showcase-result" role="status" aria-atomic="true">
           <strong key={active}>{runwayLabel(forecast)}</strong>
-          <span>{scenario.label} · {shortMoney(forecast.net)} net burn per month</span>
+          <span>{scenario.label} · {shortMoney(forecast.net)} <DesignText target="text.home.showcase.net-burn-per-month">net burn per month</DesignText></span>
         </div>
         <div className="runway-showcase-chart">
-          <p>Projected cash balance</p>
+          <p><DesignText target="text.home.showcase.projected-cash-balance">Projected cash balance</DesignText></p>
           <ol>{months.map((month, index) => {
             const balance = Math.max(0, sample.cash - forecast.net * month);
             return <li key={month}>
@@ -86,6 +88,6 @@ export function RunwayShowcase() {
       {scenarios.map(({ label }, index) => <button type="button" key={label} aria-pressed={index === active}
         aria-controls="runway-showcase-result" onClick={() => setActive(index)}>{label}</button>)}
     </div>
-    <p className="runway-showcase-hint">Drag or select a scenario to compare</p>
+    <p className="runway-showcase-hint"><DesignText target="text.home.showcase.drag-or-select-a-scenario-to-compare">Drag or select a scenario to compare</DesignText></p>
   </div>;
 }
