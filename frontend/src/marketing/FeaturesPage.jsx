@@ -2,7 +2,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { ProductCatalogue } from './CmsContent.jsx';
 import { DesignText } from './VisualDesign.jsx';
 import { defaultWebsite } from '../../../shared/website.js';
-import { Bell, ChartNoAxesCombined, FileSpreadsheet, ReceiptText, Users, Wallet } from 'lucide-react';
+import { ArrowDown, ArrowRight, Bell, ChartNoAxesCombined, Check, DoorOpen, FileSpreadsheet, FileText, ReceiptText, ShieldCheck, Users, Wallet } from 'lucide-react';
 import { shortMoney, signedMoney } from '../api.js';
 import { BurnInfographic, OrbitRings } from './MarketingGraphics.jsx';
 import { sample } from './sample.js';
@@ -20,15 +20,50 @@ const spendStops = spendMix.map(([, share, color]) => {
 }).join(', ');
 
 const workspaceFeatures = [
-  { id: 'cash-balances', Icon: Wallet, title: 'Reconcile your', accent: 'cash balance', description: 'Review overlapping statements, confirm a closing balance for each account, and see which disputed payments could change your estimated runway.' },
-  { Icon: Bell, title: 'Plan runway and', accent: 'get alerts', description: 'Schedule receipts and bills, see your projected cash over 13 weeks, and compare saved scenarios. Review weekly runway changes or set a low-runway alert.' },
-  { id: 'finance-reports', Icon: FileSpreadsheet, title: 'Export and share', accent: 'financial reports', description: 'Download PDF or Excel reports for one, two, or three months, or all records. Reports include operating totals, spending by category, and the matching transactions.' },
-  { Icon: Users, title: 'Manage team access', accent: 'and activity', description: 'Invite admins, finance members, and viewers with role-based permissions. See who added, edited, imported, or deleted a transaction in the activity log.' },
+  { id: 'cash-balances', Icon: Wallet, Preview: CashBalancePreview, title: 'Reconcile your', accent: 'cash balance', description: 'Review overlapping statements and confirm each account’s closing balance.' },
+  { Icon: Bell, Preview: RunwayAlertPreview, title: 'Plan runway and', accent: 'get alerts', description: 'Compare cash scenarios and get alerted when projected cash falls below your target.' },
+  { id: 'finance-reports', Icon: FileSpreadsheet, Preview: ReportPreview, title: 'Export and share', accent: 'financial reports', description: 'Share operating totals and transactions as PDF or Excel for the period you choose.' },
+  { Icon: Users, Preview: AccessPreview, title: 'Manage team access', accent: 'and activity', description: 'Assign roles and see who changed transactions in the activity log.' },
 ];
 const featureHighlights = [
   { Icon: Bell, Preview: RunwayAlertPreview, title: 'Get a heads-up', accent: 'when runway gets short', description: 'See when projected cash first falls below your target. Test a hiring plan or a late invoice in a saved scenario.' },
   { Icon: FileSpreadsheet, Preview: TeamReportingPreview, title: 'Give your team', accent: 'the same numbers', description: 'Invite teammates with role-based access and export finance reports to PDF or Excel.' },
 ];
+
+function CashBalancePreview() {
+  return (
+    <figure className="landing-feature-preview landing-cash-preview">
+      <figcaption>
+        <Text type="supporting" color="secondary">Sample closing balance</Text>
+        <strong>{shortMoney(sample.cash)}</strong>
+      </figcaption>
+      <ol aria-label="Reconciliation steps">
+        <li><FileText size={16} aria-hidden="true" /> Import <ArrowRight className="landing-cash-arrow" size={14} aria-hidden="true" /></li>
+        <li><ShieldCheck size={16} aria-hidden="true" /> Review <ArrowRight className="landing-cash-arrow" size={14} aria-hidden="true" /></li>
+        <li><Check size={16} aria-hidden="true" /> Confirm</li>
+      </ol>
+    </figure>
+  );
+}
+
+function ReportPreview() {
+  return (
+    <ul className="landing-feature-preview landing-report-preview" aria-label="Financial report export examples">
+      <li><FileText size={28} aria-hidden="true" /><strong>PDF report</strong><ArrowDown size={16} aria-hidden="true" /></li>
+      <li><FileSpreadsheet size={28} aria-hidden="true" /><strong>Excel workbook</strong><ArrowDown size={16} aria-hidden="true" /></li>
+    </ul>
+  );
+}
+
+function AccessPreview() {
+  return (
+    <ul className="landing-ledger landing-feature-preview landing-team-preview landing-access-preview" aria-label="Workspace role examples">
+      <li><ShieldCheck size={18} aria-hidden="true" /><strong>Admin</strong><Text type="supporting" color="secondary">Manage access</Text></li>
+      <li><Users size={18} aria-hidden="true" /><strong>Finance member</strong><Text type="supporting" color="secondary">Edit transactions</Text></li>
+      <li><DoorOpen size={18} aria-hidden="true" /><strong>Viewer</strong><Text type="supporting" color="secondary">View workspace</Text></li>
+    </ul>
+  );
+}
 
 function RunwayAlertPreview() {
   const cashTarget = 40;
@@ -84,7 +119,7 @@ export function FeaturesPage({ overview = false, site = defaultWebsite, preview 
           </Title>
           <p>{overview ? defaultWebsite.content.features.description : <DesignText target="copy.features.description">{copy.description}</DesignText>}</p>
         </div>
-        <div className={overview ? 'landing-feature-grid landing-feature-grid-overview' : 'landing-feature-grid'}>
+        <div className={overview ? 'landing-feature-grid' : 'landing-feature-grid landing-feature-grid-page'}>
           <article className="landing-feature" id={overview ? undefined : 'expense-tracking'} data-reveal>
             <span className="landing-feature-icon"><ChartNoAxesCombined size={21} /></span>
             <CardTitle><DesignText target="text.features.spendingTitle">See where</DesignText> <DesignText target="text.features.spendingAccent" className="landing-heading-accent">your money goes</DesignText></CardTitle>
@@ -94,7 +129,7 @@ export function FeaturesPage({ overview = false, site = defaultWebsite, preview 
               <figcaption><strong>Sample expense mix</strong><ul>{spendMix.map(([label, share, color]) => <li key={label}><i style={{ backgroundColor: color }} /><span>{label}</span><b>{share}%</b></li>)}</ul></figcaption>
             </figure>
           </article>
-          <article className="landing-feature landing-feature-ledger" data-reveal>
+          <article className="landing-feature landing-feature-ledger" data-reveal data-motion={!overview || undefined}>
             <span className="landing-feature-icon"><ReceiptText size={21} /></span>
             <CardTitle><DesignText target="text.features.ledgerTitle">Keep one</DesignText> <DesignText target="text.features.ledgerAccent" className="landing-heading-accent">company ledger</DesignText></CardTitle>
             <p>{overview ? 'Import bank statements, review possible duplicates, and confirm the closing balance. Track funding separately from operating burn.' : <DesignText target="text.features.ledgerDescription">Record income, expenses, and funding as they happen. Use the CSV template to import up to 1,000 entries per file and filter the ledger by date or category.</DesignText>}</p>
@@ -103,13 +138,13 @@ export function FeaturesPage({ overview = false, site = defaultWebsite, preview 
               <li><span><Wallet size={16} /></span><div>Client payment<small>Operating income</small></div><strong>{signedMoney(480_000)}</strong></li>
             </ul>
           </article>
-          {(overview ? featureHighlights : workspaceFeatures).map(({ id, Icon, Preview, title, accent, description }, index) => <article className={overview ? 'landing-feature landing-feature-highlight' : 'landing-feature landing-feature-highlight landing-feature-compact'} id={id} key={title} data-reveal>
+          {(overview ? featureHighlights : workspaceFeatures).map(({ id, Icon, Preview, title, accent, description }, index) => <article className="landing-feature landing-feature-highlight" id={id} key={title} data-reveal data-motion={!overview || undefined}>
             <span className="landing-feature-icon"><Icon size={21} /></span>
             <header>
               <CardTitle><DesignText target={`text.features.card${index}Title`}>{title}</DesignText> <DesignText target={`text.features.card${index}Accent`} className="landing-heading-accent">{accent}</DesignText></CardTitle>
               <DesignText as="p" target={`text.features.card${index}Description`}>{description}</DesignText>
             </header>
-            {Preview && <Preview />}
+            <Preview />
           </article>)}
         </div>
       </div>
