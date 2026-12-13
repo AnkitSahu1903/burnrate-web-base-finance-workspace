@@ -112,13 +112,13 @@ export function FeaturesPage({ overview = false, site = defaultWebsite, preview 
     <section className="landing-features landing-dark" aria-labelledby="landing-features-title">
       <div className="landing-feature-orbits" aria-hidden="true" data-motion><OrbitRings /></div>
       <div className="landing-wrap">
-        <div className="landing-section-heading" data-reveal>
+        <header className={overview ? 'landing-section-heading' : 'landing-section-heading landing-features-intro'} data-reveal={overview || undefined}>
           {overview ? <p className="landing-kicker">Inside BurnRate</p> : null}
           <Title className={overview ? undefined : 'landing-page-title'} id="landing-features-title">
             {overview ? 'From daily expenses to' : <DesignText target="copy.features.title">{copy.title}</DesignText>} <span className="landing-heading-accent">{overview ? 'your next decision' : <DesignText target="copy.features.accent">{copy.accent}</DesignText>}</span>
           </Title>
           <p>{overview ? defaultWebsite.content.features.description : <DesignText target="copy.features.description">{copy.description}</DesignText>}</p>
-        </div>
+        </header>
         <div className={overview ? 'landing-feature-grid' : 'landing-feature-grid landing-feature-grid-page'}>
           <article className="landing-feature" id={overview ? undefined : 'expense-tracking'} data-reveal>
             <span className="landing-feature-icon"><ChartNoAxesCombined size={21} /></span>
