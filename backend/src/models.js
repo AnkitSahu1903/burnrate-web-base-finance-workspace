@@ -73,6 +73,7 @@ const user = new Schema({
   role: { type: String, enum: ['admin', 'finance', 'viewer'], required: true },
   password: privateString,
   verified: { type: Boolean, default: false },
+  workspaceTourPending: Boolean,
   tokenHash: privateString,
   tokenExpires: Date,
   resetHash: { ...privateString, index: { sparse: true } },

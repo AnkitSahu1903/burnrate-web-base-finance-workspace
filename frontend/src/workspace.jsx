@@ -13,6 +13,7 @@ import { Profile } from './profile.jsx';
 import { EntryModal, ImportModal, TransactionBreakdown, Transactions } from './transactions.jsx';
 import { BankAccountModal, BankImportModal } from './bank-review.jsx';
 import { AccountTabs, Avatar, Brand, Empty, ErrorBox, Modal, PageTitle, useNavigationDrawer } from './ui.jsx';
+import { WorkspaceTour, workspaceTourSteps } from './workspace-tour.jsx';
 import { native } from './native.js';
 import { WorkspaceList, workspaceHref } from './workspaces.jsx';
 import './planning.css';
@@ -31,16 +32,24 @@ const workspacePages = {
 };
 
 const growthPages = ['analytics', 'runway', 'alerts', 'reports'];
+const tourIndexForRoute = (route) => workspaceTourSteps.findIndex((step, index) => index > 0 && step.route === route);
 
-function Navigation({ items, route, onNavigate, allowed, features }) {
+function Navigation({ items, route, onNavigate, allowed, features, tourRoute, selectTourRoute }) {
   return items.map((key) => {
     const { Icon, label, href, independent } = workspacePages[key];
     const locked = !independent && (!allowed || growthPages.includes(key) && !features.growth);
-    return <a href={href ?? `#${key}`} key={key} className={`nav-link ${route === key ? 'active' : ''}`} aria-current={route === key ? 'page' : undefined} onClick={onNavigate}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{locked && <LockKeyhole size={13} className="nav-lock" aria-label="Locked" />}</a>;
+    return <a href={href ?? `#${key}`} key={key} className={`nav-link ${route === key ? 'active' : ''}`} aria-current={route === key ? 'page' : undefined} data-tour-target={tourRoute === key || undefined}
+      aria-describedby={tourRoute === key ? 'workspace-tour-title' : undefined} onClick={(event) => {
+        if (tourRoute && !independent && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+          event.preventDefault();
+          selectTourRoute(key);
+        }
+        onNavigate();
+      }}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{locked && <LockKeyhole size={13} className="nav-lock" aria-label="Locked" />}</a>;
   });
 }
 
-function Sidebar({ company, route, mobile, setMobile, allowed, features, workspaces, addWorkspace, sidebarRef }) {
+function Sidebar({ company, route, mobile, setMobile, allowed, features, workspaces, addWorkspace, sidebarRef, tourRoute, selectTourRoute }) {
   const close = () => setMobile(false);
   return <>
     {mobile && <button type="button" className="mobile-overlay" onClick={close} aria-label="Close navigation" tabIndex={-1} />}
@@ -62,10 +71,10 @@ function Sidebar({ company, route, mobile, setMobile, allowed, features, workspa
         </a>}
       <nav aria-label="Workspace navigation">
         <p>Workspace</p>
-        <Navigation items={['overview', 'transactions', 'analytics', 'runway']} {...{ route, allowed, features }} onNavigate={close} />
+        <Navigation items={['overview', 'transactions', 'analytics', 'runway']} {...{ route, allowed, features, tourRoute, selectTourRoute }} onNavigate={close} />
         <p>Management</p>
         <Navigation items={native || company.demo ? ['reports', 'alerts', 'settings'] : ['reports', 'alerts', 'workspaces', 'settings']}
-          {...{ route, allowed, features }} onNavigate={close} />
+          {...{ route, allowed, features, tourRoute, selectTourRoute }} onNavigate={close} />
       </nav>
       {company.demo && <div className="feedback">
         <div className="demo-tip"><span className="demo-tip-icon"><Sparkles size={16} /></span><strong>Make it yours</strong><p>Create a workspace to track your company’s finances.</p><a href="#register" onClick={() => setMobile(false)}>Create workspace <ArrowUpRight size={14} /></a></div>
@@ -74,7 +83,7 @@ function Sidebar({ company, route, mobile, setMobile, allowed, features, workspa
   </>;
 }
 
-function Header({ route, pageLabel, user, company, count, logout, mobile, setMobile, showAlerts, menuTrigger, fiscalControl }) {
+function Header({ route, pageLabel, user, company, count, logout, mobile, setMobile, showAlerts, menuTrigger, fiscalControl, openTour, showTour }) {
   const menu = useRef(null);
   useEffect(() => {
     const dismiss = (event) => { if (!menu.current?.contains(event.target)) menu.current?.removeAttribute('open'); };
@@ -85,7 +94,7 @@ function Header({ route, pageLabel, user, company, count, logout, mobile, setMob
   }, []);
   const close = () => menu.current?.removeAttribute('open');
   return <header className="topbar">
-    <div className="breadcrumb"><button ref={menuTrigger} type="button" className="icon-button mobile-menu" aria-label="Open navigation" aria-controls="workspace-sidebar" aria-expanded={mobile} onClick={() => setMobile(true)}><Menu size={23} /></button>
+    <div className="breadcrumb"><button ref={menuTrigger} type="button" className="icon-button mobile-menu" aria-label="Open navigation" aria-controls="workspace-sidebar" aria-expanded={mobile || showTour} disabled={showTour} onClick={() => setMobile(true)}><Menu size={23} /></button>
       {route === 'billing' ? <a href="#profile">Profile</a> : <a href="#overview">Workspace</a>}
       <ChevronRight size={14} /><strong>{pageLabel}</strong></div>
     <div className="top-actions">
@@ -99,6 +108,7 @@ function Header({ route, pageLabel, user, company, count, logout, mobile, setMob
             <a href="#profile" onClick={close}><UserRound size={16} /> Profile</a>
             {!company.demo && <a href="#profile=billing" onClick={close}><CreditCard size={16} /> Plan and Billing</a>}
             <a href="#settings" onClick={close}><SettingsIcon size={16} /> Settings</a>
+            {openTour && <button type="button" onClick={() => { close(); openTour(); }}><Sparkles size={16} /> Getting started</button>}
             {company.demo && <a href="#login" onClick={close}>Sign in to your workspace</a>}
             <button onClick={logout}><LogOut size={16} /> Sign out</button>
           </div>
@@ -118,6 +128,9 @@ export default function Workspace({ route: requestedRoute, token, session, repla
   const [mobile, setMobile] = useState(false);
   const drawer = useNavigationDrawer(mobile, setMobile);
   const [modal, setModal] = useState(null);
+  const [tourIndex, setTourIndex] = useState(null);
+  const tourReturnHash = useRef(null);
+  const main = useRef(null);
   const [toast, setToast] = useState('');
   const [billingVersion, setBillingVersion] = useState(0);
   const refreshBilling = () => setBillingVersion((value) => value + 1);
@@ -204,7 +217,40 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     }
   }, [allowed]);
 
-  const upgrade = lockedRoute ? { name: workspacePages[route].label, plan: 'growth' } : upgradeFeature;
+  const canOpenTour = !native && allowed && !company.demo && !requestedPlan;
+  const showTour = canOpenTour && (tourIndex !== null || user.workspaceTourPending && route === 'overview');
+  const tourRoute = showTour && tourIndex > 0 ? workspaceTourSteps[tourIndex].route : null;
+
+  useEffect(() => {
+    if (!tourRoute || tourRoute === route) return;
+    const next = tourIndexForRoute(route);
+    setTourIndex(next === -1 ? null : next);
+    if (next === -1) tourReturnHash.current = null;
+  }, [route, tourRoute]);
+
+  function setTourLocation(hash) {
+    if (window.location.hash === hash) return;
+    window.history.replaceState(window.history.state, '', hash);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  }
+
+  function goToTourStep(index) {
+    tourReturnHash.current ??= window.location.hash;
+    setTourIndex(index);
+    setTourLocation(`#${workspaceTourSteps[index].route}`);
+  }
+
+  function closeTour(completed) {
+    setTourIndex(null);
+    if (tourReturnHash.current) setTourLocation(tourReturnHash.current);
+    tourReturnHash.current = null;
+    if (completed) replace((current) => current?.user.id === user.id
+      ? { ...current, user: { ...current.user, workspaceTourPending: false } }
+      : current);
+    requestAnimationFrame(() => main.current?.focus({ preventScroll: true }));
+  }
+
+  const upgrade = lockedRoute && !showTour ? { name: workspacePages[route].label, plan: 'growth' } : upgradeFeature;
   const showUpgrade = (name, plan = 'growth') => setUpgradeFeature({ name, plan });
   function closeUpgrade() {
     setUpgradeFeature(null);
@@ -276,11 +322,13 @@ export default function Workspace({ route: requestedRoute, token, session, repla
     else content = <Alerts {...props} historical={fiscal.year !== currentYear} />;
   }
   const count = fiscalStats?.fiscalYear.year === currentYear ? fiscalStats.alerts?.length ?? 0 : 0;
-  return <div className="app-shell">
-    <Sidebar {...{ company, route, mobile, setMobile, allowed, features, addWorkspace }} sidebarRef={drawer.sidebar} workspaces={subscription?.access ? workspaces.data : null} />
+  return <div className="app-shell" data-workspace-tour={Boolean(tourRoute) || undefined}>
+    <Sidebar {...{ company, route, mobile, setMobile, allowed, features, addWorkspace }} sidebarRef={drawer.sidebar} tourRoute={tourRoute}
+      selectTourRoute={(key) => goToTourStep(tourIndexForRoute(key))} workspaces={subscription?.access ? workspaces.data : null} />
     <div className="workspace-main" inert={mobile}>
-      <Header {...{ route, pageLabel, user, company, count, logout, mobile, setMobile, fiscalControl }} menuTrigger={drawer.trigger} showAlerts={allowed} />
-      <main className="content route-content" id="main-content" key={route}>
+      <Header {...{ route, pageLabel, user, company, count, logout, mobile, setMobile, fiscalControl }} menuTrigger={drawer.trigger} showAlerts={allowed} showTour={showTour}
+        openTour={canOpenTour && !showTour ? () => goToTourStep(0) : undefined} />
+      <main className="content route-content" id="main-content" ref={main} tabIndex={-1} key={route}>
         <ErrorBox>{accountError}</ErrorBox>
         <div className="workspace-greeting">
           <span className="workspace-icon" aria-hidden="true"><Building2 size={21} /></span>
@@ -293,6 +341,7 @@ export default function Workspace({ route: requestedRoute, token, session, repla
         {content}
       </main>
     </div>
+    {showTour && <WorkspaceTour index={tourIndex ?? 0} goToStep={goToTourStep} sidebarRef={drawer.sidebar} pending={user.workspaceTourPending} close={closeTour} />}
     {canEdit && modal?.kind === 'entry' && <EntryModal fiscal={fiscal} record={modal.record} company={company} multiCurrency={features.multiCurrency} close={() => setModal(null)} complete={complete} />}
     {canEdit && modal?.kind === 'import' && <ImportModal multiCurrency={features.multiCurrency} close={() => setModal(null)} complete={complete} />}
     {canEdit && modal?.kind === 'bank-account' && <BankAccountModal company={company} multiCurrency={features.multiCurrency} close={() => setModal(null)} complete={complete} />}

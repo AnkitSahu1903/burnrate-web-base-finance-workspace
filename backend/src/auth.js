@@ -49,6 +49,8 @@ export function identity(company, user, canReadCash = true) {
     user: {
       id: user.id ?? String(user._id), name: user.name, email: user.email, phone: user.phone, role: user.role,
       pendingEmail: +user.pendingEmail?.expiresAt > Date.now() ? user.pendingEmail.address : undefined,
+      ...(company && !company.demo && user.company && String(company._id) === String(user.company) &&
+        user.workspaceTourPending && { workspaceTourPending: true }),
       photoUpdatedAt: user.photoUpdatedAt ?? null, googleLinked: Boolean(user.googleSubject),
     },
     company: company ? {

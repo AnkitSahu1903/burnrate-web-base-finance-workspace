@@ -290,6 +290,13 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
       supabaseOtpEnabled: supabaseOtpEnabled(), billingRequired: billingRequired(), trialEnrollmentEnabled: await trialEnrollmentEnabled(), legalVersions: authLegalVersions(site) });
   }));
   api.get('/auth/me', accountAuth, wrap(async (req, res) => res.json(await accountIdentity(req.company, req.user))));
+  api.post('/auth/workspace-tour', accountAuth, wrap(async (req, res) => {
+    if (req.company && !req.company.demo && req.user.company &&
+        String(req.company._id) === String(req.user.company) && req.user.workspaceTourPending) {
+      await User.updateOne({ _id: req.user._id, workspaceTourPending: true }, { $set: { workspaceTourPending: false } });
+    }
+    res.sendStatus(204);
+  }));
   api.post('/auth/google/start', loginLimit, wrap(startGoogle));
   api.post('/auth/google/link', loginLimit, auth, wrap(startGoogle));
   api.get('/auth/google/callback', loginLimit, wrap(completeGoogle));
@@ -425,7 +432,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
         const owner = existing?._id ?? new mongoose.Types.ObjectId();
         if (trial && candidate.trial?.plan) {
           const user = await User.findOneAndUpdate({ _id: owner, email, verified: false }, {
-            $set: { name, phone, password: candidate.password, verified: true, role: 'admin', trialAccount: true },
+            $set: { name, phone, password: candidate.password, verified: true, role: 'admin', trialAccount: true, workspaceTourPending: true },
             $unset: { company: '', tokenHash: '', tokenExpires: '', expiresAt: '' },
           }, { upsert: true, new: true, session });
           await BillingDraft.updateOne({ user: owner }, { $set: { selection: trial } }, { upsert: true, session });
@@ -438,7 +445,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
         let user;
         try {
           user = await User.findOneAndUpdate({ _id: owner, email, verified: false }, {
-            $set: { name, phone, password, verified: true, company: company._id, role: 'admin' },
+            $set: { name, phone, password, verified: true, company: company._id, role: 'admin', workspaceTourPending: true },
             $unset: { tokenHash: '', tokenExpires: '', expiresAt: '' },
           }, { upsert: true, new: true, runValidators: true, session });
         } catch (error) {
@@ -453,7 +460,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
       if (!password) deny(400, 'This verification link is invalid or expired.');
       const user = await User.findOneAndUpdate({
         tokenHash, tokenExpires: { $gt: now }, verified: false, password: { $exists: true },
-      }, { $set: { verified: true, password }, $unset: { tokenHash: '', tokenExpires: '' } }, { new: true, session });
+      }, { $set: { verified: true, password, workspaceTourPending: true }, $unset: { tokenHash: '', tokenExpires: '' } }, { new: true, session });
       if (!user) deny(400, 'This verification link is invalid or expired.');
       const company = await Company.findById(user.company).session(session);
       if (!company || (company.demo && +company.expiresAt <= Date.now())) deny(400, 'This workspace has expired.');
@@ -493,7 +500,7 @@ export function createApp({ serveWeb = true, streamLedger = true, hostedAdmin = 
     const { user, company } = await withRegistrationTransaction(async (session) => {
       const user = await User.findOneAndUpdate({
         tokenHash: digest(value), tokenExpires: { $gt: new Date() }, verified: false, password: { $exists: false },
-      }, { $set: { name, password, verified: true }, $unset: { tokenHash: '', tokenExpires: '' } }, { new: true, session });
+      }, { $set: { name, password, verified: true, workspaceTourPending: true }, $unset: { tokenHash: '', tokenExpires: '' } }, { new: true, session });
       if (!user) deny(400, 'This invitation link is invalid or expired.');
       const company = await Company.findById(user.company).session(session);
       if (!company || company.demo && +company.expiresAt <= Date.now()) deny(400, 'This workspace has expired.');

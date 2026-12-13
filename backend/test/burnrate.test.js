@@ -154,6 +154,23 @@ async function clientFor(company, name, role) {
   return client;
 }
 
+test('new users can dismiss their workspace tour without affecting other accounts', async () => {
+  const owner = await register('TourOwner');
+  const { user, company } = await owner.request('/auth/me', 200);
+  assert.equal(user.workspaceTourPending, true);
+
+  const existing = await clientFor({ _id: company.id }, 'tour-existing', 'viewer');
+  assert.equal((await existing.request('/auth/me', 200)).user.workspaceTourPending, undefined);
+  await new Client().request('/auth/workspace-tour', 401, 'POST');
+  await existing.request('/auth/workspace-tour', 204, 'POST');
+  assert.equal((await owner.request('/auth/me', 200)).user.workspaceTourPending, true);
+
+  await owner.request('/auth/workspace-tour', 204, 'POST');
+  await owner.request('/auth/workspace-tour', 204, 'POST');
+  const returning = await requestLogin(new Client(), 'tourowner@example.test');
+  assert.equal(returning.user.workspaceTourPending, undefined);
+});
+
 test('native and browser sessions share a workspace while keeping their credentials separate', async () => {
   const browser = await register('MobileOwner');
   const previous = process.env.BURNRATE_NATIVE_ENABLED;

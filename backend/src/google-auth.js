@@ -162,7 +162,7 @@ export async function finishGoogleSetup(req, res) {
     const owner = new mongoose.Types.ObjectId();
     if (trial) {
       const user = await new User({ _id: owner, trialAccount: true, name, phone, email: account.email, googleSubject: account.subject,
-        verified: true, role: 'admin' }).save({ session });
+        verified: true, role: 'admin', workspaceTourPending: true }).save({ session });
       await BillingDraft.create([{ user: owner, selection: trial }], { session });
       await recordAuthAgreement(user, agreement, session);
       return { user, company: null };
@@ -170,7 +170,7 @@ export async function finishGoogleSetup(req, res) {
     const company = await new Company({ name: companyName, currency, owner }).save({ session });
     try {
       const user = await new User({ _id: owner, company: company._id, name, phone, email: account.email, googleSubject: account.subject,
-        verified: true, role: 'admin' }).save({ session });
+        verified: true, role: 'admin', workspaceTourPending: true }).save({ session });
       await recordAuthAgreement(user, agreement, session);
       return { user, company };
     } catch (error) {
